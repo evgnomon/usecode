@@ -6,7 +6,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 # ADR-0001: Network zoning and cluster topology
 
 - **Status:** Proposed
-- **Date:** 2026-11-28 (revised 2026-11-28: role-based VM names; `dmz` renamed `ingress`, `app` renamed `worker`)
+- **Date:** 2026-11-28 (revised 2026-11-28: role-based VM names; `dmz` renamed `ingress`, `app` renamed `worker`; amended 2026-11-28: public mail and DNS through `ingress`, see [Amendment 1](#amendment-1-public-mail-and-dns-through-the-ingress-zone))
 - **Deciders:** Platform team
 
 ## Context
@@ -49,14 +49,14 @@ We run **one Kubernetes cluster, `core`**, separated into zones by node pools, t
 
 | Zone | Cluster | Runs on | What runs there | Connects to | Connected from | Why we have it |
 |---|---|---|---|---|---|---|
-| `untrust` | — | — | The internet: customers, third-party APIs | `waf`, `identity` (login pages) | `egress` (allowlisted destinations only) | The untrusted outside world. Everything about it is assumed hostile. |
+| `untrust` | — | — | The internet: customers, third-party APIs, other mail servers, DNS resolvers | `waf`, `identity` (login pages), `ingress` (mail and DNS ports only, Amendment 1) | `egress` (allowlisted destinations only) | The untrusted outside world. Everything about it is assumed hostile. |
 | `corp` | — | Engineers' devices | Laptops running the WireGuard client and a DDNS updater | `mgmt` (WireGuard), `waf` (using the SaaS like customers), managed consoles and dashboards via SSO + MFA | Nothing | Engineers work remotely from changing home IPs. Access depends on device keys and SSO, not on location. |
 | `mgmt` | None (standalone VM) | `bastion` | WireGuard gateway, bastion (SSH, `kubectl`, break-glass tools); config in Git, rebuilt from an image | `control-plane`, SSH to all `core` nodes, audit log bucket (session logs) | `corp`: WireGuard UDP only, from DDNS-allowlisted IPs | The independent way in. Must work when the cluster is broken or compromised. No stored credentials: short-lived SSO credentials per session. |
 | `waf` | — | Managed WAF/CDN | WAF rules, DDoS protection, TLS at the edge | `ingress` (via the cloud load balancer) | `untrust` | Stops attacks and floods before they reach our infrastructure. The load balancer accepts traffic only from this service. |
-| `ingress` | `core` | `ingress-1`, `ingress-2` (`ingress` node pool, tainted, protected label) | Envoy proxies managed by Envoy Gateway or an Istio gateway, with no API access; gVisor; optionally Coraza | `worker` (named entry services, over mTLS), `control-plane` (kubelet only), `system` (xDS config only) | `waf` only, via the cloud load balancer | Takes the traffic that passed the WAF. The proxies hold no Kubernetes permissions. |
+| `ingress` | `core` | `ingress-1`, `ingress-2` (`ingress` node pool, tainted, protected label) | Envoy proxies managed by Envoy Gateway or an Istio gateway, with no API access; gVisor; optionally Coraza; TCP and UDP proxies for mail and DNS (Amendment 1) | `worker` (named entry services, over mTLS; mail with the PROXY protocol, DNS as plain UDP/TCP), `control-plane` (kubelet only), `system` (xDS config only) | `waf` only, via the cloud load balancer; `untrust` on the mail and DNS ports only (Amendment 1) | Takes the traffic that passed the WAF, and the mail and DNS traffic that can't pass one. The proxies hold no Kubernetes permissions. |
 | `control-plane` | `core` | `cp-1`, `cp-2`, `cp-3` | API server, etcd, scheduler, controller manager | Kubelets on all `core` nodes (via agent tunnels), `system` (admission webhooks) | `mgmt`, kubelets on all `core` nodes, `system` | Controls the whole cluster. Private, reachable only from `bastion` and the cluster's own nodes. |
 | `system` | `core` | `cp-1`, `cp-2`, `cp-3` (alongside `control-plane`) | GitOps agent, cert-manager, external-secrets, policy engine, mesh control plane, gateway controller, CoreDNS | `control-plane`, `egress` (Git, registry, secret store) | `control-plane` (webhooks), `worker` sidecars and `ingress` proxies (xDS config port only) | Holds the most powerful service accounts, so it shares nodes only with the control plane. |
-| `worker` | `core` | `worker-1`, `worker-2`, `worker-3` | The SaaS | `worker` (mesh-authorized), `data`, `identity` (token validation), `egress` | `ingress`, `worker` | The product. Sees customer data, never raw internet traffic. |
+| `worker` | `core` | `worker-1`, `worker-2`, `worker-3` | The SaaS; the mail server (Stalwart) and the DNS server behind `ingress` (Amendment 1) | `worker` (mesh-authorized), `data`, `identity` (token validation), `egress` | `ingress`, `worker` | The product. Sees customer data, never raw internet traffic. |
 | `staff` *(only if needed)* | `core` | `worker-1`, `worker-2`, `worker-3` (separate route or hostname) | Staff-only functions (cross-tenant support, impersonation, billing overrides) | `worker`, `data` | `mgmt` only, never `ingress` | Staff powers require the VPN plus phishing-resistant MFA; every action is logged to the audit log bucket. |
 | `identity` | — | Managed IdP | Customer and engineer login, token issuing | Nothing | `untrust` (login pages), `worker`, `corp` (admin console) | Whoever controls it can issue valid tokens. Managed gives MFA, passkeys and patching for free. |
 | `data` | — | Managed database | The SaaS database | Nothing | `worker`, via a private endpoint only | Holds what everything else protects. Never publicly reachable. |
@@ -99,7 +99,7 @@ Total: **9 VMs**. VMs are named after their role. If `system` later moves to its
 - Control plane and data plane are split: the gateway controller runs in `system`; the Envoy proxies on `ingress-1` and `ingress-2` receive config over xDS and have no Kubernetes API permissions and no service account tokens.
 - Nodes carry the label `node-restriction.kubernetes.io/zone=ingress` (which a kubelet cannot set on itself), a taint, and required node affinity. An admission policy rejects any other pod that tries to tolerate the taint.
 - ingress-nginx is not used (retired upstream in March 2026).
-- The cloud load balancer accepts traffic from the WAF provider's ranges only.
+- The cloud load balancer accepts traffic from the WAF provider's ranges only on 80 and 443. The mail and DNS ports (25, 465, 587, 993; 53 UDP and TCP) are open to anyone and go to the same Envoy proxies (Amendment 1).
 
 **Nodes**
 
@@ -156,6 +156,7 @@ If the cluster runs on k3s, these defaults must change:
 - `system` pods share nodes with etcd.
 - Isolation depends on many settings staying correct (taints, admission policies, NetworkPolicies, RBAC, firewall rules). Drift opens paths silently.
 - Dependency on several managed providers (WAF, IdP, observability, database).
+- Mail and DNS reach `ingress` without a WAF in front (Amendment 1); rate limits and the servers' own protections stand in for it.
 
 ### Risks and mitigations
 
@@ -167,6 +168,8 @@ If the cluster runs on k3s, these defaults must change:
 | VPN zero-day on `bastion` | WireGuard's small attack surface, DDNS allowlist, no stored credentials on `bastion` |
 | DDNS account takeover | VPN still requires device keys and SSO; DDNS is only an outer layer |
 | Configuration drift | Everything in Git, admission policies, periodic kube-bench runs |
+| Floods or exploits on the mail and DNS ports, which skip the WAF | Connection and rate limits at Envoy, Stalwart's per-address limits and blocking (it sees the client's address through the PROXY protocol), the DNS server's response rate limiting, gVisor for Stalwart and the DNS server |
+| Gateway API's experimental `TCPRoute` and `UDPRoute` change or go away | Pin the Gateway API and Envoy Gateway versions; mail and DNS are a handful of routes to move |
 
 ## Open questions
 
@@ -174,6 +177,8 @@ If the cluster runs on k3s, these defaults must change:
 - Where does CI/CD run? Preferred: hosted runners that push to Git, with the GitOps agent pulling. Self-hosted runners must run on ephemeral VMs outside `core`.
 - Which gateway: Envoy Gateway or an Istio ingress gateway?
 - Kubernetes distribution: k3s, Talos or another distribution?
+- Mail's implicit-TLS ports (465, 993): terminate TLS at Envoy, or pass it through so TLS ends at Stalwart on every mail port and no mail key sits on `ingress`?
+- DNS through a UDP proxy: the DNS server only sees Envoy's address, so per-client limits have to happen at Envoy. Is that enough, or should DNS move to a managed provider?
 
 ## Revisit when
 
@@ -181,6 +186,52 @@ If the cluster runs on k3s, these defaults must change:
 - We run untrusted or customer-supplied code: add a `sandbox` cluster or ephemeral VMs.
 - Compliance scope (e.g. PCI) requires a hard segmentation boundary: move `ingress` to standalone VMs or a separate cluster, and consider a separate cluster for `data`.
 - Partners need more access than ordinary users: add a `partner-edge` zone.
+
+## Amendment 1: public mail and DNS through the ingress zone
+
+- **Date:** 2026-11-28
+- **Status:** Proposed
+
+### Context
+
+The decision above only considers HTTP to the SaaS. We also run a mail
+server (Stalwart) and an authoritative DNS server, whose ports have to be
+reachable from the whole internet: other mail servers deliver to port 25
+directly, and resolvers query port 53 directly. An HTTP WAF can carry
+neither. Publishing them straight from the nodes (a k3s ServiceLB
+`LoadBalancer`) would hand raw internet connections to pods in `worker`,
+and `externalTrafficPolicy: Local`, used to keep the sender's address, would
+pull Stalwart, its mail and its credentials onto the `ingress` nodes. Both
+break the zones above.
+
+### Decision
+
+**Through Envoy in the ingress zone.** Envoy proxies the TCP ports (25, 465,
+587, 993) and DNS's UDP and TCP 53, and passes the client's address on to
+Stalwart with the PROXY protocol. Workers then only ever get connections
+from the ingress proxies, the same as HTTP today.
+
+- These ports skip the WAF and are open to anyone. In their place come rate
+  limits and the protections built into Stalwart and DNS.
+- TLS on SMTP's STARTTLS ports has to end at Stalwart, because it starts
+  inside the protocol, so ingress can't look inside that traffic.
+- Envoy routes TCP and UDP through Gateway API's experimental `TCPRoute` and
+  `UDPRoute`.
+- Stalwart and the DNS server run in `worker` and accept connections from
+  the ingress proxies only (NetworkPolicy), like the SaaS's entry services.
+
+### Consequences
+
+- `worker` still never takes a connection from the internet, and a
+  compromised `ingress` node still holds no mail data or mail credentials.
+- Stalwart and the DNS server parse untrusted protocol data from the
+  internet, so they count as pods that handle untrusted input (gVisor).
+- The mail and DNS ports have no WAF or DDoS service in front of them; a
+  flood on them reaches the `ingress` nodes.
+- We depend on Gateway API's experimental channel for `TCPRoute` and
+  `UDPRoute`, and have to install its CRDs ourselves.
+- DNS clients' addresses are not passed on to the DNS server (see Open
+  questions).
 
 ## In usecode
 
@@ -230,6 +281,8 @@ Not done by usecode (yet), and left to the managed services or to you:
 
 - The WAF, load balancer, managed IdP, database, Cloud NAT, observability
   and the object-locked audit bucket (nothing ships the audit log there yet).
+- Mail and DNS through Envoy (Amendment 1): the `uc kube sync` mail and
+  DNS roles still publish their ports with ServiceLB `LoadBalancer`s.
 - Envoy Gateway, gVisor, Falco/Tetragon and the mesh: install them on the
   cluster, with the proxies' required node affinity and toleration for the
   ingress zone, in a namespace labelled `usecode.dev/zone=ingress`.
