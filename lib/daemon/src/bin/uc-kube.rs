@@ -22,7 +22,7 @@ use serde_yaml::{Mapping, Value};
 use uc_daemon::bundle::Bundle;
 use uc_daemon::error::{Context, Result};
 use uc_daemon::flags::{usage_of, wants_help};
-use uc_daemon::inventory::{self, Inventory};
+use uc_daemon::inventory::{self, Inventory, KUBE_CONTROLLER, KUBE_WORKER};
 use uc_daemon::kube::{self, Settings};
 use uc_daemon::remote::{Target, inventory_host};
 use uc_daemon::setup::BINARY_PATH;
@@ -79,6 +79,17 @@ starts it, and keeps it running.
   disable HOST                stop k3s on HOST (its data is kept)
       --purge                 uninstall k3s and delete its data; a worker
                               stays listed until you kubectl delete node
+  lock CONTROLLER [CONTROLLER...]
+                              close the Kubernetes API (6443) to the
+                              internet: only the nodes and the --from
+                              sources reach it. Reach it yourself through
+                              a bastion (`uc net mesh` with
+                              usecode_gateway). Give every source each
+                              time; the list replaces the last one
+      --from SOURCE           an address, CIDR or host name (its public
+                              address); repeatable
+  unlock CONTROLLER [CONTROLLER...]
+                              open the API to anyone again
   sync [OPTIONS]              set up the cluster kubectl points at, like
                               `uc sync` does this machine: Hetzner
                               Cloud Volumes for your PVCs, for a start.
@@ -92,7 +103,11 @@ starts it, and keeps it running.
                               `uc kube usage -h`
 
 HOST is an inventory name or any ssh destination ([USER@]HOST or an alias
-from ~/.ssh/config). The daemon has to be on it: `uc daemon install HOST`.";
+from ~/.ssh/config). The daemon has to be on it: `uc daemon install HOST`.
+enable, replace, remove and disable --purge keep each inventory host's
+part (usecode_kube in its host_vars), and a bastion whose usecode_gateway
+names kube-nodes or kube-controllers follows: `uc net mesh apply` runs,
+and the nodes let SSH in from the bastion only.";
 
 /// How long `connect` waits for a freshly started k3s to write its
 /// kubeconfig. The first start downloads images, so be generous.
@@ -124,7 +139,9 @@ fn run(args: &[String]) -> Result<()> {
             Ok(())
         }
         // sync, logs and usage answer -h themselves.
-        "enable" | "connect" | "status" | "disable" | "remove" | "replace" if wants_help(rest) => {
+        "enable" | "connect" | "status" | "disable" | "lock" | "unlock" | "remove" | "replace"
+            if wants_help(rest) =>
+        {
             let section = usage_of(USAGE, &format!("  {cmd} "));
             let host = USAGE.rsplit("\n\n").next().unwrap_or_default();
             println!("usage: uc kube {cmd} ...\n\n{section}\n{host}");
@@ -134,6 +151,8 @@ fn run(args: &[String]) -> Result<()> {
         "connect" => connect_cmd(rest),
         "status" => status(rest),
         "disable" => disable(rest),
+        "lock" => lock(rest, false),
+        "unlock" => lock(rest, true),
         "remove" => remove(rest),
         "replace" => replace(rest),
         "sync" => hand_over("uc-kube-sync", rest),
@@ -317,6 +336,12 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         );
     }
 
+    let roles: Vec<(&str, &str)> = nodes
+        .iter()
+        .map(|n| (n.name.as_str(), KUBE_CONTROLLER))
+        .collect();
+    follow(&roles);
+
     if flag(flags, "--no-connect").is_some() {
         println!("\nWhen it's up: uc kube connect {}", nodes[0].name);
         return Ok(());
@@ -417,6 +442,11 @@ fn enable_workers(names: &[&str], ctrl_name: &str, flags: &[(&str, &str)]) -> Re
             missed.join(", ")
         );
     }
+    let roles: Vec<(&str, &str)> = workers
+        .iter()
+        .map(|w| (w.name.as_str(), KUBE_WORKER))
+        .collect();
+    follow(&roles);
     println!("\nThey show up in a minute or so: kubectl get nodes");
     Ok(())
 }
@@ -685,6 +715,13 @@ fn status(args: &[String]) -> Result<()> {
     for peer in &s.peers {
         println!("  peer      {peer}");
     }
+    if s.enabled && !s.agent {
+        match &s.api_from {
+            None => println!("  api from  anyone (uc kube lock {name} to close it)"),
+            Some(sources) if sources.is_empty() => println!("  api from  the nodes only"),
+            Some(sources) => println!("  api from  the nodes and {}", sources.join(", ")),
+        }
+    }
 
     let unit = if s.agent { "k3s-agent" } else { "k3s" };
     let k3s = target
@@ -726,6 +763,9 @@ fn disable(args: &[String]) -> Result<()> {
         };
     }
     deliver(&target, name, &settings)?;
+    if settings.purge {
+        follow(&[(&name[..], "")]);
+    }
     println!(
         "{name}: Kubernetes {}",
         if settings.purge {
@@ -741,6 +781,80 @@ fn disable(args: &[String]) -> Result<()> {
 /// downloads k3s and its images first.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(600);
 
+const LOCK_USAGE: &str = "usage: uc kube lock CONTROLLER [CONTROLLER...] [--from SOURCE]...";
+
+/// Close the API of `names` to everyone but the nodes and the `--from`
+/// sources, or (`open`) give it back to anyone.
+fn lock(args: &[String], open: bool) -> Result<()> {
+    let (names, flags) = parse(args, &["--from"], &[])?;
+    if names.is_empty() {
+        bail!(
+            "{}",
+            if open {
+                "usage: uc kube unlock CONTROLLER [CONTROLLER...]"
+            } else {
+                LOCK_USAGE
+            }
+        );
+    }
+    let mut sources = Vec::new();
+    for (_, from) in flags.iter().filter(|(f, _)| *f == "--from") {
+        let addr = source_address(from)?;
+        if !sources.contains(&addr) {
+            sources.push(addr);
+        }
+    }
+    if open && !sources.is_empty() {
+        bail!("unlock opens the API to anyone; --from is for lock");
+    }
+
+    for name in &names {
+        let target = Target::reach(name)?;
+        let mut settings = read_settings(&target)?;
+        if !settings.enabled || settings.agent {
+            bail!("{name} is not a Kubernetes controller; only controllers serve the API");
+        }
+        settings.api_from = if open { None } else { Some(sources.clone()) };
+        settings.validate()?;
+        deliver(&target, name, &settings)?;
+        match &settings.api_from {
+            None => println!("{name}: Kubernetes API open to anyone"),
+            Some(s) if s.is_empty() => println!("{name}: Kubernetes API for the nodes only"),
+            Some(s) => println!("{name}: Kubernetes API for the nodes and {}", s.join(", ")),
+        }
+    }
+    Ok(())
+}
+
+/// A `--from` source as the controllers see it: an address or CIDR as
+/// given, or a host's public address - never its mesh address, since the
+/// controllers are reached from outside the mesh.
+fn source_address(from: &str) -> Result<String> {
+    if from.parse::<IpAddr>().is_ok() || uc_daemon::net::parse_cidr(from).is_ok() {
+        return Ok(from.to_string());
+    }
+    let public = public_address(from)?;
+    if public.parse::<IpAddr>().is_ok() {
+        return Ok(public);
+    }
+    (public.as_str(), 0)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut addrs| addrs.find(|a| a.is_ipv4()))
+        .map(|a| a.ip().to_string())
+        .ok_or_else(|| err!("can't resolve {public} ({from}) to an address"))
+}
+
+/// Tell the inventory what part `roles` hosts now play in Kubernetes,
+/// and have a bastion that follows the cluster follow it
+/// ([`uc_daemon::apply::follow_kube`]). The cluster change itself is
+/// done by now, so a failure here is a note, not an error.
+fn follow(roles: &[(&str, &str)]) {
+    if let Err(e) = uc_daemon::apply::follow_kube(roles) {
+        eprintln!("note: {e}");
+    }
+}
+
 const REMOVE_USAGE: &str = "usage: uc kube remove HOST [--via CONTROLLER] [--no-drain]";
 
 const REPLACE_USAGE: &str = "usage: uc kube replace OLD NEW [--version VERSION] \
@@ -753,7 +867,9 @@ fn remove(args: &[String]) -> Result<()> {
     };
     let old = Leaving::find(name)?;
     let mut rest = cluster_without(&old, flag(&flags, "--via"))?;
-    if take_out(&old, &mut rest, flag(&flags, "--no-drain").is_none())? {
+    let took_controller = take_out(&old, &mut rest, flag(&flags, "--no-drain").is_none())?;
+    follow(&[(&name[..], "")]);
+    if took_controller {
         let successor = rest
             .iter_mut()
             .filter(|n| !n.settings.agent)
@@ -843,6 +959,12 @@ fn replace(args: &[String]) -> Result<()> {
         } else {
             Vec::new()
         },
+        // A new controller is locked the way the one it joins through is.
+        api_from: if control {
+            via.settings.api_from.clone()
+        } else {
+            None
+        },
         ..Settings::default()
     };
     add_peers(&mut new.settings, &everyone, &new.cluster);
@@ -874,6 +996,12 @@ fn replace(args: &[String]) -> Result<()> {
 
     rest.push(new);
     take_out(&old, &mut rest, flag(&flags, "--no-drain").is_none())?;
+    let role = if control {
+        KUBE_CONTROLLER
+    } else {
+        KUBE_WORKER
+    };
+    follow(&[(&new_name[..], role), (&old_name[..], "")]);
 
     let new = rest.last_mut().expect("just pushed");
     if !control {
@@ -1438,8 +1566,10 @@ fn redeliver(node: &Node, before: &Settings) -> Result<()> {
     if node.settings == *before {
         return Ok(());
     }
+    // Peers and API sources only change the firewall, not k3s.
     let without_peers = |s: &Settings| Settings {
         peers: Vec::new(),
+        api_from: None,
         ..s.clone()
     };
     let restarts = !node.settings.agent && without_peers(&node.settings) != without_peers(before);

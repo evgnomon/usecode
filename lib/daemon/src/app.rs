@@ -18,7 +18,7 @@ use std::path::Path;
 use crate::config::Config;
 use crate::daemon::host::missing;
 use crate::error::{Context, Result};
-use crate::{iptables, keys, wg};
+use crate::{iptables, keys, steer, wg};
 
 /// How far [`apply`] got.
 #[derive(Debug, PartialEq, Eq)]
@@ -45,6 +45,7 @@ pub fn apply(cfg: &Config) -> Result<Progress> {
     if !cfg.mesh_enabled() {
         // It may have been on before - don't leave its forwards behind.
         flush_forwards()?;
+        flush_steering()?;
         return Ok(Progress::Done);
     }
     if !Path::new(keys::PRIVATE_KEY_PATH).exists() {
@@ -61,7 +62,18 @@ pub fn apply(cfg: &Config) -> Result<Progress> {
 
     wg::up(cfg)?;
 
-    if cfg.forwards().is_empty() {
+    if !cfg.steered()?.is_empty() {
+        if missing(&["iptables"]).is_some() {
+            return Ok(Progress::Waiting(
+                "iptables is not installed; not steering the bastion's ports yet".to_string(),
+            ));
+        }
+        steer::apply(cfg)?;
+    } else {
+        flush_steering()?;
+    }
+
+    if !cfg.routes_traffic() {
         // Nothing to forward (any more) - make sure a stale ruleset from
         // a previous config isn't left behind.
         flush_forwards()?;
@@ -80,6 +92,7 @@ pub fn apply(cfg: &Config) -> Result<Progress> {
 /// Tear down the DNAT rules (if any) and the WireGuard interface.
 pub fn down(cfg: &Config) -> Result<()> {
     flush_forwards()?;
+    flush_steering()?;
     if !cfg.mesh_enabled() || missing(&["ip"]).is_some() {
         return Ok(());
     }
@@ -92,6 +105,14 @@ fn flush_forwards() -> Result<()> {
         return Ok(());
     }
     iptables::flush()
+}
+
+/// Stop steering a bastion's ports, if iptables is there to do it with.
+fn flush_steering() -> Result<()> {
+    if missing(&["iptables"]).is_some() {
+        return Ok(());
+    }
+    steer::flush()
 }
 
 /// Reapply the WireGuard peer/service configuration without tearing down
@@ -112,7 +133,7 @@ pub fn status(cfg: &Config) -> (String, Result<()>) {
         return (out, res);
     }
 
-    if !cfg.forwards().is_empty()
+    if cfg.routes_traffic()
         && let Ok(rules) = iptables::ruleset()
     {
         out.push('\n');

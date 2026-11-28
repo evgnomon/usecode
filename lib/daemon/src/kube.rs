@@ -88,6 +88,12 @@ pub struct Settings {
     /// lets in (etcd, kubelet and pod traffic between nodes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<String>,
+    /// Who else may reach the API on a controller, besides the other
+    /// nodes ([`Settings::peers`]): addresses or CIDRs, e.g. a bastion's.
+    /// Left out (`None`), the API is open to anyone; empty, only the
+    /// nodes reach it. Set with `uc kube lock` / `uc kube unlock`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_from: Option<Vec<String>>,
     /// The k3s version to run, e.g. `v1.31.4+k3s1`. Empty means the
     /// current stable release, installed once and then left alone.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -141,6 +147,11 @@ impl Settings {
         for peer in &self.peers {
             if peer.parse::<IpAddr>().is_err() && parse_cidr(peer).is_err() {
                 bail!("peer {peer:?} is not an IP address");
+            }
+        }
+        for source in self.api_from.iter().flatten() {
+            if source.parse::<IpAddr>().is_err() && parse_cidr(source).is_err() {
+                bail!("api_from {source:?} is not an IP address or CIDR");
             }
         }
         if !self.version.is_empty() && !self.version.starts_with('v') {
@@ -213,28 +224,35 @@ pub fn inbound_rules(settings: &Settings, ipv4: bool) -> Vec<Vec<String>> {
         return Vec::new();
     }
     let mut rules = Vec::new();
+    let api = API_PORT.to_string();
     if !settings.agent {
-        rules.push(words(&[
-            "-p",
-            "tcp",
-            "--dport",
-            &API_PORT.to_string(),
-            "-j",
-            "ACCEPT",
-        ]));
+        match &settings.api_from {
+            None => rules.push(words(&["-p", "tcp", "--dport", &api, "-j", "ACCEPT"])),
+            // The nodes are let in below, on every port.
+            Some(sources) => {
+                for source in sources.iter().filter(|s| in_family(s, ipv4)) {
+                    rules.push(words(&[
+                        "-s", source, "-p", "tcp", "--dport", &api, "-j", "ACCEPT",
+                    ]));
+                }
+            }
+        }
     }
     for iface in POD_INTERFACES {
         rules.push(words(&["-i", iface, "-j", "ACCEPT"]));
     }
-    for peer in &settings.peers {
-        let addr = parse_cidr(peer)
-            .map(|(ip, _)| ip)
-            .or_else(|_| peer.parse::<IpAddr>());
-        if addr.is_ok_and(|ip| ip.is_ipv4() == ipv4) {
-            rules.push(words(&["-s", peer, "-j", "ACCEPT"]));
-        }
+    for peer in settings.peers.iter().filter(|p| in_family(p, ipv4)) {
+        rules.push(words(&["-s", peer, "-j", "ACCEPT"]));
     }
     rules
+}
+
+/// Whether an address or CIDR is IPv4 (`ipv4` true) or IPv6 (false).
+fn in_family(addr: &str, ipv4: bool) -> bool {
+    parse_cidr(addr)
+        .map(|(ip, _)| ip)
+        .or_else(|_| addr.parse::<IpAddr>())
+        .is_ok_and(|ip| ip.is_ipv4() == ipv4)
 }
 
 fn words(parts: &[&str]) -> Vec<String> {
@@ -409,6 +427,46 @@ mod tests {
     }
 
     #[test]
+    fn a_locked_api_only_lets_in_the_nodes_and_the_sources_given() {
+        let mut settings = Settings {
+            enabled: true,
+            peers: vec!["203.0.113.7".into()],
+            api_from: Some(vec!["198.51.100.9".into(), "2001:db8::/32".into()]),
+            ..Settings::default()
+        };
+        let v4: Vec<String> = inbound_rules(&settings, true)
+            .iter()
+            .map(|r| r.join(" "))
+            .collect();
+        assert!(
+            !v4.contains(&"-p tcp --dport 6443 -j ACCEPT".to_string()),
+            "{v4:?}"
+        );
+        assert!(v4.contains(&"-s 198.51.100.9 -p tcp --dport 6443 -j ACCEPT".to_string()));
+        assert!(v4.contains(&"-s 203.0.113.7 -j ACCEPT".to_string()));
+        assert!(!v4.iter().any(|r| r.contains("2001:db8")), "{v4:?}");
+
+        let v6: Vec<String> = inbound_rules(&settings, false)
+            .iter()
+            .map(|r| r.join(" "))
+            .collect();
+        assert!(v6.contains(&"-s 2001:db8::/32 -p tcp --dport 6443 -j ACCEPT".to_string()));
+
+        settings.api_from = Some(Vec::new());
+        let nodes_only: Vec<String> = inbound_rules(&settings, true)
+            .iter()
+            .map(|r| r.join(" "))
+            .collect();
+        assert!(
+            !nodes_only.iter().any(|r| r.contains("6443")),
+            "{nodes_only:?}"
+        );
+
+        settings.api_from = Some(vec!["nope".into()]);
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
     fn settings_round_trip_through_toml() {
         let settings = Settings {
             enabled: true,
@@ -416,6 +474,7 @@ mod tests {
             token: "t".into(),
             tls_san: vec!["edge".into()],
             peers: vec!["10.10.0.3".into()],
+            api_from: Some(Vec::new()),
             version: "v1.31.4+k3s1".into(),
             ..Settings::default()
         };

@@ -240,21 +240,22 @@ fn classify(host: &Host, rule: &LiveRule) -> Kind {
     if allowed {
         return row(port(proto, dport), from, "allowed by you", false);
     }
-    if r.source.is_none() {
-        if proto == "tcp" && *dport == host.ssh_port.to_string() {
-            return row(port(proto, dport), from, "SSH", false);
-        }
-        if proto == "tcp" && host.kube_api && *dport == kube::API_PORT.to_string() {
-            return row(port(proto, dport), from, "Kubernetes API", false);
-        }
-        if proto == "udp"
-            && host
-                .mesh
-                .as_ref()
-                .is_some_and(|(_, p)| *dport == p.to_string())
-        {
-            return row(port(proto, dport), from, "WireGuard mesh", false);
-        }
+    // From anyone, or only from the sources `uc kube lock` gave it.
+    if proto == "tcp" && host.kube_api && *dport == kube::API_PORT.to_string() {
+        return row(port(proto, dport), from, "Kubernetes API", false);
+    }
+    // From anyone, or only from the sources `ssh-from` gave it.
+    if proto == "tcp" && *dport == host.ssh_port.to_string() {
+        return row(port(proto, dport), from, "SSH", false);
+    }
+    if r.source.is_none()
+        && proto == "udp"
+        && host
+            .mesh
+            .as_ref()
+            .is_some_and(|(_, p)| *dport == p.to_string())
+    {
+        return row(port(proto, dport), from, "WireGuard mesh", false);
     }
     Kind::Other
 }

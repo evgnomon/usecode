@@ -7,10 +7,11 @@
 //! so the two sides of a link are always built from the same facts.
 
 use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
 
 use serde::Deserialize;
 
-use crate::config::{Config, Interface, Peer, Service};
+use crate::config::{Config, Gateway, Interface, Peer, Service, parse_gateway};
 use crate::error::{Context, Result};
 use crate::inventory::{Host, Inventory};
 
@@ -104,17 +105,28 @@ impl Inventory {
 
         // Only a peer that publishes an endpoint can be dialled; towards
         // those, and only those, this host keeps its NAT mapping alive.
+        // A bastion's destinations are routed through it, so they are
+        // among the addresses its tunnel carries.
+        self.check_gateways()?;
         for peer in self.members().filter(|p| p.name != name) {
             let dials = !peer.endpoint.is_empty();
+            let mut allowed_ips = vec![format!("{}/32", peer.address)];
+            for g in gateways_of(peer)? {
+                if !allowed_ips.contains(&g.cidr()) {
+                    allowed_ips.push(g.cidr());
+                }
+            }
             cfg.peers.push(Peer {
                 name: peer.name.clone(),
                 public_key: peer.public_key.clone(),
                 endpoint: peer.endpoint.clone(),
-                allowed_ips: vec![format!("{}/32", peer.address)],
+                allowed_ips,
                 persistent_keepalive: if dials { keepalive } else { 0 },
+                gateway: peer.gateway.clone(),
                 ..Peer::default()
             });
         }
+        cfg.gateway = host.gateway.clone();
 
         for (i, value) in host.services.iter().enumerate() {
             let svc: ServiceVars = serde_yaml::from_value(value.clone())
@@ -124,6 +136,46 @@ impl Inventory {
 
         cfg.validate().ctx(name)?;
         Ok(cfg)
+    }
+
+    /// Refuse gateways WireGuard can't route: one destination behind two
+    /// bastions, or a destination that is a member's own endpoint (its
+    /// tunnel would be routed into itself).
+    pub fn check_gateways(&self) -> Result<()> {
+        let mut seen: BTreeMap<String, &str> = BTreeMap::new();
+        for h in self.members() {
+            for g in gateways_of(h)? {
+                if let Some(other) = seen.insert(g.cidr(), &h.name)
+                    && other != h.name
+                {
+                    bail!(
+                        "{other} and {} are both gateways to {}; one destination can only be \
+                         behind one bastion",
+                        h.name,
+                        g.destination
+                    );
+                }
+            }
+        }
+        for h in self.members().filter(|h| !h.endpoint.is_empty()) {
+            let Ok((ip, _)) = crate::net::split_host_port(&h.endpoint) else {
+                continue;
+            };
+            let Ok(ip) = ip.parse::<std::net::Ipv4Addr>() else {
+                continue;
+            };
+            for (cidr, bastion) in &seen {
+                if crate::net::Prefix::parse(cidr).is_ok_and(|p| p.contains(ip)) {
+                    bail!(
+                        "{bastion} is a gateway to {cidr}, which holds {}'s endpoint {}; its \
+                         tunnel can't be routed through another tunnel",
+                        h.name,
+                        h.endpoint
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     fn service(&self, host: &str, svc: ServiceVars) -> Result<Service> {
@@ -156,6 +208,161 @@ impl Inventory {
             local_port: svc.local_port,
         })
     }
+}
+
+/// A gateway destination that stands for every Kubernetes node in the
+/// inventory ([`Host::kube`] set), e.g. `tcp:22:kube-nodes`.
+pub const KUBE_NODES: &str = "kube-nodes";
+/// A gateway destination that stands for every Kubernetes controller in
+/// the inventory, e.g. `tcp:6443:kube-controllers`.
+pub const KUBE_CONTROLLERS: &str = "kube-controllers";
+
+impl Inventory {
+    /// Whether a bastion's gateway follows the cluster: names
+    /// [`KUBE_NODES`] or [`KUBE_CONTROLLERS`].
+    pub fn follows_kube(&self) -> bool {
+        self.hosts
+            .iter()
+            .flat_map(|h| &h.gateway)
+            .any(|s| matches!(s.splitn(3, ':').nth(2), Some(KUBE_NODES | KUBE_CONTROLLERS)))
+    }
+
+    /// Turn every gateway entry that names [`KUBE_NODES`] or
+    /// [`KUBE_CONTROLLERS`] into one entry per such host, by its public
+    /// address (`public` tells it). So a bastion follows the cluster as
+    /// `uc kube` adds and takes out nodes. Mesh members are left out:
+    /// they are reached over the mesh itself.
+    pub fn expand_gateways(&mut self, public: impl Fn(&Host) -> Option<Ipv4Addr>) -> Result<()> {
+        if !self.follows_kube() {
+            return Ok(());
+        }
+        let symbolic = |spec: &str| {
+            matches!(
+                spec.splitn(3, ':').nth(2),
+                Some(KUBE_NODES | KUBE_CONTROLLERS)
+            )
+        };
+        let mut nodes: Vec<(bool, Ipv4Addr)> = Vec::new();
+        for h in self
+            .hosts
+            .iter()
+            .filter(|h| !h.kube.is_empty() && !h.mesh_enabled)
+        {
+            let ip = public(h).ok_or_else(|| {
+                err!(
+                    "can't tell the public address of {}, a Kubernetes node behind a bastion; \
+                     set ansible_host in its host_vars",
+                    h.name
+                )
+            })?;
+            nodes.push((h.kube == crate::inventory::KUBE_CONTROLLER, ip));
+        }
+        for h in &mut self.hosts {
+            let mut out: Vec<String> = Vec::new();
+            for spec in &h.gateway {
+                let parts: Vec<&str> = spec.splitn(3, ':').collect();
+                let expanded: Vec<String> = match parts.as_slice() {
+                    [proto, port, dest] if symbolic(spec) => nodes
+                        .iter()
+                        .filter(|(controller, _)| *dest == KUBE_NODES || *controller)
+                        .map(|(_, ip)| format!("{proto}:{port}:{ip}"))
+                        .collect(),
+                    _ => vec![spec.clone()],
+                };
+                for e in expanded {
+                    if !out.contains(&e) {
+                        out.push(e);
+                    }
+                }
+            }
+            h.gateway = out;
+        }
+        Ok(())
+    }
+
+    /// The bastions whose gateway covers `public`, a host's public
+    /// address, on any port: the hosts behind a bastion.
+    pub fn behind_a_bastion(&self, public: Ipv4Addr) -> Result<bool> {
+        for h in self.members() {
+            for g in gateways_of(h)? {
+                if crate::net::Prefix::parse(&g.cidr())?.contains(public) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// The addresses SSH to `public` arrives from when the bastions pass
+    /// it on: every bastion with a tcp gateway to `public` on `ssh_port`,
+    /// by the address its traffic leaves with (its endpoint's). Empty
+    /// when no bastion passes SSH on to it.
+    pub fn ssh_bastions(&self, public: Ipv4Addr, ssh_port: u16) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for h in self.members() {
+            let mut passes_ssh = false;
+            for g in gateways_of(h)? {
+                passes_ssh |= g.proto == "tcp"
+                    && port_covers(&g.port, ssh_port)
+                    && crate::net::Prefix::parse(&g.cidr())?.contains(public);
+            }
+            if !passes_ssh {
+                continue;
+            }
+            let addr = bastion_address(h)?;
+            if !out.contains(&addr) {
+                out.push(addr);
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Whether an iptables port spec (`"22"` or `"20:30"`) covers `port`.
+fn port_covers(spec: &str, port: u16) -> bool {
+    let (first, last) = spec.split_once(':').unwrap_or((spec, spec));
+    match (first.parse::<u16>(), last.parse::<u16>()) {
+        (Ok(a), Ok(b)) => (a..=b).contains(&port),
+        _ => false,
+    }
+}
+
+/// The address a bastion's passed-on traffic leaves with: its endpoint's
+/// (it masquerades out of the interface the endpoint is on).
+fn bastion_address(h: &Host) -> Result<String> {
+    use std::net::ToSocketAddrs;
+    let from = match h.endpoint.as_str() {
+        "" => h.ansible_host.clone(),
+        e => crate::net::split_host_port(e)?.0,
+    };
+    if from.is_empty() {
+        bail!(
+            "{} is a gateway but has no usecode_endpoint to tell its address by",
+            h.name
+        );
+    }
+    if let Ok(ip) = from.parse::<std::net::IpAddr>() {
+        return Ok(ip.to_string());
+    }
+    (from.as_str(), 0)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut addrs| addrs.find(|a| a.is_ipv4()))
+        .map(|a| a.ip().to_string())
+        .ok_or_else(|| {
+            err!(
+                "can't resolve {from}, the address of the bastion {}",
+                h.name
+            )
+        })
+}
+
+/// A host's `usecode_gateway` entries, parsed.
+fn gateways_of(host: &Host) -> Result<Vec<Gateway>> {
+    host.gateway
+        .iter()
+        .map(|s| parse_gateway(s).with_ctx(|| format!("{}: usecode_gateway", host.name)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -219,6 +426,116 @@ mod tests {
         let (_tmp, inv) = new_inventory(SETTINGS, &vars);
         let err = inv.config_for("edge").unwrap_err().to_string();
         assert!(err.contains("not a mesh member"), "{err}");
+    }
+
+    #[test]
+    fn a_bastions_destinations_are_routed_through_it() {
+        let gateway = "usecode_endpoint: 198.51.100.1:51820\nusecode_gateway:\n  - \
+                       tcp:6443:203.0.113.5\n  - tcp:6443:203.0.113.6\n";
+        let vars = BTreeMap::from([
+            ("bastion", member("10.10.0.1", gateway)),
+            ("laptop", member("10.10.0.2", "")),
+        ]);
+        let (_tmp, inv) = new_inventory(SETTINGS, &vars);
+
+        let laptop = inv.config_for("laptop").unwrap();
+        assert_eq!(
+            laptop.peers[0].allowed_ips,
+            ["10.10.0.1/32", "203.0.113.5/32", "203.0.113.6/32"]
+        );
+        assert_eq!(laptop.peers[0].gateway.len(), 2);
+        assert!(laptop.gateway.is_empty());
+
+        let bastion = inv.config_for("bastion").unwrap();
+        assert_eq!(bastion.gateway.len(), 2);
+        assert_eq!(bastion.peers[0].allowed_ips, ["10.10.0.2/32"]);
+        assert!(bastion.routes_traffic());
+    }
+
+    #[test]
+    fn ssh_behind_a_bastion_comes_from_its_endpoint() {
+        let gateway = "usecode_endpoint: 198.51.100.1:51820\nusecode_gateway:\n  - \
+                       tcp:6443:203.0.113.5\n  - tcp:22:203.0.113.5\n  - \
+                       tcp:6443:203.0.113.6\n";
+        let vars = BTreeMap::from([
+            ("bastion", member("10.10.0.1", gateway)),
+            ("laptop", member("10.10.0.2", "")),
+        ]);
+        let (_tmp, inv) = new_inventory(SETTINGS, &vars);
+        let ip = |s: &str| s.parse().unwrap();
+
+        assert_eq!(
+            inv.ssh_bastions(ip("203.0.113.5"), 22).unwrap(),
+            ["198.51.100.1"]
+        );
+        assert!(
+            inv.ssh_bastions(ip("203.0.113.5"), 2222)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(inv.ssh_bastions(ip("203.0.113.6"), 22).unwrap().is_empty());
+        assert!(inv.behind_a_bastion(ip("203.0.113.6")).unwrap());
+        assert!(!inv.behind_a_bastion(ip("203.0.113.7")).unwrap());
+    }
+
+    #[test]
+    fn kube_destinations_follow_the_nodes() {
+        let gateway = "usecode_endpoint: 198.51.100.1:51820\nusecode_gateway:\n  - \
+                       tcp:6443:kube-controllers\n  - tcp:22:kube-nodes\n  - \
+                       tcp:443:192.0.2.9\n";
+        let vars = BTreeMap::from([
+            ("bastion", member("10.10.0.1", gateway)),
+            ("cp-1", "usecode_kube: controller\n".to_string()),
+            ("worker-1", "usecode_kube: worker\n".to_string()),
+            ("other", "ansible_user: root\n".to_string()),
+        ]);
+        let (_tmp, mut inv) = new_inventory(SETTINGS, &vars);
+        inv.expand_gateways(|h| match h.name.as_str() {
+            "cp-1" => Some("203.0.113.1".parse().unwrap()),
+            "worker-1" => Some("203.0.113.2".parse().unwrap()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(
+            inv.host("bastion").unwrap().gateway,
+            [
+                "tcp:6443:203.0.113.1",
+                "tcp:22:203.0.113.1",
+                "tcp:22:203.0.113.2",
+                "tcp:443:192.0.2.9"
+            ]
+        );
+
+        let (_tmp, mut inv) = new_inventory(SETTINGS, &vars);
+        let err = inv.expand_gateways(|_| None).unwrap_err().to_string();
+        assert!(err.contains("public address"), "{err}");
+    }
+
+    #[test]
+    fn a_port_range_covers_its_ends() {
+        assert!(super::port_covers("22", 22));
+        assert!(super::port_covers("20:30", 30));
+        assert!(!super::port_covers("20:30", 31));
+    }
+
+    #[test]
+    fn a_gateway_to_a_members_endpoint_is_refused() {
+        let vars = BTreeMap::from([
+            (
+                "bastion",
+                member(
+                    "10.10.0.1",
+                    "usecode_gateway: [\"tcp:6443:203.0.113.0/24\"]\n",
+                ),
+            ),
+            (
+                "edge",
+                member("10.10.0.2", "usecode_endpoint: 203.0.113.9:51820\n"),
+            ),
+        ]);
+        let (_tmp, inv) = new_inventory(SETTINGS, &vars);
+        let err = inv.config_for("bastion").unwrap_err().to_string();
+        assert!(err.contains("endpoint"), "{err}");
     }
 
     #[test]

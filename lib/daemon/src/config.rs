@@ -54,6 +54,12 @@ pub struct Peer {
     pub allowed_ips: Vec<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub persistent_keepalive: i64,
+    /// What this peer, a bastion, passes on (its [`Config::gateway`]):
+    /// only traffic to those protocols and ports is steered through it
+    /// ([`crate::steer`]); the rest of the traffic to the same addresses
+    /// goes the usual way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gateway: Vec<String>,
 }
 
 /// Either a local declaration ("I run this on `local_port`") or a
@@ -99,6 +105,13 @@ impl Service {
 /// The root uc net mesh configuration.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Config {
+    /// What this host passes on from the tunnel to the outside world, as
+    /// `"<tcp|udp>:<port>:<destination>"`, e.g. `"tcp:6443:203.0.113.5"`:
+    /// the host is a bastion for those destinations. Traffic from the
+    /// tunnel to anything else is not forwarded. Kept first: TOML wants
+    /// plain values before tables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gateway: Vec<String>,
     #[serde(rename = "wireguard", default)]
     pub interface: Interface,
     #[serde(rename = "peer", default, skip_serializing_if = "Vec::is_empty")]
@@ -224,6 +237,28 @@ impl Config {
         self.services.iter().filter(|s| s.is_forward()).collect()
     }
 
+    /// Whether this host routes traffic for others: forward rules, or a
+    /// gateway. Either needs IP forwarding and this daemon's iptables
+    /// chains.
+    pub fn routes_traffic(&self) -> bool {
+        !self.forwards().is_empty() || !self.gateway.is_empty()
+    }
+
+    /// The parsed [`Config::gateway`] entries: what this host passes on.
+    pub fn gateways(&self) -> Result<Vec<Gateway>> {
+        self.gateway.iter().map(|s| parse_gateway(s)).collect()
+    }
+
+    /// What this host steers through the bastions among its peers: their
+    /// parsed [`Peer::gateway`] entries.
+    pub fn steered(&self) -> Result<Vec<Gateway>> {
+        self.peers
+            .iter()
+            .flat_map(|p| &p.gateway)
+            .map(|s| parse_gateway(s))
+            .collect()
+    }
+
     /// Whether this host is in the mesh at all. The mesh is off until a
     /// `[wireguard]` section gives this host an address - which is how a
     /// host comes out of `uc daemon install` - and everything that needs
@@ -273,6 +308,11 @@ impl Config {
             if p.allowed_ips.is_empty() {
                 errs.push(format!("peer[{i}]: allowed_ips is required"));
             }
+            for (j, g) in p.gateway.iter().enumerate() {
+                if let Err(e) = parse_gateway(g) {
+                    errs.push(format!("peer[{i}].gateway[{j}]: {e}"));
+                }
+            }
         }
 
         for (i, s) in self.services.iter().enumerate() {
@@ -306,8 +346,59 @@ impl Config {
             }
         }
 
+        for (i, g) in self.gateway.iter().enumerate() {
+            if let Err(e) = parse_gateway(g) {
+                errs.push(format!("gateway[{i}]: {e}"));
+            }
+        }
+
         join_errs(errs)
     }
+}
+
+/// One entry of [`Config::gateway`]: traffic from the tunnel this host
+/// passes on to `destination`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gateway {
+    /// `tcp` or `udp`.
+    pub proto: String,
+    /// iptables-ready, e.g. `"6443"` or `"9000:9100"`.
+    pub port: String,
+    /// An IPv4 address or CIDR.
+    pub destination: String,
+}
+
+impl Gateway {
+    /// The destination as a CIDR, the way WireGuard's allowed-ips and a
+    /// route want it.
+    pub fn cidr(&self) -> String {
+        if self.destination.contains('/') {
+            self.destination.clone()
+        } else {
+            format!("{}/32", self.destination)
+        }
+    }
+}
+
+/// Parse `"<tcp|udp>:<port>:<destination>"`, written the way a firewall
+/// allow rule is, with the destination where the source would be.
+pub fn parse_gateway(spec: &str) -> Result<Gateway> {
+    let allow = crate::firewall::parse_allow(spec)?;
+    let Some(destination) = allow.source else {
+        bail!("gateway {spec:?}: want <tcp|udp>:<port>:<destination>");
+    };
+    let ip = parse_cidr(&destination)
+        .map(|(ip, _)| ip)
+        .or_else(|_| destination.parse::<IpAddr>())
+        .map_err(|_| Error(format!("gateway {spec:?}: bad destination")))?;
+    if !ip.is_ipv4() {
+        bail!("gateway {spec:?}: only IPv4 destinations are passed on for now");
+    }
+    Ok(Gateway {
+        proto: allow.proto,
+        port: allow.port,
+        destination,
+    })
 }
 
 fn join_errs(errs: Vec<String>) -> Result<()> {

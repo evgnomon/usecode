@@ -344,3 +344,29 @@ fn init_starts_an_empty_inventory_and_keeps_an_existing_one() {
     let back = Inventory::load(&dir).expect("reload");
     assert_eq!(back.hosts.len(), 1);
 }
+
+#[test]
+fn the_kube_role_is_kept_in_host_vars_and_taken_out_again() {
+    let vars = BTreeMap::from([(
+        "cp-1",
+        "---\n# hand comment\nansible_user: root\n".to_string(),
+    )]);
+    let (_tmp, mut inv) = new_inventory("usecode_network: 10.10.0.0/24\n", &vars);
+
+    assert!(inv.set_kube("cp-1", KUBE_CONTROLLER).unwrap());
+    assert!(!inv.set_kube("cp-1", KUBE_CONTROLLER).unwrap());
+    let back = Inventory::load(&inv.dir).unwrap();
+    assert_eq!(back.host("cp-1").unwrap().kube, KUBE_CONTROLLER);
+
+    assert!(inv.set_kube("cp-1", KUBE_WORKER).unwrap());
+    let text = fs::read_to_string(inv.host_vars_path("cp-1")).unwrap();
+    assert_eq!(text.matches("usecode_kube:").count(), 1, "{text}");
+    assert!(
+        text.contains("# hand comment\nansible_user: root\n"),
+        "{text}"
+    );
+
+    assert!(inv.set_kube("cp-1", "").unwrap());
+    let text = fs::read_to_string(inv.host_vars_path("cp-1")).unwrap();
+    assert_eq!(text, "---\n# hand comment\nansible_user: root\n");
+}

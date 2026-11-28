@@ -16,6 +16,11 @@
 //! Kubernetes controller: while `uc kube` has one on the host, its API,
 //! its pods and its fellow controllers are let in too.
 //!
+//! A host behind a bastion lets SSH in from the bastion only: `uc net
+//! mesh apply` puts the bastion's address in the settings
+//! ([`crate::firewall::Settings::ssh_via`]) when its gateway passes SSH
+//! on to the host.
+//!
 //! The module also makes sure nothing else on the host will flush the
 //! rules out from under it: because iptables here is the nftables
 //! backend, an enabled `nftables.service` (which loads a config that
@@ -70,8 +75,16 @@ impl Module for Firewall {
         fw::apply(&settings, ssh, &cfg, &kube)?;
 
         self.converged = Some(stamp);
+        let from = match settings.ssh_sources() {
+            None => "anyone".to_string(),
+            Some(_) if !settings.ssh_via.is_empty() => {
+                format!("the bastion {} only", settings.ssh_via.join(", "))
+            }
+            Some([]) => "the mesh and the nodes only".to_string(),
+            Some(sources) => sources.join(", "),
+        };
         eprintln!(
-            "firewall: default-deny inbound (ipv4+ipv6), ssh {ssh}, {} extra rule(s)",
+            "firewall: default-deny inbound (ipv4+ipv6), ssh {ssh} from {from}, {} extra rule(s)",
             settings.allow.len()
         );
         Ok(())

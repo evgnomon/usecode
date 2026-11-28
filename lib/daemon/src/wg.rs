@@ -51,7 +51,77 @@ pub fn up(cfg: &Config) -> Result<()> {
 
     run("ip", &["link", "set", "dev", iface, "up"]).ctx("set interface up")?;
 
+    routes(cfg)
+}
+
+/// Route what a peer carries beyond the tunnel network - the
+/// destinations of a bastion ([`crate::config::Config::gateway`]) -
+/// through the tunnel, and drop the routes nothing asks for any more.
+/// The tunnel network's own route comes with the address.
+fn routes(cfg: &Config) -> Result<()> {
+    let iface = &cfg.interface.name;
+    let own = crate::net::Prefix::parse(&cfg.interface.address).ok();
+    let wanted = extra_routes(cfg, own);
+
+    // `ip route replace` marks its routes `proto boot`, the kernel's own
+    // route is `proto kernel`: only the former are ours to drop.
+    let out = Command::new("ip")
+        .args(["-o", "route", "show", "dev", iface, "proto", "boot"])
+        .output()
+        .ctx("list the tunnel's routes")?;
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let Some(dest) = line.split_whitespace().next() else {
+            continue;
+        };
+        let dest = if dest.contains('/') {
+            dest.to_string()
+        } else {
+            format!("{dest}/32")
+        };
+        if !wanted.contains(&dest) {
+            run("ip", &["route", "del", &dest, "dev", iface])
+                .with_ctx(|| format!("drop the route to {dest}"))?;
+        }
+    }
+    for dest in &wanted {
+        run("ip", &["route", "replace", dest, "dev", iface])
+            .with_ctx(|| format!("route {dest} through {iface}"))?;
+    }
     Ok(())
+}
+
+/// The IPv4 allowed-ips of the peers that lie outside `own`, the tunnel
+/// network, deduplicated. A bastion's destinations are left out: only
+/// some of their ports go through the tunnel, and [`crate::steer`]
+/// routes those.
+fn extra_routes(cfg: &Config, own: Option<crate::net::Prefix>) -> Vec<String> {
+    let steered: Vec<String> = cfg
+        .peers
+        .iter()
+        .flat_map(|p| &p.gateway)
+        .filter_map(|g| crate::config::parse_gateway(g).ok())
+        .map(|g| g.cidr())
+        .collect();
+    let mut wanted: Vec<String> = Vec::new();
+    for cidr in cfg.peers.iter().flat_map(|p| &p.allowed_ips) {
+        if steered.contains(cidr) {
+            continue;
+        }
+        let Ok(prefix) = crate::net::Prefix::parse(cidr) else {
+            continue; // IPv6, or not a CIDR
+        };
+        let (ip, _) = crate::net::parse_cidr(cidr).expect("parsed above");
+        let std::net::IpAddr::V4(v4) = ip else {
+            continue;
+        };
+        if own.is_some_and(|o| o.contains(v4) && o.bits() <= prefix.bits()) {
+            continue;
+        }
+        if !wanted.contains(cidr) {
+            wanted.push(cidr.clone());
+        }
+    }
+    wanted
 }
 
 /// Remove the WireGuard interface. A no-op if it does not exist.
@@ -176,4 +246,64 @@ pub fn run(name: &str, args: &[&str]) -> Result<()> {
         out.status,
         combined.trim()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Interface, Peer};
+
+    #[test]
+    fn only_what_lies_beyond_the_tunnel_network_is_routed() {
+        let cfg = Config {
+            interface: Interface {
+                name: "wg-uc".into(),
+                address: "10.10.0.2/24".into(),
+                listen_port: 51820,
+                mtu: 0,
+            },
+            peers: vec![Peer {
+                name: "bastion".into(),
+                public_key: "k".into(),
+                allowed_ips: vec![
+                    "10.10.0.1/32".into(),
+                    "203.0.113.5/32".into(),
+                    "198.51.100.0/24".into(),
+                ],
+                ..Peer::default()
+            }],
+            ..Config::default()
+        };
+        let own = crate::net::Prefix::parse(&cfg.interface.address).ok();
+        assert_eq!(
+            extra_routes(&cfg, own),
+            ["203.0.113.5/32", "198.51.100.0/24"]
+        );
+    }
+
+    #[test]
+    fn a_bastions_destinations_are_left_to_steering() {
+        let cfg = Config {
+            interface: Interface {
+                name: "wg-uc".into(),
+                address: "10.10.0.2/24".into(),
+                listen_port: 51820,
+                mtu: 0,
+            },
+            peers: vec![Peer {
+                name: "bastion".into(),
+                public_key: "k".into(),
+                allowed_ips: vec![
+                    "10.10.0.1/32".into(),
+                    "203.0.113.5/32".into(),
+                    "198.51.100.0/24".into(),
+                ],
+                gateway: vec!["tcp:22:203.0.113.5".into()],
+                ..Peer::default()
+            }],
+            ..Config::default()
+        };
+        let own = crate::net::Prefix::parse(&cfg.interface.address).ok();
+        assert_eq!(extra_routes(&cfg, own), ["198.51.100.0/24"]);
+    }
 }

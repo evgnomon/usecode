@@ -139,7 +139,35 @@ pub struct Host {
     /// with `uc net mesh forward` on the host itself).
     #[serde(rename = "usecode_services", default)]
     pub services: Vec<serde_yaml::Value>,
+
+    /// What this host passes on from the tunnel to the outside, as
+    /// `"<tcp|udp>:<port>:<destination>"` (e.g. `"tcp:6443:203.0.113.5"`):
+    /// a bastion. The other members steer those ports through it. The
+    /// destination may also be `kube-nodes` or `kube-controllers`, every
+    /// such host as `uc kube` keeps them ([`Host::kube`]).
+    #[serde(
+        rename = "usecode_gateway",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub gateway: Vec<String>,
+
+    /// The host's part in Kubernetes: `controller`, `worker`, or empty
+    /// for none. Kept by `uc kube` as it adds and takes out nodes, so a
+    /// bastion's `kube-nodes` / `kube-controllers` gateway follows the
+    /// cluster without being edited by hand.
+    #[serde(
+        rename = "usecode_kube",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub kube: String,
 }
+
+/// [`Host::kube`] for a Kubernetes controller.
+pub const KUBE_CONTROLLER: &str = "controller";
+/// [`Host::kube`] for a Kubernetes worker.
+pub const KUBE_WORKER: &str = "worker";
 
 /// The topology as read off disk.
 #[derive(Debug)]
@@ -325,6 +353,24 @@ impl Inventory {
     /// Look up a member by inventory hostname.
     pub fn host(&self, name: &str) -> Option<&Host> {
         self.hosts.iter().find(|h| h.name == name)
+    }
+
+    /// Record `name`'s part in Kubernetes ([`Host::kube`]; empty for
+    /// none) in its host_vars file. Only that key's lines change; the
+    /// rest of the file stays as it is. Returns whether anything changed.
+    pub fn set_kube(&mut self, name: &str, role: &str) -> Result<bool> {
+        let path = self.host_vars_path(name);
+        let Some(host) = self.hosts.iter_mut().find(|h| h.name == name) else {
+            bail!("{name} is not in the inventory");
+        };
+        if host.kube == role {
+            return Ok(false);
+        }
+        let text = fs::read_to_string(&path).with_ctx(|| format!("read {}", path.display()))?;
+        fs::write(&path, with_kube(&text, role))
+            .with_ctx(|| format!("write {}", path.display()))?;
+        host.kube = role.to_string();
+        Ok(true)
     }
 
     /// Record a host with the daemon only - no address, no key, the
@@ -620,6 +666,27 @@ const MESH_NOTE: &str = "usecode_address was allocated from\n\
 # usecode_network in group_vars/usecode/main.yml, and the private key half\n\
 # of usecode_public_key is in group_vars/usecode/secrets.yml under this\n\
 # host's name.\n";
+
+/// The comment `uc kube` puts above [`Host::kube`].
+const KUBE_NOTE: &str = "# Its part in Kubernetes, kept by `uc kube`: a bastion's kube-nodes and\n\
+# kube-controllers gateway follow it.\n";
+
+/// A host_vars file's text with `usecode_kube` set to `role`, or taken
+/// out when `role` is empty. Every other line stays as it was.
+fn with_kube(text: &str, role: &str) -> String {
+    let mut out: String = text
+        .lines()
+        .filter(|l| !l.starts_with("usecode_kube:") && !KUBE_NOTE.lines().any(|n| n == *l))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
+    if !role.is_empty() {
+        out.push_str(&format!("\n{KUBE_NOTE}usecode_kube: {role}\n"));
+    }
+    out
+}
 
 fn valid_name(name: &str) -> Result<()> {
     if name.is_empty() {

@@ -44,6 +44,12 @@ the host and the daemon there reloads.
   unallow HOST RULE...        remove exceptions (matched as written)
   ssh-port HOST PORT          keep this port open for SSH (default: what
                               sshd reports, or 22)
+  ssh-from HOST SOURCE...     only let these reach SSH: addresses, CIDRs or
+                              host names (their public address), e.g. a
+                              bastion and your own; the list replaces the
+                              last one. The mesh and the other Kubernetes
+                              nodes get in either way
+  ssh-from HOST --anyone      let anyone reach SSH again (the default)
   enable HOST                 turn the default-deny policy on
   disable HOST                turn it off (open the host)
 
@@ -75,7 +81,9 @@ fn run(args: &[String]) -> Result<()> {
             println!("{USAGE}");
             Ok(())
         }
-        "status" | "allow" | "unallow" | "ssh-port" | "enable" | "disable" if wants_help(rest) => {
+        "status" | "allow" | "unallow" | "ssh-port" | "ssh-from" | "enable" | "disable"
+            if wants_help(rest) =>
+        {
             let section = usage_of(USAGE, &format!("  {cmd} "));
             let host = USAGE.rsplit("\n\n").next().unwrap_or_default();
             println!("usage: uc net firewall {cmd} ...\n\n{section}\n{host}");
@@ -85,6 +93,7 @@ fn run(args: &[String]) -> Result<()> {
         "allow" => edit_list(rest, true),
         "unallow" => edit_list(rest, false),
         "ssh-port" => ssh_port(rest),
+        "ssh-from" => ssh_from(rest),
         "enable" => set_enabled(rest, true),
         "disable" => set_enabled(rest, false),
         other => bail!("{USAGE}\n\nunknown command {other:?}"),
@@ -401,6 +410,68 @@ fn ssh_port(args: &[String]) -> Result<()> {
         settings.ssh_port = Some(port);
         Ok(())
     })
+}
+
+const SSH_FROM_USAGE: &str = "usage: uc net firewall ssh-from HOST (SOURCE... | --anyone)";
+
+/// Who may reach SSH on a host: the sources given (addresses, CIDRs or
+/// host names, taken by their public address), or anyone again.
+fn ssh_from(args: &[String]) -> Result<()> {
+    let (name, rest) = split(args, SSH_FROM_USAGE)?;
+    let anyone = rest.iter().any(|a| a == "--anyone");
+    let given: Vec<&String> = rest.iter().filter(|a| *a != "--anyone").collect();
+    let sources = match (anyone, given.is_empty()) {
+        (true, true) => None,
+        (false, false) => {
+            let mut sources = Vec::new();
+            for from in given {
+                let addr = source_address(from)?;
+                if !sources.contains(&addr) {
+                    sources.push(addr);
+                }
+            }
+            Some(sources)
+        }
+        _ => bail!("{SSH_FROM_USAGE}"),
+    };
+    update(name, |settings| {
+        settings.ssh_from = sources;
+        if !settings.ssh_via.is_empty() {
+            eprintln!(
+                "{name}: kept, but SSH comes in through the bastion {} only, as `uc net mesh \
+                 apply` set it; ssh-from counts again once no bastion passes SSH on",
+                settings.ssh_via.join(", ")
+            );
+        }
+        Ok(())
+    })
+}
+
+/// A source as a host sees it: an address or CIDR as given, or a host's
+/// public address - from the inventory, else what ssh resolves it to -
+/// never its mesh address.
+fn source_address(from: &str) -> Result<String> {
+    use std::net::{IpAddr, ToSocketAddrs};
+    if from.parse::<IpAddr>().is_ok() || uc_daemon::net::parse_cidr(from).is_ok() {
+        return Ok(from.to_string());
+    }
+    let inventory_host = inventory::find()
+        .ok()
+        .and_then(|dir| Inventory::load(&dir).ok())
+        .and_then(|inv| inv.host(from).map(|h| h.ansible_host.clone()))
+        .filter(|h| !h.is_empty());
+    let public = inventory_host
+        .or_else(|| ssh_hostname(from))
+        .unwrap_or_else(|| from.to_string());
+    if public.parse::<IpAddr>().is_ok() {
+        return Ok(public);
+    }
+    (public.as_str(), 0)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut addrs| addrs.find(|a| a.is_ipv4()))
+        .map(|a| a.ip().to_string())
+        .ok_or_else(|| err!("can't resolve {public} ({from}) to an address"))
 }
 
 fn set_enabled(args: &[String], enabled: bool) -> Result<()> {

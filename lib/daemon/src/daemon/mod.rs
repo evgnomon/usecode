@@ -26,6 +26,7 @@ pub mod host;
 pub mod kube;
 pub mod mesh;
 pub mod relay;
+pub mod ssh;
 
 use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
@@ -57,6 +58,7 @@ fn modules() -> Vec<Box<dyn Module>> {
     vec![
         Box::new(mesh::Mesh::default()),
         Box::new(firewall::Firewall::default()),
+        Box::new(ssh::Ssh::default()),
         Box::new(kube::Kube::default()),
         Box::new(relay::Relay::default()),
         // Last, so its heartbeat says how every other module just did.

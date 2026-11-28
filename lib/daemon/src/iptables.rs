@@ -60,10 +60,86 @@ pub fn apply(cfg: &Config) -> Result<()> {
         ],
     )
     .ctx("masquerade")?;
-    run("iptables", &["-A", FWD_CHAIN, "-i", iface, "-j", "ACCEPT"]).ctx("forward accept (in)")?;
+    for rule in gateway_rules(cfg)? {
+        let argv: Vec<&str> = rule.iter().map(String::as_str).collect();
+        run("iptables", &argv).ctx("gateway rule")?;
+    }
+    if cfg.gateway.is_empty() {
+        run("iptables", &["-A", FWD_CHAIN, "-i", iface, "-j", "ACCEPT"])
+            .ctx("forward accept (in)")?;
+    }
     run("iptables", &["-A", FWD_CHAIN, "-o", iface, "-j", "ACCEPT"]).ctx("forward accept (out)")?;
 
     Ok(())
+}
+
+/// A bastion's rules: what comes in through the tunnel is passed on to
+/// its gateway destinations only, leaving with the host's own address,
+/// and everything else from the tunnel is dropped - so a member can't
+/// use the bastion to reach anywhere else. Empty without a gateway.
+fn gateway_rules(cfg: &Config) -> Result<Vec<Vec<String>>> {
+    let gateways = cfg.gateways()?;
+    if gateways.is_empty() {
+        return Ok(Vec::new());
+    }
+    let iface = cfg.interface.name.as_str();
+    let tunnel = cfg.interface.address.as_str();
+    let words = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let mut rules = vec![words(&[
+        "-A",
+        FWD_CHAIN,
+        "-i",
+        iface,
+        "-m",
+        "conntrack",
+        "--ctstate",
+        "ESTABLISHED,RELATED",
+        "-j",
+        "ACCEPT",
+    ])];
+    for g in &gateways {
+        let comment = format!("uc-daemon:gateway:{}:{}", g.destination, g.port);
+        rules.push(words(&[
+            "-A",
+            FWD_CHAIN,
+            "-i",
+            iface,
+            "-p",
+            &g.proto,
+            "-d",
+            &g.destination,
+            "--dport",
+            &g.port,
+            "-j",
+            "ACCEPT",
+            "-m",
+            "comment",
+            "--comment",
+            &comment,
+        ]));
+        rules.push(words(&[
+            "-t",
+            "nat",
+            "-A",
+            POST_CHAIN,
+            "-s",
+            tunnel,
+            "-p",
+            &g.proto,
+            "-d",
+            &g.destination,
+            "--dport",
+            &g.port,
+            "-j",
+            "MASQUERADE",
+            "-m",
+            "comment",
+            "--comment",
+            &comment,
+        ]));
+    }
+    rules.push(words(&["-A", FWD_CHAIN, "-i", iface, "-j", "DROP"]));
+    Ok(rules)
 }
 
 /// Remove uc net mesh's jump rules and chains, if present. A no-op (not an
@@ -143,6 +219,31 @@ mod tests {
         assert_eq!(rule[5], "tcp", "protocol defaults to tcp: {rule:?}");
         assert!(rule.contains(&"10.10.0.3:8443".to_string()), "{rule:?}");
         assert!(rule.contains(&"uc-daemon:web".to_string()), "{rule:?}");
+    }
+
+    #[test]
+    fn a_bastion_passes_on_its_destinations_only() {
+        let mut cfg = Config::default();
+        cfg.interface.name = "wg-uc".into();
+        cfg.interface.address = "10.10.0.1/24".into();
+        assert!(gateway_rules(&cfg).unwrap().is_empty());
+
+        cfg.gateway = vec!["tcp:6443:203.0.113.5".into()];
+        let rules: Vec<String> = gateway_rules(&cfg)
+            .unwrap()
+            .iter()
+            .map(|r| r.join(" "))
+            .collect();
+        assert!(
+            rules[1].starts_with(
+                "-A UC_DAEMON_FWD -i wg-uc -p tcp -d 203.0.113.5 --dport 6443 -j ACCEPT"
+            )
+        );
+        assert!(rules[2].starts_with(
+            "-t nat -A UC_DAEMON_POST -s 10.10.0.1/24 -p tcp -d 203.0.113.5 --dport 6443 -j \
+             MASQUERADE"
+        ));
+        assert_eq!(rules.last().unwrap(), "-A UC_DAEMON_FWD -i wg-uc -j DROP");
     }
 
     #[test]

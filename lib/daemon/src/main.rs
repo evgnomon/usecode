@@ -125,7 +125,10 @@ Fleet (run on the control node, in a checkout of this repo):
                                        vault)
   uc net mesh apply [NAME...]          hand every member (or those named) its
                                        key and config; the usecode daemon
-                                       there sets the mesh up
+                                       there sets the mesh up. A host a
+                                       bastion passes SSH on to (its
+                                       usecode_gateway) lets SSH in from
+                                       the bastion only
 
 Setup (run on the host itself, for a mesh you drive by hand instead):
   uc net mesh export  [-out FILE] [-address CIDR] [-endpoint HOST:PORT]
@@ -392,6 +395,7 @@ fn import_peer(args: &[String]) -> Result<()> {
         endpoint: desc.endpoint,
         allowed_ips: ips,
         persistent_keepalive: fs.get_int("persistent-keepalive"),
+        gateway: Vec::new(),
     });
     cfg.save(&path)?;
 

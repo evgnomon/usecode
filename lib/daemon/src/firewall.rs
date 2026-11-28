@@ -76,6 +76,19 @@ pub struct Settings {
     /// and falls back to 22.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_port: Option<u16>,
+    /// Who may reach SSH: addresses or CIDRs, e.g. a bastion's and your
+    /// own. Left out (`None`), anyone may; the mesh and, on a Kubernetes
+    /// node, the other nodes get in either way. Set with `uc net firewall
+    /// ssh-from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_from: Option<Vec<String>>,
+    /// The bastions that pass SSH on to this host, by the address their
+    /// traffic leaves with. Not set by hand: `uc net mesh apply` works it
+    /// out from the bastions' `usecode_gateway` in the inventory. While
+    /// there are any, SSH is only let in from them - the way in is the
+    /// tunnel - and [`Settings::ssh_from`] is not used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_via: Vec<String>,
     /// Extra inbound exceptions, `"<tcp|udp>:<port>[:<source>]"`, e.g.
     /// `"tcp:443"` or `"udp:8000-8100:10.0.0.0/8"`. A missing source, or
     /// `*`, means any host; an IPv4 source only opens the IPv4 rule, an
@@ -93,6 +106,8 @@ impl Default for Settings {
         Settings {
             enabled: true,
             ssh_port: None,
+            ssh_from: None,
+            ssh_via: Vec::new(),
             allow: Vec::new(),
         }
     }
@@ -137,7 +152,26 @@ impl Settings {
         for rule in &self.allow {
             parse_allow(rule)?;
         }
+        for source in self.ssh_from.iter().flatten() {
+            if source_family(source).is_none() {
+                bail!("ssh_from {source:?} is not an IP address or CIDR");
+            }
+        }
+        for source in &self.ssh_via {
+            if source_family(source).is_none() {
+                bail!("ssh_via {source:?} is not an IP address or CIDR");
+            }
+        }
         Ok(())
+    }
+
+    /// Who may reach SSH: `None` for anyone, else only these sources.
+    /// Behind a bastion ([`Settings::ssh_via`]) that is the bastion.
+    pub fn ssh_sources(&self) -> Option<&[String]> {
+        if !self.ssh_via.is_empty() {
+            return Some(&self.ssh_via);
+        }
+        self.ssh_from.as_deref()
     }
 }
 
@@ -281,14 +315,19 @@ pub fn inbound_rules(
 
     rules.extend(kube::inbound_rules(kube, family == Family::V4));
 
-    rules.push(rule(&[
-        "-p",
-        "tcp",
-        "--dport",
-        &ssh_port.to_string(),
-        "-j",
-        "ACCEPT",
-    ]));
+    let ssh = ssh_port.to_string();
+    match settings.ssh_sources() {
+        None => rules.push(rule(&["-p", "tcp", "--dport", &ssh, "-j", "ACCEPT"])),
+        Some(sources) => {
+            for source in sources {
+                if source_family(source) == Some(family) {
+                    rules.push(rule(&[
+                        "-s", source, "-p", "tcp", "--dport", &ssh, "-j", "ACCEPT",
+                    ]));
+                }
+            }
+        }
+    }
 
     for spec in &settings.allow {
         let allow = parse_allow(spec)?;
@@ -613,6 +652,74 @@ mod tests {
         assert!(!rules.iter().any(|r| r.contains("wg-uc")), "{rules:?}");
         assert!(rules.iter().any(|r| r.contains("--dport 22")));
         assert!(rules.iter().any(|r| r.contains("--sport 67")));
+    }
+
+    #[test]
+    fn ssh_from_only_lets_its_sources_reach_ssh() {
+        let settings = Settings {
+            ssh_from: Some(vec!["198.51.100.9".into(), "2001:db8::/32".into()]),
+            ..Settings::default()
+        };
+        let rules_for = |family| {
+            joined(
+                &inbound_rules(
+                    family,
+                    &settings,
+                    22,
+                    &Config::default(),
+                    &kube::Settings::default(),
+                )
+                .unwrap(),
+            )
+        };
+        let v4 = rules_for(Family::V4);
+        assert!(v4.contains(&"-s 198.51.100.9 -p tcp --dport 22 -j ACCEPT".to_string()));
+        assert!(
+            !v4.contains(&"-p tcp --dport 22 -j ACCEPT".to_string()),
+            "{v4:?}"
+        );
+        assert!(!v4.iter().any(|r| r.contains("2001:db8")), "{v4:?}");
+        let v6 = rules_for(Family::V6);
+        assert!(v6.contains(&"-s 2001:db8::/32 -p tcp --dport 22 -j ACCEPT".to_string()));
+
+        let bad = Settings {
+            ssh_from: Some(vec!["home".into()]),
+            ..Settings::default()
+        };
+        assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn behind_a_bastion_only_the_bastion_reaches_ssh() {
+        let settings = Settings {
+            ssh_from: Some(vec!["198.51.100.9".into()]),
+            ssh_via: vec!["203.0.113.1".into()],
+            ..Settings::default()
+        };
+        let v4 = joined(
+            &inbound_rules(
+                Family::V4,
+                &settings,
+                22,
+                &Config::default(),
+                &kube::Settings::default(),
+            )
+            .unwrap(),
+        );
+        let ssh: Vec<&String> = v4.iter().filter(|r| r.contains("--dport 22")).collect();
+        assert_eq!(
+            ssh,
+            ["-s 203.0.113.1 -p tcp --dport 22 -j ACCEPT"],
+            "{v4:?}"
+        );
+
+        let back = Settings::parse(&settings.encode().unwrap()).unwrap();
+        assert_eq!(back.ssh_via, settings.ssh_via);
+        let bad = Settings {
+            ssh_via: vec!["bastion".into()],
+            ..Settings::default()
+        };
+        assert!(bad.validate().is_err());
     }
 
     #[test]

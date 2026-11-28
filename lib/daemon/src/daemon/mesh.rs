@@ -69,9 +69,11 @@ impl Module for Mesh {
 /// that survives a reboot.
 fn prepare(cfg: &Config) -> Result<()> {
     let mut tools = vec![("wg", "wireguard-tools"), ("ip", "iproute2")];
-    if !cfg.forwards().is_empty() {
+    if cfg.routes_traffic() {
         tools.push(("iptables", "iptables"));
         host::put(SYSCTL_PATH, b"net.ipv4.ip_forward=1\n", 0o644)?;
+    } else if !cfg.steered()?.is_empty() {
+        tools.push(("iptables", "iptables"));
     }
     host::ensure_tools(&tools)
 }
@@ -81,11 +83,12 @@ fn summary(cfg: &Config) -> String {
         return "off".to_string();
     }
     format!(
-        "up on {} ({}, {} peers, {} forwards)",
+        "up on {} ({}, {} peers, {} forwards, {} gateways)",
         cfg.interface.name,
         cfg.interface.address,
         cfg.peers.len(),
-        cfg.forwards().len()
+        cfg.forwards().len(),
+        cfg.gateway.len()
     )
 }
 
