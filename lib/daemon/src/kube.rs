@@ -98,6 +98,238 @@ pub struct Settings {
     /// current stable release, installed once and then left alone.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
+    /// The cluster is set up the way ADR-0001 (docs/adr) wants it: k3s
+    /// hardened along the CIS guide (restricted Pod Security by default,
+    /// audit logs, Secrets encrypted at rest, seccomp by default, kernel
+    /// defaults protected, no Traefik or ServiceLB), the controllers kept
+    /// for the cluster's own pods, and the ingress zone guarded by an
+    /// admission policy. Every node of a cluster has the same value, set
+    /// when the cluster is founded.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hardened: bool,
+    /// The zone a worker is in ([`ZONES`]): its node is labelled
+    /// [`ZONE_LABEL`]`=<zone>`, and an `ingress` node is tainted
+    /// ([`INGRESS_TAINT`]) so only the edge proxies run there. Empty for
+    /// none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub zone: String,
+}
+
+/// The zones a worker can be in: `ingress` runs the edge proxies and
+/// nothing else, `worker` runs the product.
+pub const ZONES: [&str; 2] = [ZONE_INGRESS, ZONE_WORKER];
+pub const ZONE_INGRESS: &str = "ingress";
+pub const ZONE_WORKER: &str = "worker";
+
+/// The node label saying which zone a node is in. A kubelet can't set a
+/// `node-restriction.kubernetes.io/` label on its own node (the
+/// NodeRestriction admission plugin stops it), so a compromised node
+/// can't move itself into another zone: `uc kube` sets it as the admin.
+pub const ZONE_LABEL: &str = "node-restriction.kubernetes.io/zone";
+
+/// The taint key of a zone's nodes, and the namespace label that lets a
+/// namespace's pods tolerate it ([`hardening_manifest`]).
+pub const ZONE_TAINT_KEY: &str = "usecode.dev/zone";
+
+/// What an ingress node is tainted with. `NoExecute`, not `NoSchedule`,
+/// so a pod bound to the node by name, past the scheduler, doesn't stay
+/// either.
+pub const INGRESS_TAINT: &str = "usecode.dev/zone=ingress:NoExecute";
+
+/// What a hardened controller is tainted with, so only the cluster's own
+/// pods (which tolerate it) run next to etcd.
+pub const CONTROLLER_TAINT: &str = "CriticalAddonsOnly=true:NoExecute";
+
+/// The kernel settings a kubelet with `protect-kernel-defaults` insists
+/// on, and where the daemon puts them.
+pub const SYSCTL_PATH: &str = "/etc/sysctl.d/90-kubelet.conf";
+pub const SYSCTLS: &str = "# Written by the usecode daemon: what a hardened kubelet wants.\n\
+vm.panic_on_oom=0\n\
+vm.overcommit_memory=1\n\
+kernel.panic=10\n\
+kernel.panic_on_oops=1\n";
+
+/// The Pod Security admission config of a hardened controller.
+pub const PSA_PATH: &str = "/etc/rancher/k3s/psa.yaml";
+/// The API server's audit policy on a hardened controller.
+pub const AUDIT_POLICY_PATH: &str = "/etc/rancher/k3s/audit.yaml";
+/// Where the API server writes its audit log.
+pub const AUDIT_LOG_DIR: &str = "/var/lib/rancher/k3s/server/logs";
+/// k3s's own server directory, and the manifests it applies by itself.
+pub const SERVER_DIR: &str = "/var/lib/rancher/k3s/server";
+pub const MANIFESTS_DIR: &str = "/var/lib/rancher/k3s/server/manifests";
+/// The manifest with the zone policy and the network policies.
+pub const HARDENING_MANIFEST_PATH: &str =
+    "/var/lib/rancher/k3s/server/manifests/usecode-hardening.yaml";
+
+/// Restricted Pod Security everywhere but kube-system, where the
+/// cluster's own pods run. A namespace that needs more says so with the
+/// `pod-security.kubernetes.io/enforce` label.
+pub const PSA: &str = "# Written by the usecode daemon (uc kube --hardened).
+apiVersion: apiserver.config.k8s.io/v1
+kind: AdmissionConfiguration
+plugins:
+- name: PodSecurity
+  configuration:
+    apiVersion: pod-security.admission.config.k8s.io/v1
+    kind: PodSecurityConfiguration
+    defaults:
+      enforce: restricted
+      enforce-version: latest
+      audit: restricted
+      audit-version: latest
+      warn: restricted
+      warn-version: latest
+    exemptions:
+      usernames: []
+      runtimeClasses: []
+      namespaces: [kube-system]
+";
+
+/// Who did what to the cluster, without request bodies (so no Secret
+/// ever lands in the log).
+pub const AUDIT_POLICY: &str = "# Written by the usecode daemon (uc kube --hardened).
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+rules:
+- level: None
+  nonResourceURLs: ['/healthz*', '/livez*', '/readyz*', '/version']
+- level: Metadata
+";
+
+/// What a hardened controller applies to the cluster itself: the
+/// admission policy that keeps every pod but the edge proxies off the
+/// ingress zone, and network policies for the namespaces k3s brings
+/// (k3s enforces them but ships none).
+pub fn hardening_manifest() -> String {
+    format!(
+        "# Written by the usecode daemon (uc kube --hardened); k3s applies it.
+# Only pods in a namespace labelled {ZONE_TAINT_KEY}=ingress may tolerate
+# the ingress zone's taint ({INGRESS_TAINT}), or every taint.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: usecode-ingress-zone
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ['']
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  validations:
+  - expression: >-
+      !has(object.spec.tolerations) ||
+      !object.spec.tolerations.exists(t,
+        (!has(t.key) || t.key == '') && has(t.operator) && t.operator == 'Exists' ||
+        has(t.key) && t.key == '{ZONE_TAINT_KEY}' &&
+          (has(t.operator) && t.operator == 'Exists' || has(t.value) && t.value == '{ZONE_INGRESS}'))
+    message: >-
+      only pods in a namespace labelled {ZONE_TAINT_KEY}={ZONE_INGRESS} may run in the
+      ingress zone (tolerate {ZONE_TAINT_KEY})
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: usecode-ingress-zone
+spec:
+  policyName: usecode-ingress-zone
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+      - key: {ZONE_TAINT_KEY}
+        operator: NotIn
+        values: [{ZONE_INGRESS}]
+      - key: kubernetes.io/metadata.name
+        operator: NotIn
+        values: [kube-system]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: intra-namespace
+  namespace: kube-system
+spec:
+  podSelector: {{}}
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: kube-system
+spec:
+  podSelector:
+    matchLabels:
+      k8s-app: kube-dns
+  policyTypes: [Ingress]
+  ingress:
+  - ports:
+    - {{port: 53, protocol: TCP}}
+    - {{port: 53, protocol: UDP}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-metrics-server
+  namespace: kube-system
+spec:
+  podSelector:
+    matchLabels:
+      k8s-app: metrics-server
+  policyTypes: [Ingress]
+  ingress:
+  - {{}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: intra-namespace
+  namespace: default
+spec:
+  podSelector: {{}}
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: default
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: intra-namespace
+  namespace: kube-public
+spec:
+  podSelector: {{}}
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-public
+"
+    )
+}
+
+/// Whether `token` is a bootstrap token (`k3s token create`), which
+/// only joins a worker and expires, rather than the cluster's server
+/// token, which is admin to the whole cluster. A secure token is
+/// `K10<ca-hash>::<credentials>`; a bootstrap token's credentials are
+/// `<6 chars>.<16 chars>`, the server token's `server:<password>`.
+pub fn is_bootstrap_token(token: &str) -> bool {
+    let creds = token.rsplit("::").next().unwrap_or(token);
+    let ok = |s: &str, n: usize| {
+        s.len() == n
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    };
+    matches!(creds.split_once('.'), Some((id, secret)) if ok(id, 6) && ok(secret, 16))
 }
 
 impl Settings {
@@ -157,6 +389,12 @@ impl Settings {
         if !self.version.is_empty() && !self.version.starts_with('v') {
             bail!("version {:?} should look like v1.31.4+k3s1", self.version);
         }
+        if !self.zone.is_empty() && !ZONES.contains(&self.zone.as_str()) {
+            bail!("zone {:?} is not one of {}", self.zone, ZONES.join(", "));
+        }
+        if !self.zone.is_empty() && !self.agent {
+            bail!("only a worker is put in a zone; the controllers are a zone of their own");
+        }
         Ok(())
     }
 }
@@ -207,6 +445,49 @@ pub fn k3s_config(settings: &Settings, cfg: &Config) -> Result<String> {
             "tls-san",
             serde_yaml::Value::Sequence(sans.into_iter().map(Into::into).collect()),
         );
+    }
+
+    let list =
+        |items: &[&str]| serde_yaml::Value::Sequence(items.iter().map(|s| (*s).into()).collect());
+    let mut taints = Vec::new();
+    if settings.hardened {
+        set("protect-kernel-defaults", true.into());
+        set(
+            "kubelet-arg",
+            list(&[
+                "seccomp-default=true",
+                "streaming-connection-idle-timeout=5m",
+            ]),
+        );
+        if !settings.agent {
+            set("secrets-encryption", true.into());
+            // The edge is Envoy Gateway in the ingress zone, not k3s's own.
+            set("disable", list(&["traefik", "servicelb"]));
+            let psa = format!("admission-control-config-file={PSA_PATH}");
+            let audit_log = format!("audit-log-path={AUDIT_LOG_DIR}/audit.log");
+            let audit_policy = format!("audit-policy-file={AUDIT_POLICY_PATH}");
+            set(
+                "kube-apiserver-arg",
+                list(&[
+                    &psa,
+                    &audit_log,
+                    &audit_policy,
+                    "audit-log-maxage=30",
+                    "audit-log-maxbackup=10",
+                    "audit-log-maxsize=100",
+                    "service-account-extend-token-expiration=false",
+                ]),
+            );
+            taints.push(CONTROLLER_TAINT);
+        }
+    }
+    // Tainted from the start, before `uc kube` labels the node, so nothing
+    // else lands on it in between.
+    if settings.zone == ZONE_INGRESS {
+        taints.push(INGRESS_TAINT);
+    }
+    if !taints.is_empty() {
+        set("node-taint", list(&taints));
     }
 
     let body = serde_yaml::to_string(&map).ctx("encode k3s config")?;
@@ -464,6 +745,97 @@ mod tests {
 
         settings.api_from = Some(vec!["nope".into()]);
         assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn a_hardened_controller_follows_the_cis_guide_and_runs_only_system_pods() {
+        let settings = Settings {
+            enabled: true,
+            cluster_init: true,
+            hardened: true,
+            ..Settings::default()
+        };
+        let yaml = k3s_config(&settings, &mesh()).unwrap();
+        for want in [
+            "protect-kernel-defaults: true",
+            "secrets-encryption: true",
+            "- traefik",
+            "- servicelb",
+            "- seccomp-default=true",
+            "- admission-control-config-file=/etc/rancher/k3s/psa.yaml",
+            "- audit-policy-file=/etc/rancher/k3s/audit.yaml",
+            "- CriticalAddonsOnly=true:NoExecute",
+        ] {
+            assert!(yaml.contains(want), "{want} missing in\n{yaml}");
+        }
+        let manifest: Vec<serde_yaml::Value> =
+            serde_yaml::Deserializer::from_str(&hardening_manifest())
+                .map(|d| serde_yaml::Value::deserialize(d).unwrap())
+                .collect();
+        assert_eq!(manifest.len(), 7);
+        assert_eq!(manifest[0]["kind"], "ValidatingAdmissionPolicy");
+        let _: serde_yaml::Value = serde_yaml::from_str(PSA).unwrap();
+        let _: serde_yaml::Value = serde_yaml::from_str(AUDIT_POLICY).unwrap();
+    }
+
+    #[test]
+    fn a_hardened_ingress_worker_is_tainted_and_serves_no_api() {
+        let settings = Settings {
+            enabled: true,
+            agent: true,
+            hardened: true,
+            zone: ZONE_INGRESS.into(),
+            server: "https://10.10.0.2:6443".into(),
+            token: "K10abc::abcdef.0123456789abcdef".into(),
+            ..Settings::default()
+        };
+        settings.validate().unwrap();
+        let yaml = k3s_config(&settings, &mesh()).unwrap();
+        assert!(yaml.contains("protect-kernel-defaults: true"), "{yaml}");
+        assert!(
+            yaml.contains("- usecode.dev/zone=ingress:NoExecute"),
+            "{yaml}"
+        );
+        assert!(!yaml.contains("secrets-encryption"), "{yaml}");
+        assert!(!yaml.contains("kube-apiserver-arg"), "{yaml}");
+        assert!(!yaml.contains("CriticalAddonsOnly"), "{yaml}");
+    }
+
+    #[test]
+    fn a_plain_cluster_is_left_as_it_was() {
+        let settings = Settings {
+            enabled: true,
+            ..Settings::default()
+        };
+        let yaml = k3s_config(&settings, &mesh()).unwrap();
+        assert!(!yaml.contains("protect-kernel-defaults"), "{yaml}");
+        assert!(!yaml.contains("node-taint"), "{yaml}");
+        assert!(!yaml.contains("disable"), "{yaml}");
+    }
+
+    #[test]
+    fn zones_are_for_workers_and_known_ones_only() {
+        let controller = Settings {
+            enabled: true,
+            zone: ZONE_INGRESS.into(),
+            ..Settings::default()
+        };
+        assert!(controller.validate().is_err());
+        let unknown = Settings {
+            agent: true,
+            zone: "dmz".into(),
+            ..Settings::default()
+        };
+        assert!(unknown.validate().is_err());
+    }
+
+    #[test]
+    fn bootstrap_tokens_are_told_from_the_server_token() {
+        assert!(is_bootstrap_token("K10abc123::abcdef.0123456789abcdef"));
+        assert!(is_bootstrap_token("abcdef.0123456789abcdef"));
+        assert!(!is_bootstrap_token("K10abc123::server:0123456789abcdef"));
+        assert!(!is_bootstrap_token("0123456789abcdef0123456789abcdef"));
+        assert!(!is_bootstrap_token(""));
     }
 
     #[test]

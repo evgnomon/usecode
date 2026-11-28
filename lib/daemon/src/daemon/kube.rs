@@ -126,7 +126,11 @@ fn run(settings: &Settings) -> Result<()> {
     let cfg = Config::load(config::DEFAULT_PATH)?;
     let body = kube::k3s_config(settings, &cfg)?;
     host::ensure_dir("/etc/rancher/k3s", 0o755)?;
-    let mut restart = host::put(kube::K3S_CONFIG_PATH, body.as_bytes(), 0o600)?;
+    let mut restart = false;
+    if settings.hardened {
+        restart |= harden(settings)?;
+    }
+    restart |= host::put(kube::K3S_CONFIG_PATH, body.as_bytes(), 0o600)?;
 
     if let Some(why) = needs_install(settings, role) {
         eprintln!("kube: {why}; installing k3s");
@@ -158,6 +162,46 @@ fn run(settings: &Settings) -> Result<()> {
         place(settings)
     );
     Ok(())
+}
+
+/// Put in place what a hardened node needs besides k3s's config (see
+/// [`Settings::hardened`]): the kernel settings its kubelet insists on,
+/// and on a controller the Pod Security and audit configs the API server
+/// reads and the manifest k3s applies to the cluster. Reports whether k3s
+/// has to restart for it.
+fn harden(settings: &Settings) -> Result<bool> {
+    let mut restart = false;
+    if host::put(kube::SYSCTL_PATH, kube::SYSCTLS.as_bytes(), 0o644)? {
+        let status = Command::new("sysctl")
+            .args(["-q", "-p", kube::SYSCTL_PATH])
+            .status()
+            .ctx("run sysctl")?;
+        if !status.success() {
+            bail!("sysctl -p {} failed ({status})", kube::SYSCTL_PATH);
+        }
+        restart = true;
+    }
+    if settings.agent {
+        return Ok(restart);
+    }
+    restart |= host::put(kube::PSA_PATH, kube::PSA.as_bytes(), 0o600)?;
+    restart |= host::put(
+        kube::AUDIT_POLICY_PATH,
+        kube::AUDIT_POLICY.as_bytes(),
+        0o600,
+    )?;
+    // k3s makes these itself, but the API server wants the log directory
+    // before it starts, and the manifest goes in before k3s's first start.
+    host::ensure_dir(kube::SERVER_DIR, 0o700)?;
+    host::ensure_dir(kube::AUDIT_LOG_DIR, 0o700)?;
+    host::ensure_dir(kube::MANIFESTS_DIR, 0o700)?;
+    // k3s picks a changed manifest up by itself.
+    host::put(
+        kube::HARDENING_MANIFEST_PATH,
+        kube::hardening_manifest().as_bytes(),
+        0o600,
+    )?;
+    Ok(restart)
 }
 
 /// How the node fits in its cluster, for the log.

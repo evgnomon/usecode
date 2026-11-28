@@ -1,0 +1,241 @@
+<!--
+License-Identifier: HGL
+Copyright (C) The Usecode Authors (see AUTHORS)
+-->
+
+# ADR-0001: Network zoning and cluster topology
+
+- **Status:** Proposed
+- **Date:** 2026-11-28 (revised 2026-11-28: role-based VM names; `dmz` renamed `ingress`, `app` renamed `worker`)
+- **Deciders:** Platform team
+
+## Context
+
+We run a SaaS product on Kubernetes, operated by a handful of engineers who all work remotely from home networks with changing IP addresses (DDNS only). Staff use the product itself rather than separate internal tools.
+
+The main question is what happens when a worker node is compromised. Root on a node exposes every pod scheduled there: mounted Secrets, service account tokens, mesh certificates, container memory, the kubelet's credentials and the node's cloud identity. How far an attacker gets from there depends on what credentials ever land on that node.
+
+Real-world Kubernetes attacks mostly follow one chain: remote code execution in a pod, theft of the pod's service account token or cloud credentials, then escalation through over-privileged RBAC or IAM. Container escape to the node happens too, usually through misconfigured pods (privileged mode, hostPath, hostPID) rather than kernel zero-days. The design therefore has to (1) keep powerful credentials off exposed nodes, and (2) contain the damage if a node is lost anyway.
+
+Constraints:
+
+- Small team: every extra VM, cluster and tool adds maintenance load.
+- Kubernetes is the default platform; VMs are allowed for corner cases.
+- Self-managed control plane with three control-plane VMs.
+- Audit logs can go to a managed bucket with object lock.
+
+## Decision drivers
+
+1. A compromised internet-facing node must not yield cluster or backend credentials.
+2. Administrative access must survive a broken or compromised cluster.
+3. Keep the VM count and operational load proportionate to a small team.
+4. One toolset (GitOps) for as much as possible.
+5. Evidence (audit logs) must survive a full compromise.
+
+## Considered options
+
+| Option | Summary | Outcome |
+|---|---|---|
+| A. Two clusters (DMZ cluster + protected cluster) | Separate control planes; strongest boundary | Rejected for now: ~29–35 VMs, two control planes to run |
+| B. Single cluster, edge as standalone proxy VMs | Edge VMs hold no cluster credentials | Considered; strong boundary, but edge config lives outside GitOps |
+| C. Single cluster, edge as a hardened node pool with a split gateway | Edge proxies run in the cluster but have no Kubernetes API access | **Chosen** |
+| D. Bastion as a node pool | Same tooling for admin access | Rejected: admin access must not depend on the cluster it manages |
+
+## Decision
+
+We run **one Kubernetes cluster, `core`**, separated into zones by node pools, taints, admission policy, network policy, mesh authorization and per-pool cloud identities. The internet edge is a **hardened `ingress` node pool** behind a **managed WAF**. Administrative access runs on **one standalone VM (`bastion`)** outside the cluster. Identity, the database, egress and observability use **managed services**.
+
+### Zones
+
+| Zone | Cluster | Runs on | What runs there | Connects to | Connected from | Why we have it |
+|---|---|---|---|---|---|---|
+| `untrust` | — | — | The internet: customers, third-party APIs | `waf`, `identity` (login pages) | `egress` (allowlisted destinations only) | The untrusted outside world. Everything about it is assumed hostile. |
+| `corp` | — | Engineers' devices | Laptops running the WireGuard client and a DDNS updater | `mgmt` (WireGuard), `waf` (using the SaaS like customers), managed consoles and dashboards via SSO + MFA | Nothing | Engineers work remotely from changing home IPs. Access depends on device keys and SSO, not on location. |
+| `mgmt` | None (standalone VM) | `bastion` | WireGuard gateway, bastion (SSH, `kubectl`, break-glass tools); config in Git, rebuilt from an image | `control-plane`, SSH to all `core` nodes, audit log bucket (session logs) | `corp`: WireGuard UDP only, from DDNS-allowlisted IPs | The independent way in. Must work when the cluster is broken or compromised. No stored credentials: short-lived SSO credentials per session. |
+| `waf` | — | Managed WAF/CDN | WAF rules, DDoS protection, TLS at the edge | `ingress` (via the cloud load balancer) | `untrust` | Stops attacks and floods before they reach our infrastructure. The load balancer accepts traffic only from this service. |
+| `ingress` | `core` | `ingress-1`, `ingress-2` (`ingress` node pool, tainted, protected label) | Envoy proxies managed by Envoy Gateway or an Istio gateway, with no API access; gVisor; optionally Coraza | `worker` (named entry services, over mTLS), `control-plane` (kubelet only), `system` (xDS config only) | `waf` only, via the cloud load balancer | Takes the traffic that passed the WAF. The proxies hold no Kubernetes permissions. |
+| `control-plane` | `core` | `cp-1`, `cp-2`, `cp-3` | API server, etcd, scheduler, controller manager | Kubelets on all `core` nodes (via agent tunnels), `system` (admission webhooks) | `mgmt`, kubelets on all `core` nodes, `system` | Controls the whole cluster. Private, reachable only from `bastion` and the cluster's own nodes. |
+| `system` | `core` | `cp-1`, `cp-2`, `cp-3` (alongside `control-plane`) | GitOps agent, cert-manager, external-secrets, policy engine, mesh control plane, gateway controller, CoreDNS | `control-plane`, `egress` (Git, registry, secret store) | `control-plane` (webhooks), `worker` sidecars and `ingress` proxies (xDS config port only) | Holds the most powerful service accounts, so it shares nodes only with the control plane. |
+| `worker` | `core` | `worker-1`, `worker-2`, `worker-3` | The SaaS | `worker` (mesh-authorized), `data`, `identity` (token validation), `egress` | `ingress`, `worker` | The product. Sees customer data, never raw internet traffic. |
+| `staff` *(only if needed)* | `core` | `worker-1`, `worker-2`, `worker-3` (separate route or hostname) | Staff-only functions (cross-tenant support, impersonation, billing overrides) | `worker`, `data` | `mgmt` only, never `ingress` | Staff powers require the VPN plus phishing-resistant MFA; every action is logged to the audit log bucket. |
+| `identity` | — | Managed IdP | Customer and engineer login, token issuing | Nothing | `untrust` (login pages), `worker`, `corp` (admin console) | Whoever controls it can issue valid tokens. Managed gives MFA, passkeys and patching for free. |
+| `data` | — | Managed database | The SaaS database | Nothing | `worker`, via a private endpoint only | Holds what everything else protects. Never publicly reachable. |
+| `egress` | — | Cloud NAT | Fixed outbound IPs | `untrust` (allowlisted destinations only) | `worker`, `system`, observability agents | One controlled path out, with fixed IPs third parties can allowlist. |
+| `observability` | Agents on `core` nodes; the rest managed | Managed service + agents on every VM + audit log bucket | Logs, metrics, traces, dashboards; audit logs in a bucket with object lock (compliance mode) | Nothing | Agents on every VM (push via `egress`), `corp` (dashboards via SSO), `control-plane` and `bastion` (audit logs) | Visibility, plus evidence that survives a full compromise. |
+
+Implicit flows, allowed explicitly but only on their specific ports:
+
+- Kubelets on all `core` nodes → API server on 6443.
+- `worker` sidecars and `ingress` proxies → `system` mesh config port.
+- Every VM → managed observability (logs, metrics) and the audit log bucket.
+
+Everything not listed is denied.
+
+### VM inventory
+
+| VM | Zone | Cluster | Role |
+|---|---|---|---|
+| `bastion` | `mgmt` | None (standalone) | WireGuard gateway + bastion |
+| `ingress-1`, `ingress-2` | `ingress` | `core` | Envoy proxies, no API access |
+| `cp-1`, `cp-2`, `cp-3` | `control-plane` + `system` | `core` | API server, etcd, plus the `system` pods |
+| `worker-1`, `worker-2`, `worker-3` | `worker` | `core` | The SaaS |
+
+Total: **9 VMs**. VMs are named after their role. If `system` later moves to its own nodes, they become `sys-1`, `sys-2` (11 VMs).
+
+### Key rules
+
+**Access (`bastion`)**
+
+- Only WireGuard's UDP port is exposed, and only to DDNS-resolved engineer IPs. The firewall re-resolves DDNS names every 1–2 minutes; DNS TTLs are short. DDNS updaters run on the engineers' devices, not home routers.
+- SSH listens on the WireGuard interface only.
+- One WireGuard peer per device; revoking a device means removing one peer.
+- No long-lived credentials on the box: `kubectl` via OIDC, SSH certificates valid for hours.
+- Outbound limited to the API server, the SSO provider, the audit log bucket and package mirrors.
+- Session and command logs stream to the audit log bucket.
+- A documented break-glass path (cloud console with MFA) exists in case `bastion` is lost.
+
+**Edge (`ingress`)**
+
+- Control plane and data plane are split: the gateway controller runs in `system`; the Envoy proxies on `ingress-1` and `ingress-2` receive config over xDS and have no Kubernetes API permissions and no service account tokens.
+- Nodes carry the label `node-restriction.kubernetes.io/zone=ingress` (which a kubelet cannot set on itself), a taint, and required node affinity. An admission policy rejects any other pod that tries to tolerate the taint.
+- ingress-nginx is not used (retired upstream in March 2026).
+- The cloud load balancer accepts traffic from the WAF provider's ranges only.
+
+**Nodes**
+
+- API server runs with `--authorization-mode=Node,RBAC` and the NodeRestriction admission plugin.
+- No extra RBAC grants to `system:nodes`.
+- Nodes join with short-lived bootstrap tokens; certificates rotate.
+- Kubelet: anonymous auth off, webhook authorization, read-only port closed, `seccompDefault: true`, `protectKernelDefaults: true`.
+- Nodes only reach the API server on 6443; the control plane reaches kubelets through agent tunnels; etcd ports 2379–2380 are open only between `cp-1`–`cp-3`.
+- Control-plane VMs are tainted so only `system` pods run there.
+- Secrets are encrypted at rest; etcd is backed up to a separate bucket.
+- Instance metadata is blocked from pods (IMDSv2, hop limit 1); each node pool has its own minimal cloud role.
+
+**Workloads**
+
+- Restricted Pod Security Standards in all application namespaces.
+- `automountServiceAccountToken: false` unless needed; RBAC namespaced and minimal, especially for DaemonSets, CI/CD and GitOps.
+- Default-deny NetworkPolicies; mesh mTLS with per-service authorization.
+- gVisor for pods that handle untrusted input.
+- Runtime detection (Falco or Tetragon) on all nodes.
+
+**Audit logs**
+
+- Object lock in compliance mode; writers have write-only credentials; the bucket sits outside the clusters' cloud permissions (ideally a separate account).
+
+### Implementation notes for k3s
+
+If the cluster runs on k3s, these defaults must change:
+
+- Never give the server token to workers; use `k3s token create --ttl 1h` bootstrap tokens per join.
+- Configure a Pod Security admission config enforcing `restricted`.
+- Write NetworkPolicies (k3s enforces them but ships none).
+- Enable audit logging (off by default).
+- Set `secrets-encryption: true` and `protect-kernel-defaults: true`.
+- `--disable=traefik,servicelb`; use Envoy Gateway instead.
+- `--node-taint` on servers so only `system` pods run there.
+- `--flannel-backend=wireguard-native` (or Cilium) for encrypted node traffic.
+- Embedded etcd across `cp-1`–`cp-3`.
+- Verify with kube-bench (k3s profile).
+
+## Consequences
+
+### Positive
+
+- A compromised `ingress` node yields no Kubernetes API permissions and no backend credentials beyond its own TLS certificates.
+- Admin access is independent of the cluster and keeps working when the cluster does not.
+- Audit evidence survives even a full compromise.
+- Nine VMs and one cluster are manageable for a handful of engineers; nearly everything is deployed via GitOps.
+- Managed identity, database, WAF and observability remove large operational burdens.
+
+### Negative
+
+- One shared control plane: an API server vulnerability, a leaked cluster-admin credential or a malicious admission webhook affects all zones at once.
+- `ingress` nodes are cluster members with kubelet credentials and a network path to the API server. A standalone proxy VM would be a harder boundary.
+- `system` pods share nodes with etcd.
+- Isolation depends on many settings staying correct (taints, admission policies, NetworkPolicies, RBAC, firewall rules). Drift opens paths silently.
+- Dependency on several managed providers (WAF, IdP, observability, database).
+
+### Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Ingress proxy exploit on `ingress` | Managed WAF in front, gVisor, no API access, node-level isolation |
+| Container escape on a `worker` node | Restricted PSS, gVisor where exposed, minimal tokens, runtime detection |
+| Stolen service account token | No automount, minimal RBAC, bound short-lived tokens, audit alerts |
+| VPN zero-day on `bastion` | WireGuard's small attack surface, DDNS allowlist, no stored credentials on `bastion` |
+| DDNS account takeover | VPN still requires device keys and SSO; DDNS is only an outer layer |
+| Configuration drift | Everything in Git, admission policies, periodic kube-bench runs |
+
+## Open questions
+
+- Does the SaaS have staff-only powers? If yes, implement the `staff` zone.
+- Where does CI/CD run? Preferred: hosted runners that push to Git, with the GitOps agent pulling. Self-hosted runners must run on ephemeral VMs outside `core`.
+- Which gateway: Envoy Gateway or an Istio ingress gateway?
+- Kubernetes distribution: k3s, Talos or another distribution?
+
+## Revisit when
+
+- Anyone outside the platform team needs admin or internal access: split `access` from `mgmt` onto its own VM.
+- We run untrusted or customer-supplied code: add a `sandbox` cluster or ephemeral VMs.
+- Compliance scope (e.g. PCI) requires a hard segmentation boundary: move `ingress` to standalone VMs or a separate cluster, and consider a separate cluster for `data`.
+- Partners need more access than ordinary users: add a `partner-edge` zone.
+
+## In usecode
+
+Here's how far `uc kube` and the usecode daemon take this today, so you can
+build the `core` cluster from it without doing the k3s part by hand.
+
+Found the cluster hardened and add the zones:
+
+```sh
+uc kube enable cp-1 cp-2 cp-3 --control --hardened
+uc kube enable ingress-1 ingress-2 --to cp-1 --zone ingress
+uc kube enable worker-1 worker-2 worker-3 --to cp-1 --zone worker
+```
+
+What that sets up:
+
+- `--hardened` (chosen when the cluster is founded, and kept by every node
+  that joins later) gives the k3s defaults of "Implementation notes for k3s":
+  `secrets-encryption`, `protect-kernel-defaults` (the daemon writes and
+  loads `/etc/sysctl.d/90-kubelet.conf`), kubelet `seccomp-default` and a
+  5-minute streaming timeout, Traefik and ServiceLB off, embedded etcd across
+  the controllers, and the controllers tainted `CriticalAddonsOnly=true:NoExecute`
+  so only `system` pods run next to etcd.
+- Pod Security `restricted` is the default in every namespace but
+  `kube-system` (`/etc/rancher/k3s/psa.yaml`); a namespace that needs less
+  says so with the `pod-security.kubernetes.io/enforce` label.
+- The API server writes an audit log (metadata only, no request bodies) to
+  `/var/lib/rancher/k3s/server/logs/audit.log`.
+- Network policies for `kube-system`, `default` and `kube-public`, and a
+  `ValidatingAdmissionPolicy` that only lets pods in a namespace labelled
+  `usecode.dev/zone=ingress` tolerate the ingress taint, go in as a k3s
+  manifest (`/var/lib/rancher/k3s/server/manifests/usecode-hardening.yaml`).
+- `--zone` labels the node `node-restriction.kubernetes.io/zone=<zone>`,
+  set by `uc kube` as the admin once the node is up (a kubelet can't set it
+  on itself). An `ingress` node registers tainted
+  `usecode.dev/zone=ingress:NoExecute`.
+- Workers join with a one-hour bootstrap token (`k3s token create --ttl 1h`),
+  never the server token; one that has it from before gets a bootstrap token
+  the next time it's enabled.
+- `bastion` is a mesh host with a gateway (`usecode_gateway`) and the
+  daemon's keys-only ssh module; `uc kube lock` closes 6443 to everyone but
+  the nodes and the bastion.
+
+Not done by usecode (yet), and left to the managed services or to you:
+
+- The WAF, load balancer, managed IdP, database, Cloud NAT, observability
+  and the object-locked audit bucket (nothing ships the audit log there yet).
+- Envoy Gateway, gVisor, Falco/Tetragon and the mesh: install them on the
+  cluster, with the proxies' required node affinity and toleration for the
+  ingress zone, in a namespace labelled `usecode.dev/zone=ingress`.
+- Default-deny network policies for your own namespaces.
+- Firewall rules narrower than "the cluster's nodes reach each other": etcd
+  (2379-2380) is not yet closed to the workers at the host firewall.
+- Re-resolving DDNS names for the bastion's WireGuard allowlist.
+- Hardening an existing cluster in place: k3s needs `secrets-encryption` the
+  same on every controller, so found a new cluster with `--hardened` and move
+  over. The usecode roles (`uc kube sync`) still use Traefik and ServiceLB,
+  so they don't run on a hardened cluster until they move to Envoy Gateway.

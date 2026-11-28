@@ -42,6 +42,14 @@ starts it, and keeps it running.
                               cluster
       --version VERSION       run this k3s release (default: the
                               controller's)
+      --zone ZONE             put HOST in a zone (ADR-0001): ingress
+                              (tainted, the edge proxies only: pods need
+                              a namespace labelled usecode.dev/zone=ingress)
+                              or worker (the product). Labels the node
+                              node-restriction.kubernetes.io/zone=ZONE,
+                              which a node can't set on itself
+      Workers join with a one-hour bootstrap token, never the cluster's
+      server token (which is admin to the whole cluster).
   enable HOST [HOST...] --control
                               make HOST a controller and add the cluster to
                               your kubeconfig. One host is a cluster of its
@@ -51,6 +59,12 @@ starts it, and keeps it running.
                               it: uc kube enable a b c --control
       --version VERSION       run this k3s release (e.g. v1.31.4+k3s1)
                               instead of the current stable one
+      --hardened              found the cluster hardened (ADR-0001):
+                              restricted Pod Security, audit logs, Secrets
+                              encrypted, seccomp by default, no Traefik or
+                              ServiceLB, controllers for system pods only,
+                              the ingress zone guarded. Only when founding;
+                              a cluster keeps what it was founded with
       --no-connect            don't touch your kubeconfig
   connect HOST                add HOST's cluster to your kubeconfig and
                               switch kubectl to it
@@ -221,17 +235,27 @@ struct Node {
 }
 
 const ENABLE_USAGE: &str =
-    "usage: uc kube enable HOST [HOST...] --to CONTROLLER [--version VERSION]
-       uc kube enable HOST [HOST...] --control [--version VERSION] [--no-connect]";
+    "usage: uc kube enable HOST [HOST...] --to CONTROLLER [--zone ZONE] [--version VERSION]
+       uc kube enable HOST [HOST...] --control [--hardened] [--version VERSION] [--no-connect]";
 
 /// Workers by default; controllers with `--control`.
 fn enable(args: &[String]) -> Result<()> {
-    let (names, flags) = parse(args, &["--to", "--version"], &["--control", "--no-connect"])?;
+    let (names, flags) = parse(
+        args,
+        &["--to", "--version", "--zone"],
+        &["--control", "--no-connect", "--hardened"],
+    )?;
     if names.is_empty() {
         bail!("{ENABLE_USAGE}");
     }
     match (flag(&flags, "--control"), flag(&flags, "--to")) {
+        (Some(_), None) if flag(&flags, "--zone").is_some() => {
+            bail!("--zone is for workers (--to): the controllers are a zone of their own")
+        }
         (Some(_), None) => enable_control(&names, &flags),
+        (None, Some(_)) if flag(&flags, "--hardened").is_some() => {
+            bail!("--hardened is for founding a cluster (--control); workers follow their cluster")
+        }
         (None, Some(ctrl)) if flag(&flags, "--no-connect").is_none() => {
             enable_workers(&names, ctrl, &flags)
         }
@@ -276,6 +300,27 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         });
     }
 
+    // Hardening is chosen when the cluster is founded: k3s refuses a
+    // controller whose secrets-encryption differs from the others', and
+    // the controllers' taint only applies when a node registers.
+    let founded = Settings {
+        purge: false,
+        ..nodes[0].settings.clone()
+    } != Settings::default();
+    let hardened = if founded {
+        nodes[0].settings.hardened
+    } else {
+        flag(flags, "--hardened").is_some()
+    };
+    if flag(flags, "--hardened").is_some() && !hardened {
+        bail!(
+            "{}'s cluster was founded without --hardened, and k3s can't be hardened in place \
+             (secrets-encryption and the controllers' taint are set when they join); found a \
+             new cluster with --hardened and move over to it",
+            nodes[0].name
+        );
+    }
+
     let ha = nodes.len() > 1;
     // The token every controller shares: the one the founder already has
     // (it may have run alone until now), or a new one.
@@ -300,6 +345,8 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         s.enabled = true;
         s.purge = false;
         s.agent = false;
+        s.zone.clear();
+        s.hardened = hardened;
         if let Some(v) = flag(flags, "--version") {
             s.version = v.to_string();
         }
@@ -341,6 +388,15 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         .map(|n| (n.name.as_str(), KUBE_CONTROLLER))
         .collect();
     follow(&roles);
+    if hardened && !founded {
+        println!(
+            "\nHardened (ADR-0001): the controllers run the cluster's own pods only, so \
+             add workers for yours (uc kube enable HOST --to {} [--zone ingress]). \
+             Namespaces enforce the restricted Pod Security standard; label one \
+             pod-security.kubernetes.io/enforce=baseline if it must run less strictly.",
+            nodes[0].name
+        );
+    }
 
     if flag(flags, "--no-connect").is_some() {
         println!("\nWhen it's up: uc kube connect {}", nodes[0].name);
@@ -359,12 +415,10 @@ fn enable_workers(names: &[&str], ctrl_name: &str, flags: &[(&str, &str)]) -> Re
             "{ctrl_name} is not a Kubernetes controller; `uc kube enable {ctrl_name} --control` makes it one"
         );
     }
-    let token = match ctrl_settings.token.as_str() {
-        "" => read_token(&ctrl)?.ok_or_else(|| {
-            err!("k3s on {ctrl_name} isn't up yet; `uc kube status {ctrl_name}` shows when it is")
-        })?,
-        t => t.to_string(),
-    };
+    let zone = flag(flags, "--zone").unwrap_or_default();
+    if !zone.is_empty() && !kube::ZONES.contains(&zone) {
+        bail!("--zone {zone:?}: want one of {}", kube::ZONES.join(", "));
+    }
     let ctrl_cluster = cluster_address(ctrl_name, &public_address(ctrl_name)?)?;
     let server = format!("https://{}:{}", bracket(&ctrl_cluster), kube::API_PORT);
     let version = flag(flags, "--version").unwrap_or(&ctrl_settings.version);
@@ -419,20 +473,43 @@ fn enable_workers(names: &[&str], ctrl_name: &str, flags: &[(&str, &str)]) -> Re
 
     for w in &mut workers {
         let s = &mut w.settings;
+        // A worker that joined with a bootstrap token keeps it (it may
+        // have expired, which is fine once the node is in); any other one
+        // gets a new one, so no worker holds the server token.
+        let token = if s.agent && s.server == server && kube::is_bootstrap_token(&s.token) {
+            s.token.clone()
+        } else {
+            join_token(&ctrl, ctrl_name, &w.name)?
+        };
         *s = Settings {
             enabled: true,
             agent: true,
             server: server.clone(),
-            token: token.clone(),
+            token,
             version: version.to_string(),
             peers: s.peers.clone(),
+            hardened: ctrl_settings.hardened,
+            // A worker stays in its zone unless told another one.
+            zone: if zone.is_empty() && s.agent {
+                s.zone.clone()
+            } else {
+                zone.to_string()
+            },
             ..Settings::default()
         };
         add_peers(s, &known, &w.cluster);
         add_peers(s, &worker_addrs, &w.cluster);
         s.validate()?;
         deliver(&w.target, &w.name, s)?;
-        println!("{}: Kubernetes worker (joins {ctrl_name})", w.name);
+        println!(
+            "{}: Kubernetes worker (joins {ctrl_name}{})",
+            w.name,
+            if s.zone.is_empty() {
+                String::new()
+            } else {
+                format!(", zone {}", s.zone)
+            }
+        );
     }
 
     if !missed.is_empty() {
@@ -447,7 +524,60 @@ fn enable_workers(names: &[&str], ctrl_name: &str, flags: &[(&str, &str)]) -> Re
         .map(|w| (w.name.as_str(), KUBE_WORKER))
         .collect();
     follow(&roles);
-    println!("\nThey show up in a minute or so: kubectl get nodes");
+    let zoned: Vec<&Node> = workers
+        .iter()
+        .filter(|w| !w.settings.zone.is_empty())
+        .collect();
+    if zoned.is_empty() {
+        println!("\nThey show up in a minute or so: kubectl get nodes");
+        return Ok(());
+    }
+    // The zone label is the admin's to set, so it waits for the node.
+    for w in zoned {
+        let node = wait_for_node(&ctrl, w)?;
+        place_in_zone(&ctrl, &node, &w.settings.zone)?;
+        println!("{}: in zone {} (node {node})", w.name, w.settings.zone);
+    }
+    Ok(())
+}
+
+/// A bootstrap token for `worker` to join through the controller `ctrl`:
+/// it joins agents only, and expires in an hour (`k3s token create`).
+fn join_token(ctrl: &Target, ctrl_name: &str, worker: &str) -> Result<String> {
+    let out = ctrl
+        .output_as_root(&[
+            "k3s".to_string(),
+            "token".to_string(),
+            "create".to_string(),
+            "--ttl".to_string(),
+            "1h".to_string(),
+            "--description".to_string(),
+            format!("uc kube: {worker} joins"),
+        ])
+        .map_err(|e| {
+            err!(
+                "k3s on {ctrl_name} can't make a join token ({e}); is it up? \
+                 `uc kube status {ctrl_name}`"
+            )
+        })?;
+    let token = out.lines().map(str::trim).rfind(|l| !l.is_empty());
+    match token {
+        Some(t) if kube::is_bootstrap_token(t) => Ok(t.to_string()),
+        _ => bail!("unexpected `k3s token create` on {ctrl_name}: {out}"),
+    }
+}
+
+/// Label `node` with its zone, which only the admin can do, and taint an
+/// ingress node (again: it registered with the taint, this keeps it).
+fn place_in_zone(via: &Target, node: &str, zone: &str) -> Result<()> {
+    let label = format!("{}={zone}", kube::ZONE_LABEL);
+    kubectl(via, &["label", "node", node, &label, "--overwrite"])?;
+    if zone == kube::ZONE_INGRESS {
+        kubectl(
+            via,
+            &["taint", "node", node, kube::INGRESS_TAINT, "--overwrite"],
+        )?;
+    }
     Ok(())
 }
 
@@ -694,12 +824,18 @@ fn status(args: &[String]) -> Result<()> {
     );
     if s.agent {
         println!("  role      worker, joined to {}", s.server);
+        if !s.zone.is_empty() {
+            println!("  zone      {}", s.zone);
+        }
     } else if s.cluster_init {
         println!("  role      first controller of an HA control plane");
     } else if !s.server.is_empty() {
         println!("  role      controller, joined to {}", s.server);
     } else if s.enabled {
         println!("  role      single controller");
+    }
+    if s.hardened {
+        println!("  hardened  yes (ADR-0001)");
     }
     println!(
         "  version   {}",
@@ -920,13 +1056,13 @@ fn replace(args: &[String]) -> Result<()> {
         None => old.node.as_ref().expect("checked above"),
     };
 
-    let control = match &old.node {
-        Some(n) if n.settings.enabled => !n.settings.agent,
+    let (control, zone) = match &old.node {
+        Some(n) if n.settings.enabled => (!n.settings.agent, n.settings.zone.clone()),
         _ => {
             let nodes = kube_nodes(&via.target)?;
-            find_node(&nodes, &old.addresses(), &old.names())
-                .ok_or_else(|| err!("{} has no node for {old_name}", via.name))?
-                .control
+            let node = find_node(&nodes, &old.addresses(), &old.names())
+                .ok_or_else(|| err!("{} has no node for {old_name}", via.name))?;
+            (node.control, node.zone.clone())
         }
     };
     let version = match (flag(&flags, "--version"), &old.node) {
@@ -935,7 +1071,10 @@ fn replace(args: &[String]) -> Result<()> {
         (None, _) => running_version(&via.target)
             .with_ctx(|| format!("ask {} which k3s it runs", via.name))?,
     };
+    // A controller joins with the server token; a worker with a bootstrap
+    // token of its own, never the server token.
     let token = match via.settings.token.as_str() {
+        _ if !control => join_token(&via.target, &via.name, &new.name)?,
         "" => read_token(&via.target)?.ok_or_else(|| {
             err!(
                 "k3s on {} isn't up; `uc kube status {}`",
@@ -965,6 +1104,10 @@ fn replace(args: &[String]) -> Result<()> {
         } else {
             None
         },
+        // The cluster is hardened or not as a whole; the new node takes
+        // the old one's zone.
+        hardened: via.settings.hardened,
+        zone: if control { String::new() } else { zone },
         ..Settings::default()
     };
     add_peers(&mut new.settings, &everyone, &new.cluster);
@@ -991,7 +1134,10 @@ fn replace(args: &[String]) -> Result<()> {
         Some(i) => &rest[i],
         None => old.node.as_ref().expect("checked above"),
     };
-    wait_for_node(via, &new)?;
+    let node = wait_for_node(&via.target, &new)?;
+    if !new.settings.zone.is_empty() {
+        place_in_zone(&via.target, &node, &new.settings.zone)?;
+    }
     println!("{}: ready", new.name);
 
     rest.push(new);
@@ -1622,8 +1768,9 @@ fn wait_restarted(node: &Node, pid: &str) -> Result<()> {
     }
 }
 
-/// Wait for `new` to show up Ready in the nodes `via` lists.
-fn wait_for_node(via: &Node, new: &Node) -> Result<()> {
+/// Wait for `new` to show up Ready in the nodes `via` lists; its name
+/// there.
+fn wait_for_node(via: &Target, new: &Node) -> Result<String> {
     println!(
         "waiting for {} to join (the first start takes a few minutes)...",
         new.name
@@ -1633,9 +1780,11 @@ fn wait_for_node(via: &Node, new: &Node) -> Result<()> {
     names.extend(hostname.as_deref());
     let started = Instant::now();
     loop {
-        let nodes = kube_nodes(&via.target).unwrap_or_default();
-        if find_node(&nodes, &[&new.cluster, &new.public], &names).is_some_and(|n| n.ready) {
-            return Ok(());
+        let nodes = kube_nodes(via).unwrap_or_default();
+        if let Some(node) = find_node(&nodes, &[&new.cluster, &new.public], &names)
+            && node.ready
+        {
+            return Ok(node.name.clone());
         }
         if started.elapsed() > JOIN_TIMEOUT {
             bail!(
@@ -1666,6 +1815,8 @@ struct KubeNode {
     addresses: Vec<String>,
     ready: bool,
     control: bool,
+    /// Its [`kube::ZONE_LABEL`], empty for none.
+    zone: String,
 }
 
 /// The cluster's nodes, as the controller `via` lists them.
@@ -1676,7 +1827,7 @@ fn kube_nodes(via: &Target) -> Result<Vec<KubeNode>> {
             "get",
             "nodes",
             "-o",
-            r#"jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.addresses[?(@.type=="InternalIP")].address}{"\t"}{.status.conditions[?(@.type=="Ready")].status}{"\t"}{.metadata.labels.node-role\.kubernetes\.io/control-plane}{"\n"}{end}"#,
+            r#"jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.addresses[?(@.type=="InternalIP")].address}{"\t"}{.status.conditions[?(@.type=="Ready")].status}{"\t"}{.metadata.labels.node-role\.kubernetes\.io/control-plane}{"\t"}{.metadata.labels.node-restriction\.kubernetes\.io/zone}{"\n"}{end}"#,
         ],
     )?;
     Ok(parse_nodes(&out))
@@ -1693,6 +1844,7 @@ fn parse_nodes(out: &str) -> Vec<KubeNode> {
                 addresses: next().split_whitespace().map(str::to_string).collect(),
                 ready: next() == "True",
                 control: next() == "true",
+                zone: next(),
             }
         })
         .collect()
