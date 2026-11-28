@@ -169,6 +169,8 @@ reqwest = { workspace = true, features = ["json", "query", "stream", "rustls-no-
 rustls-graviola = "0.4"
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 rpassword.workspace = true
+# The desktop keyring over D-Bus, in Rust: zbus, and no C for the musl build.
+secret-service = { version = "6", features = ["crypto-rust"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
 serde = { workspace = true, features = ["derive"] }
 serde_yaml.workspace = true

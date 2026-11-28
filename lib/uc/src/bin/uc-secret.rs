@@ -34,6 +34,14 @@ const SUMMARY: &str =
 #[derive(Parser)]
 #[command(name = "uc secret", bin_name = "uc secret", version)]
 struct Cli {
+    /// Where vault passwords are kept: gpg (`<name>.vault.asc`, the
+    /// default), keyring (the desktop's Secret Service) or command
+    /// (`password_command`, which prints one). Also UC_PASSWORD_STORE, or
+    /// `password_store:` under `uc:` in config.yaml or a profile. A password
+    /// still in a `.asc` file is found either way.
+    #[arg(long, global = true, value_name = "STORE")]
+    password_store: Option<String>,
+
     #[command(subcommand)]
     command: Cmd,
 }
@@ -86,6 +94,21 @@ enum Cmd {
     /// Re-encrypt a store under a new random password (was
     /// `rotate_keychain_pass`).
     Rotate {
+        #[command(flatten)]
+        name: Name,
+    },
+    /// Move a store's vault password to another password store (gpg,
+    /// keyring or command), and forget it where it was.
+    Move {
+        #[command(flatten)]
+        name: Name,
+
+        /// The password store to move it to.
+        #[arg(long, value_name = "STORE")]
+        to: String,
+    },
+    /// Print where a store's vault password is kept.
+    Where {
         #[command(flatten)]
         name: Name,
     },
@@ -303,6 +326,16 @@ fn run(cmd: Cmd) -> anyhow::Result<ExitCode> {
             }
         }
         Cmd::Rotate { name } => name.store()?.rotate()?,
+        Cmd::Move { name, to } => {
+            let store = name.store()?;
+            let profile = uc::profile::Profile::load()?;
+            let to = secret::PasswordStore::named(&to, &secret::dir(), profile.gpg_key)?;
+            println!("{}: {}", store.vault_name, store.move_password(&to)?);
+        }
+        Cmd::Where { name } => {
+            let store = name.store()?;
+            println!("{}: {}", store.vault_name, store.password_location()?);
+        }
         Cmd::Backup {
             file,
             kinds,
@@ -373,7 +406,14 @@ fn main() -> ExitCode {
     // hardened lib/vi: no plugins, backups or swap files holding plaintext.
     // SAFETY: no other threads exist yet.
     unsafe { std::env::set_var("EDITOR", "vi") };
-    match run(Cli::parse_from(args()).command) {
+    let cli = Cli::parse_from(args());
+    // The command line wins over the environment and the config, which
+    // `uc::flag::value` reads.
+    if let Some(store) = &cli.password_store {
+        // SAFETY: still no other threads.
+        unsafe { std::env::set_var("UC_PASSWORD_STORE", store) };
+    }
+    match run(cli.command) {
         Ok(code) => code,
         Err(err) => {
             eprintln!("uc-secret: {err:#}");

@@ -53,33 +53,45 @@ pub fn dir() -> PathBuf {
     user_config("secrets")
 }
 
+pub mod password_store;
+pub use password_store::PasswordStore;
+
 /// The files making up one store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Store {
     /// The ansible-vault encrypted secrets.
     pub secret_file: PathBuf,
-    /// The name the password is kept by, `<dir>/<vault_name>.asc`.
+    /// The name the password is kept by: `<dir>/<vault_name>.asc` with
+    /// gpg, the item's `vault` attribute in the keyring.
     pub vault_name: String,
-    dir: PathBuf,
-    /// Who the password is encrypted to; gpg's default key when unset.
-    gpg_key: Option<String>,
+    /// Where new passwords go, and where one is looked for first.
+    passwords: PasswordStore,
+    /// The `<vault_name>.asc` a password may still be in when another
+    /// store is configured.
+    gpg: PasswordStore,
     /// Whether this is a profile's own store.
     profiled: bool,
 }
 
 impl Store {
-    /// The store called `name` in `dir`; the empty name is the default store.
+    /// The store called `name` in `dir`, its password kept with gpg; the
+    /// empty name is the default store.
     pub fn new(dir: &Path, name: &str) -> Self {
-        Store::on(&Profile::default(), dir, name)
+        let profile = Profile::default();
+        let gpg = gpg_store(&profile, dir);
+        Store::on(&profile, dir, name, gpg)
     }
 
     /// The store called `name` as the active profile sees it: in [`dir`],
-    /// or in the profile's own `<profile>/`.
+    /// or in the profile's own `<profile>/`, its password in the configured
+    /// [`PasswordStore`].
     pub fn open(name: &str) -> Result<Self> {
-        Ok(Store::on(&Profile::load()?, &dir(), name))
+        let (profile, dir) = (Profile::load()?, dir());
+        let passwords = PasswordStore::configured(&dir, profile.gpg_key.clone())?;
+        Ok(Store::on(&profile, &dir, name, passwords))
     }
 
-    fn on(profile: &Profile, dir: &Path, name: &str) -> Self {
+    fn on(profile: &Profile, dir: &Path, name: &str, passwords: PasswordStore) -> Self {
         let (file, vault_name) = match name {
             "" => ("secrets.yaml".to_string(), "vault".to_string()),
             name => (format!("{name}.yaml"), format!("{name}.vault")),
@@ -91,25 +103,36 @@ impl Store {
         Store {
             secret_file: dir.join(format!("{prefix}{file}")),
             vault_name: format!("{prefix}{vault_name}"),
-            dir: dir.to_path_buf(),
-            gpg_key: profile.gpg_key.clone(),
+            passwords,
+            gpg: gpg_store(profile, dir),
             profiled: profile.name.is_some(),
         }
     }
 
-    fn vault_asc(&self, vault_name: &str) -> PathBuf {
-        self.dir.join(format!("{vault_name}.asc"))
-    }
-
-    fn has_password(&self) -> bool {
-        self.vault_asc(&self.vault_name).is_file()
+    /// The password store that has this store's password: the configured
+    /// one, or else gpg's `.asc` (from before another was configured), or
+    /// else the keyring, where `uc secret move` may have put it. `None` when
+    /// none has it. A keyring that isn't there only matters when it is the
+    /// one configured.
+    fn holder(&self) -> Result<Option<&PasswordStore>> {
+        static KEYRING: PasswordStore = PasswordStore::Keyring;
+        if self.passwords.has(&self.vault_name)? {
+            return Ok(Some(&self.passwords));
+        }
+        if self.passwords != self.gpg && self.gpg.has(&self.vault_name)? {
+            return Ok(Some(&self.gpg));
+        }
+        if self.passwords != KEYRING && KEYRING.has(&self.vault_name).unwrap_or(false) {
+            return Ok(Some(&KEYRING));
+        }
+        Ok(None)
     }
 
     fn require(&self) -> Result<()> {
-        if !self.has_password() {
+        if self.holder()?.is_none() {
             bail!(
-                "vault file not found: {}",
-                self.vault_asc(&self.vault_name).display()
+                "no vault password in {}",
+                self.passwords.describe(&self.vault_name)
             );
         }
         if !self.secret_file.is_file() {
@@ -119,36 +142,59 @@ impl Store {
     }
 
     fn password(&self) -> Result<Zeroizing<Vec<u8>>> {
-        let password = self.vault_decrypt(&self.vault_name);
-        if self.profiled {
+        let holder = self.holder()?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "no vault password in {}",
+                self.passwords.describe(&self.vault_name)
+            )
+        })?;
+        let password = holder.get(&self.vault_name).and_then(|p| {
+            p.ok_or_else(|| anyhow::anyhow!("the vault password went away while reading it"))
+        });
+        if self.profiled || holder.kind() != "gpg" {
             return password;
         }
         password.context(
-            "if this machine doesn't have the GPG key, `uc profile NAME` gives it stores of its own",
+            "if this machine doesn't have the GPG key, `uc profile NAME` gives it stores of its \
+             own, or `password_store: keyring` keeps the passwords in the desktop keyring",
         )
     }
 
-    /// Encrypts `password` to `<name>.asc` for the store's key.
-    fn vault_encrypt(&self, name: &str, password: &[u8]) -> Result<()> {
-        let asc = self.vault_asc(name);
-        if let Some(parent) = asc.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
-        }
-        let mut cmd = Command::new("gpg");
-        cmd.args(["--yes", "--armor", "--encrypt"]);
-        match &self.gpg_key {
-            Some(key) => cmd.args(["--recipient", key]),
-            None => cmd.arg("--default-recipient-self"),
+    /// Moves the store's password to `to`, and forgets it where it was.
+    pub fn move_password(&self, to: &PasswordStore) -> Result<String> {
+        let Some(from) = self.holder()?.cloned() else {
+            bail!(
+                "no vault password in {}",
+                self.passwords.describe(&self.vault_name)
+            );
         };
-        cmd.arg("--output").arg(&asc);
-        feed(&mut cmd, password, "gpg --encrypt")
+        if from == *to {
+            return Ok(format!("already in {}", to.describe(&self.vault_name)));
+        }
+        let password = self.password()?;
+        to.put(&self.vault_name, &password)?;
+        match to.get(&self.vault_name)? {
+            Some(back) if *back == *password => {}
+            _ => bail!(
+                "{} didn't give the password back; it is still in {}",
+                to.describe(&self.vault_name),
+                from.describe(&self.vault_name)
+            ),
+        }
+        from.delete(&self.vault_name)?;
+        Ok(format!(
+            "moved from {} to {}",
+            from.describe(&self.vault_name),
+            to.describe(&self.vault_name)
+        ))
     }
 
-    /// The password stored in `<name>.asc`.
-    fn vault_decrypt(&self, name: &str) -> Result<Zeroizing<Vec<u8>>> {
-        let mut cmd = Command::new("gpg");
-        cmd.args(["--quiet", "--decrypt"]).arg(self.vault_asc(name));
-        output(&mut cmd, "gpg --decrypt").map(Zeroizing::new)
+    /// Where the store's password is kept, or would be.
+    pub fn password_location(&self) -> Result<String> {
+        Ok(match self.holder()? {
+            Some(holder) => holder.describe(&self.vault_name),
+            None => format!("none yet; {}", self.passwords.describe(&self.vault_name)),
+        })
     }
 
     fn decrypt(&self, file: &Path) -> Result<Zeroizing<Vec<u8>>> {
@@ -228,8 +274,8 @@ impl Store {
     }
 
     fn ensure_password(&self) -> Result<()> {
-        if !self.has_password() {
-            self.vault_encrypt(&self.vault_name, &new_password()?)?;
+        if self.holder()?.is_none() {
+            self.passwords.put(&self.vault_name, &new_password()?)?;
         }
         Ok(())
     }
@@ -249,17 +295,26 @@ impl Store {
                 .with_context(|| format!("moving {} aside", self.secret_file.display()))?;
         }
 
+        // The new password stays where the old one is.
+        let holder = self.holder()?.unwrap_or(&self.passwords).clone();
         let new_name = format!("{}_new", self.vault_name);
         let new = new_password()?;
-        self.vault_encrypt(&new_name, &new)?;
+        holder.put(&new_name, &new)?;
 
         let plain = self.decrypt(&bak)?;
         ansible_vault::encrypt_file(&self.secret_file, &plain, key(&new))?;
 
-        let (old_asc, new_asc) = (self.vault_asc(&self.vault_name), self.vault_asc(&new_name));
-        fs::rename(&new_asc, &old_asc)
-            .with_context(|| format!("replacing {}", old_asc.display()))?;
+        holder.put(&self.vault_name, &new)?;
+        holder.delete(&new_name)?;
         fs::remove_file(&bak).with_context(|| format!("removing {}", bak.display()))
+    }
+}
+
+/// The gpg password store of `profile`'s stores in `dir`.
+fn gpg_store(profile: &Profile, dir: &Path) -> PasswordStore {
+    PasswordStore::Gpg {
+        dir: dir.to_path_buf(),
+        key: profile.gpg_key.clone(),
     }
 }
 
@@ -355,7 +410,7 @@ mod tests {
         let d = Store::new(Path::new("/s"), "");
         assert_eq!(d.secret_file, PathBuf::from("/s/secrets.yaml"));
         assert_eq!(d.vault_name, "vault");
-        assert_eq!(d.vault_asc("vault"), PathBuf::from("/s/vault.asc"));
+        assert_eq!(d.gpg.describe("vault"), "/s/vault.asc");
         let n = Store::new(Path::new("/s"), "evgnomon_usecode");
         assert_eq!(n.secret_file, PathBuf::from("/s/evgnomon_usecode.yaml"));
         assert_eq!(n.vault_name, "evgnomon_usecode.vault");
@@ -364,24 +419,49 @@ mod tests {
             name: Some("wsl".into()),
             gpg_key: Some("ABCD".into()),
         };
-        let m = Store::on(&profile, Path::new("/s"), "");
+        let gpg = gpg_store(&profile, Path::new("/s"));
+        let m = Store::on(&profile, Path::new("/s"), "", gpg.clone());
         assert_eq!(m.secret_file, PathBuf::from("/s/wsl/secrets.yaml"));
         assert_eq!(m.vault_name, "wsl/vault");
+        assert_eq!(m.gpg.describe(&m.vault_name), "/s/wsl/vault.asc");
         assert_eq!(
-            m.vault_asc(&m.vault_name),
-            PathBuf::from("/s/wsl/vault.asc")
+            m.gpg,
+            PasswordStore::Gpg {
+                dir: "/s".into(),
+                key: Some("ABCD".into())
+            }
         );
-        assert_eq!(m.gpg_key.as_deref(), Some("ABCD"));
-        let shared = Store::on(
-            &Profile {
-                name: None,
-                gpg_key: Some("C412".into()),
-            },
-            Path::new("/s"),
-            "",
-        );
-        assert_eq!(shared.vault_name, "vault");
-        assert_eq!(shared.gpg_key.as_deref(), Some("C412"));
+        let shared = Profile {
+            name: None,
+            gpg_key: Some("C412".into()),
+        };
+        let s = Store::on(&shared, Path::new("/s"), "", PasswordStore::Keyring);
+        assert_eq!(s.vault_name, "vault");
+        assert_eq!(s.passwords, PasswordStore::Keyring);
+    }
+
+    #[test]
+    fn a_password_is_found_where_it_is_and_moved_between_stores() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n).display().to_string();
+        let a = PasswordStore::Command {
+            get: format!("cat {} 2>/dev/null || true", at("a-{name}")),
+            save: Some(format!("cat > {}", at("a-{name}"))),
+        };
+        let b = PasswordStore::Command {
+            get: format!("cat {} 2>/dev/null || true", at("b-{name}")),
+            save: Some(format!("cat > {}", at("b-{name}"))),
+        };
+        let store = Store::on(&Profile::default(), dir.path(), "x", a.clone());
+        assert!(store.holder().unwrap().is_none());
+        store.ensure_password().unwrap();
+        assert_eq!(store.holder().unwrap(), Some(&a));
+        let before = store.password().unwrap();
+
+        // The command store can't forget, so the copy in `a` stays; `b`
+        // has it too, the same.
+        store.move_password(&b).unwrap();
+        assert_eq!(&**b.get("x.vault").unwrap().unwrap(), &**before);
     }
 
     #[test]
