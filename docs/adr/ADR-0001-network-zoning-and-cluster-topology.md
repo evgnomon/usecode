@@ -187,18 +187,20 @@ If the cluster runs on k3s, these defaults must change:
 Here's how far `uc kube` and the usecode daemon take this today, so you can
 build the `core` cluster from it without doing the k3s part by hand.
 
-Found the cluster hardened and add the zones:
+Found the cluster (hardened by default) and add the zones:
 
 ```sh
-uc kube enable cp-1 cp-2 cp-3 --control --hardened
+uc kube enable cp-1 cp-2 cp-3 --control
 uc kube enable ingress-1 ingress-2 --to cp-1 --zone ingress
 uc kube enable worker-1 worker-2 worker-3 --to cp-1 --zone worker
 ```
 
 What that sets up:
 
-- `--hardened` (chosen when the cluster is founded, and kept by every node
-  that joins later) gives the k3s defaults of "Implementation notes for k3s":
+- Hardening is on for every new cluster; `--no-harden` (or `UC_NO_HARDEN=1`,
+  or `no_harden: true` under `uc:` in `config.yaml`) founds one without it.
+  It's chosen when the cluster is founded and kept by every node that joins
+  later. It gives the k3s defaults of "Implementation notes for k3s":
   `secrets-encryption`, `protect-kernel-defaults` (the daemon writes and
   loads `/etc/sysctl.d/90-kubelet.conf`), kubelet `seccomp-default` and a
   5-minute streaming timeout, Traefik and ServiceLB off, embedded etcd across
@@ -236,6 +238,8 @@ Not done by usecode (yet), and left to the managed services or to you:
   (2379-2380) is not yet closed to the workers at the host firewall.
 - Re-resolving DDNS names for the bastion's WireGuard allowlist.
 - Hardening an existing cluster in place: k3s needs `secrets-encryption` the
-  same on every controller, so found a new cluster with `--hardened` and move
-  over. The usecode roles (`uc kube sync`) still use Traefik and ServiceLB,
-  so they don't run on a hardened cluster until they move to Envoy Gateway.
+  same on every controller, so found a new cluster and move over (and the
+  same the other way round: a hardened cluster stays hardened).
+- The usecode roles (`uc kube sync`) still use Traefik and ServiceLB, so
+  until they move to Envoy Gateway, found the cluster they run on with
+  `--no-harden`.

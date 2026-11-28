@@ -59,12 +59,14 @@ starts it, and keeps it running.
                               it: uc kube enable a b c --control
       --version VERSION       run this k3s release (e.g. v1.31.4+k3s1)
                               instead of the current stable one
-      --hardened              found the cluster hardened (ADR-0001):
-                              restricted Pod Security, audit logs, Secrets
-                              encrypted, seccomp by default, no Traefik or
-                              ServiceLB, controllers for system pods only,
-                              the ingress zone guarded. Only when founding;
-                              a cluster keeps what it was founded with
+      --no-harden             found the cluster without hardening (also
+                              UC_NO_HARDEN=1, or no_harden: true under uc:
+                              in config.yaml). A new cluster is hardened
+                              (ADR-0001): restricted Pod Security, audit
+                              logs, Secrets encrypted, seccomp by default,
+                              no Traefik or ServiceLB, controllers for
+                              system pods only, the ingress zone guarded.
+                              A cluster keeps what it was founded with
       --no-connect            don't touch your kubeconfig
   connect HOST                add HOST's cluster to your kubeconfig and
                               switch kubectl to it
@@ -236,14 +238,14 @@ struct Node {
 
 const ENABLE_USAGE: &str =
     "usage: uc kube enable HOST [HOST...] --to CONTROLLER [--zone ZONE] [--version VERSION]
-       uc kube enable HOST [HOST...] --control [--hardened] [--version VERSION] [--no-connect]";
+       uc kube enable HOST [HOST...] --control [--no-harden] [--version VERSION] [--no-connect]";
 
 /// Workers by default; controllers with `--control`.
 fn enable(args: &[String]) -> Result<()> {
     let (names, flags) = parse(
         args,
         &["--to", "--version", "--zone"],
-        &["--control", "--no-connect", "--hardened"],
+        &["--control", "--no-connect", "--no-harden"],
     )?;
     if names.is_empty() {
         bail!("{ENABLE_USAGE}");
@@ -253,8 +255,8 @@ fn enable(args: &[String]) -> Result<()> {
             bail!("--zone is for workers (--to): the controllers are a zone of their own")
         }
         (Some(_), None) => enable_control(&names, &flags),
-        (None, Some(_)) if flag(&flags, "--hardened").is_some() => {
-            bail!("--hardened is for founding a cluster (--control); workers follow their cluster")
+        (None, Some(_)) if flag(&flags, "--no-harden").is_some() => {
+            bail!("--no-harden is for founding a cluster (--control); workers follow their cluster")
         }
         (None, Some(ctrl)) if flag(&flags, "--no-connect").is_none() => {
             enable_workers(&names, ctrl, &flags)
@@ -307,16 +309,24 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         purge: false,
         ..nodes[0].settings.clone()
     } != Settings::default();
+    // A new one is hardened unless asked not to be.
     let hardened = if founded {
         nodes[0].settings.hardened
     } else {
-        flag(flags, "--hardened").is_some()
+        !no_harden(flags)
     };
-    if flag(flags, "--hardened").is_some() && !hardened {
+    if founded && hardened && flag(flags, "--no-harden").is_some() {
         bail!(
-            "{}'s cluster was founded without --hardened, and k3s can't be hardened in place \
-             (secrets-encryption and the controllers' taint are set when they join); found a \
-             new cluster with --hardened and move over to it",
+            "{}'s cluster is hardened, and k3s can't drop that in place (secrets-encryption \
+             has to be the same on every controller); found a new cluster with --no-harden \
+             and move over to it",
+            nodes[0].name
+        );
+    }
+    if founded && !hardened {
+        eprintln!(
+            "note: {}'s cluster isn't hardened (it was founded without it), and k3s can't be \
+             hardened in place; a new cluster is hardened by default (ADR-0001)",
             nodes[0].name
         );
     }
@@ -393,7 +403,8 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
             "\nHardened (ADR-0001): the controllers run the cluster's own pods only, so \
              add workers for yours (uc kube enable HOST --to {} [--zone ingress]). \
              Namespaces enforce the restricted Pod Security standard; label one \
-             pod-security.kubernetes.io/enforce=baseline if it must run less strictly.",
+             pod-security.kubernetes.io/enforce=baseline if it must run less strictly \
+             (--no-harden founds a cluster without all this).",
             nodes[0].name
         );
     }
@@ -404,6 +415,44 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
     }
     let first = &nodes[0];
     connect(&first.target, &first.name, &first.name, &first.public)
+}
+
+/// Whether a new cluster is founded without hardening: `--no-harden`,
+/// else `UC_NO_HARDEN`, else `no_harden` under `uc:` in the user config
+/// (`~/.config/usecode/config.yaml`). `0`, `false`, `no`, `off` or empty
+/// turn it off.
+fn no_harden(flags: &[(&str, &str)]) -> bool {
+    if flag(flags, "--no-harden").is_some() {
+        return true;
+    }
+    if let Ok(value) = std::env::var("UC_NO_HARDEN") {
+        return truthy(&value);
+    }
+    let Ok(dir) = inventory::find() else {
+        return false;
+    };
+    let Some(file) = dir.parent().map(|d| d.join("config.yaml")) else {
+        return false;
+    };
+    let Some(config) = fs::read_to_string(file)
+        .ok()
+        .and_then(|body| serde_yaml::from_str::<Value>(&body).ok())
+    else {
+        return false;
+    };
+    match &config["uc"]["no_harden"] {
+        Value::Bool(b) => *b,
+        Value::String(s) => truthy(s),
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        _ => false,
+    }
+}
+
+fn truthy(value: &str) -> bool {
+    !matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "" | "0" | "false" | "no" | "off"
+    )
 }
 
 /// Make `names` workers of the cluster `ctrl_name` is a controller of.
