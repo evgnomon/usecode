@@ -13,11 +13,22 @@
 //! The web admin is on `https://<mail_host>/admin` through the edge
 //! ([`envoy_gateway`](super::envoy_gateway)), with a Let's Encrypt
 //! certificate from its `letsencrypt` ClusterIssuer. The mail ports (25, 465, 587, 993,
-//! 995) are a k3s ServiceLB `LoadBalancer` with `externalTrafficPolicy:
-//! Local`, so Stalwart sees the senders' real addresses for SPF, DMARC and
-//! its spam checks, and only the node Stalwart runs on answers. The same
-//! certificate is mounted at `/tls` for those ports, and a renewed one
-//! restarts Stalwart on the next run.
+//! 995) are on the edge too (ADR-0001, Amendment 1): TCP listeners and
+//! `TCPRoute`s that pass the bytes through to Stalwart, so TLS ends there
+//! and no mail key sits in the ingress zone. Envoy opens each connection
+//! with the PROXY protocol (v2), so Stalwart still sees the senders' real
+//! addresses for SPF, DMARC and its spam checks; [`uc mail
+//! configure`](crate::mail::configure) has Stalwart's mail listeners take it
+//! from the Envoys' pod networks ([`proxy_networks`]), and `mail/verify`
+//! tells when they don't yet. The mail name points at the edge, while
+//! Stalwart sends from the worker it runs on, which keeps the reverse DNS
+//! and SPF. A NetworkPolicy keeps the namespace to the Envoys.
+//!
+//! While k3s's Traefik still runs, the Envoys have no address, so the mail
+//! ports stay a ServiceLB `LoadBalancer` with `externalTrafficPolicy:
+//! Local` on the node Stalwart runs on, as before; the first run after
+//! Traefik is off moves them. The same certificate is mounted at `/tls`
+//! for those ports, and a renewed one restarts Stalwart on the next run.
 //!
 //! Stalwart keeps its settings in its own store, so the role puts the server
 //! there, its setup wizard makes the domains and accounts, and
@@ -53,10 +64,13 @@ use crate::configure::engine::{Outcome, Plan, Task};
 use crate::configure::vars::Vars;
 use crate::kube::cloudflare;
 use crate::kube::cluster::{CONTROL_PLANE, Cluster};
-use crate::kube::roles::envoy_gateway::{self, ISSUER, Leftovers, Site, forget_traefik};
+use crate::kube::roles::envoy_gateway::{
+    self, ISSUER, Leftovers, Passthrough, Port, Site, forget_traefik, release_lb,
+};
 use crate::kube::roles::forgejo::{bytes, volume_workers};
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
 use crate::kube::{apply, get_json, kubectl, unset, var};
+use crate::mail::stalwart::Stalwart;
 use crate::password::{self, Charset};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -74,8 +88,10 @@ pub const TLS_SECRET: &str = "mail-tls";
 pub const HTTP_PORT: u16 = 8080;
 /// The image runs as this user; the volume is made writable for it.
 const UID: u32 = 2000;
-/// The mail ports the nodes answer on.
-const MAIL_PORTS: [(&str, u16); 5] = [
+/// The Service with the mail ports, and their Gateway on the edge.
+pub const MAIL_SERVICE: &str = "mail";
+/// The mail ports the edge (or the nodes) answer on.
+pub const MAIL_PORTS: [(&str, u16); 5] = [
     ("smtp", 25),
     ("submissions", 465),
     ("submission", 587),
@@ -98,6 +114,8 @@ pub struct Settings {
     pub version: String,
     /// The worker Stalwart is pinned to.
     pub node: Option<String>,
+    /// The mail ports are on the edge, not a `LoadBalancer`: Traefik is off.
+    pub edge: bool,
 }
 
 impl Settings {
@@ -115,7 +133,36 @@ impl Settings {
             recovery_admin: var(vars, "mail_recovery_admin")?.unwrap_or(true),
             version: var(vars, "mail_version")?.unwrap_or_else(|| "v0.16".into()),
             node: name(var(vars, "mail_node")?),
+            edge: false,
         })
+    }
+
+    /// Where the mail ports answer on the edge, with the PROXY protocol.
+    pub fn passthrough(&self) -> Passthrough<'static> {
+        const PORTS: [Port<'static>; 5] = {
+            let mut ports = [Port {
+                name: "",
+                port: 0,
+                udp: false,
+            }; 5];
+            let mut i = 0;
+            while i < MAIL_PORTS.len() {
+                ports[i] = Port {
+                    name: MAIL_PORTS[i].0,
+                    port: MAIL_PORTS[i].1,
+                    udp: false,
+                };
+                i += 1;
+            }
+            ports
+        };
+        Passthrough {
+            namespace: NAMESPACE,
+            name: MAIL_SERVICE,
+            service: MAIL_SERVICE,
+            ports: &PORTS,
+            proxy_protocol: true,
+        }
     }
 
     /// Everything Stalwart is, as one kubectl `List`, with the claim at
@@ -221,27 +268,83 @@ impl Settings {
                 "ports": [{"name": "http", "port": HTTP_PORT, "targetPort": HTTP_PORT}],
             },
         });
-        let mail = json!({
+        let mut mail = json!({
             "apiVersion": "v1",
             "kind": "Service",
-            "metadata": meta("mail"),
+            "metadata": meta(MAIL_SERVICE),
             "spec": {
-                "type": "LoadBalancer",
-                // Keeps the senders' addresses, which SPF and spam checks need.
-                "externalTrafficPolicy": "Local",
                 "selector": {"app": NAME},
                 "ports": MAIL_PORTS.iter().map(|(name, port)| json!(
                     {"name": name, "port": port, "targetPort": port, "protocol": "TCP"}
                 )).collect::<Vec<_>>(),
             },
         });
-        let items = [vec![claim, deployment, web, mail], self.site().objects()].concat();
+        let mut items = vec![claim, deployment, web];
+        if self.edge {
+            items.push(mail);
+            items.extend(self.passthrough().objects());
+            items.push(envoy_gateway::edge_only(NAMESPACE, &[]));
+        } else {
+            mail["spec"]["type"] = json!("LoadBalancer");
+            // Keeps the senders' addresses, which SPF and spam checks need.
+            mail["spec"]["externalTrafficPolicy"] = json!("Local");
+            items.push(mail);
+        }
+        items.extend(self.site().objects());
         json!({"apiVersion": "v1", "kind": "List", "items": items})
     }
 }
 
+/// The networks Stalwart's mail listeners take the PROXY protocol from:
+/// the pod networks of the nodes the Envoys run on (the ingress nodes, else
+/// the workers). Every connection from there has to start with it, and
+/// the NetworkPolicy lets nothing else from there in.
+pub fn proxy_networks(cluster: &Cluster) -> Vec<String> {
+    let ingress = cluster.ingress_nodes();
+    let envoys: Vec<_> = if ingress.is_empty() {
+        cluster.nodes.iter().filter(|n| !n.control_plane).collect()
+    } else {
+        ingress
+    };
+    let mut nets: Vec<String> = envoys
+        .iter()
+        .flat_map(|n| n.pod_cidrs.iter().cloned())
+        .collect();
+    nets.sort();
+    nets.dedup();
+    nets
+}
+
+/// The trusted networks a Stalwart listener has (`overrideProxyTrustedNetworks`).
+pub fn listener_networks(listener: &Value) -> Vec<String> {
+    let mut nets: Vec<String> = listener["overrideProxyTrustedNetworks"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter(|(_, on)| **on == json!(true))
+                .map(|(k, _)| k.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    nets.sort();
+    nets
+}
+
+/// The mail port a Stalwart listener binds, if it binds one.
+pub fn mail_port(listener: &Value) -> Option<u16> {
+    let binds = listener["bind"].as_object()?;
+    MAIL_PORTS.iter().map(|(_, p)| *p).find(|port| {
+        binds
+            .keys()
+            .any(|a| a.rsplit(':').next() == Some(&port.to_string()))
+    })
+}
+
 pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()> {
-    let settings = Arc::new(Settings::load(vars)?);
+    let settings = Arc::new(Settings {
+        edge: !cluster.traefik(),
+        ..Settings::load(vars)?
+    });
     let start = plan.tasks().len();
 
     let (c, s) = (cluster.clone(), settings.clone());
@@ -338,10 +441,17 @@ async fn report(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
         "https://{host}/admin, Stalwart {} with {} on {} (claim {NAMESPACE}/{CLAIM})",
         s.version, s.size, s.class
     ));
-    ctx.note(&format!(
-        "mail ports {} on the node Stalwart runs on",
-        MAIL_PORTS.map(|(_, p)| p.to_string()).join(", ")
-    ));
+    let ports = MAIL_PORTS.map(|(_, p)| p.to_string()).join(", ");
+    if s.edge {
+        ctx.note(&format!(
+            "mail ports {ports} on the edge, passed through with the PROXY protocol"
+        ));
+    } else {
+        ctx.note(&format!(
+            "mail ports {ports} on the node Stalwart runs on, until Traefik is off and \
+             they move to the edge"
+        ));
+    }
 
     let mut problems = Vec::new();
     let class_known = cluster.storage_classes.iter().any(|c| c.name == s.class);
@@ -475,7 +585,18 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
     let manifest =
         envoy_gateway::with_traefik(s.manifest(size, tls.as_deref()), cluster, &[s.site()])
             .to_string();
-    let outcome = apply(ctx, cluster, &manifest).await?;
+    let mut moved = Outcome::Ok;
+    if s.edge {
+        moved = release_lb(ctx, cluster, NAMESPACE, MAIL_SERVICE).await?;
+    }
+    let outcome = moved.clone().and(apply(ctx, cluster, &manifest).await?);
+    if moved != Outcome::Ok && !ctx.check() {
+        ctx.note(
+            "the mail ports moved to the edge: run `uc mail configure` now, so Stalwart \
+             takes the Envoys' PROXY protocol and the mail name points at the edge; mail \
+             fails until then",
+        );
+    }
     if ctx.check() || outcome == Outcome::Ok {
         return Ok(outcome);
     }
@@ -581,7 +702,6 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
         )),
     }
 
-    // With externalTrafficPolicy Local only Stalwart's node answers.
     let pods = get_json(
         ctx,
         cluster,
@@ -589,10 +709,20 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
     )
     .await?;
     if let Some(node) = pods["items"][0]["spec"]["nodeName"].as_str() {
-        ctx.log(&format!("the mail ports answer on {node}"));
+        if s.edge {
+            ctx.log(&format!(
+                "Stalwart runs on {node}, the mail ports on the edge"
+            ));
+        } else {
+            // With externalTrafficPolicy Local only Stalwart's node answers.
+            ctx.log(&format!("the mail ports answer on {node}"));
+        }
     }
-    if let Some(problem) = dns_follows(ctx, cluster, host).await? {
+    if let Some(problem) = dns_follows(ctx, cluster, s, host).await? {
         problems.push(problem);
+    }
+    if s.edge && rollout.success() {
+        problems.extend(proxy_trusted(ctx, cluster).await);
     }
 
     if !problems.is_empty() {
@@ -624,16 +754,32 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
 /// Whether the mail name points where the mail ports answer, which a move
 /// to another worker changes: other servers would deliver to a node that
 /// drops the connection.
-async fn dns_follows(ctx: &Ctx, cluster: &Cluster, host: &str) -> Result<Option<String>> {
-    let service = get_json(ctx, cluster, &["-n", NAMESPACE, "get", "service", "mail"]).await?;
-    let answers: BTreeSet<IpAddr> = service["status"]["loadBalancer"]["ingress"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|i| i["ip"].as_str()?.parse().ok())
-        .collect();
+async fn dns_follows(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    s: &Settings,
+    host: &str,
+) -> Result<Option<String>> {
+    let answers: BTreeSet<IpAddr> = if s.edge {
+        envoy_gateway::edge_addresses(ctx, cluster).await?
+    } else {
+        let service = get_json(
+            ctx,
+            cluster,
+            &["-n", NAMESPACE, "get", "service", MAIL_SERVICE],
+        )
+        .await?;
+        envoy_gateway::answers(&service)
+    }
+    .into_iter()
+    .filter(IpAddr::is_ipv4)
+    .collect();
     if answers.is_empty() {
-        ctx.note("the mail ports have no address yet (kubectl -n mail describe service mail)");
+        ctx.note(if s.edge {
+            "the edge has no address yet (envoy_gateway/verify says why)"
+        } else {
+            "the mail ports have no address yet (kubectl -n mail describe service mail)"
+        });
         return Ok(None);
     }
     let resolved: BTreeSet<IpAddr> = cloudflare::resolve(host)
@@ -657,13 +803,59 @@ async fn dns_follows(ctx: &Ctx, cluster: &Cluster, host: &str) -> Result<Option<
     if resolved != answers {
         return Ok(Some(format!(
             "{host} points at {}, but the mail ports answer on {}, so mail to it doesn't \
-             arrive; run `uc mail configure` (and pin Stalwart with mail_node)",
+             arrive; run `uc mail configure`{}",
             list(&resolved),
-            list(&answers)
+            list(&answers),
+            if s.edge {
+                ""
+            } else {
+                " (and pin Stalwart with mail_node)"
+            }
         )));
     }
     ctx.log(&format!("{host} points where the mail ports answer"));
     Ok(None)
+}
+
+/// What keeps Stalwart's mail listeners from taking the Envoys' PROXY
+/// protocol: a listener that doesn't trust their networks reads the
+/// header as the client's first words, and the connection fails.
+async fn proxy_trusted(ctx: &Ctx, cluster: &Cluster) -> Vec<String> {
+    let want = proxy_networks(cluster);
+    let listeners = match Stalwart::admin(&cluster.context).await {
+        Ok(stalwart) => stalwart.get("x:NetworkListener").await,
+        Err(err) => Err(err),
+    };
+    let listeners = match listeners {
+        Ok(l) => l,
+        Err(err) => {
+            ctx.note(&format!(
+                "can't ask Stalwart whether its mail listeners take the Envoys' PROXY \
+                 protocol ({err:#}); `uc mail configure` sees to it"
+            ));
+            return Vec::new();
+        }
+    };
+    let wrong: Vec<String> = listeners
+        .iter()
+        .filter_map(|l| {
+            let port = mail_port(l)?;
+            (listener_networks(l) != want).then(|| port.to_string())
+        })
+        .collect();
+    if wrong.is_empty() {
+        ctx.log(&format!(
+            "Stalwart takes the PROXY protocol from {}",
+            want.join(", ")
+        ));
+        return Vec::new();
+    }
+    vec![format!(
+        "Stalwart's listeners on {} don't take the PROXY protocol from the Envoys ({}), so \
+         mail through the edge fails there: run `uc mail configure`",
+        wrong.join(", "),
+        want.join(", ")
+    )]
 }
 
 #[cfg(test)]
@@ -679,6 +871,7 @@ mod tests {
             recovery_admin: true,
             version: "v0.16".into(),
             node: None,
+            edge: false,
         }
     }
 
@@ -767,6 +960,87 @@ mod tests {
             .map(|p| p["port"].as_u64().unwrap())
             .collect();
         assert_eq!(ports, [25, 465, 587, 993, 995]);
+    }
+
+    #[test]
+    fn the_mail_ports_move_to_the_edge_once_traefik_is_off() {
+        let s = Settings {
+            edge: true,
+            ..settings()
+        };
+        let m = s.manifest("10Gi", None);
+        let mail = items(&m, "Service")
+            .into_iter()
+            .find(|svc| svc["metadata"]["name"] == MAIL_SERVICE)
+            .unwrap();
+        assert!(mail["spec"].get("type").is_none());
+        assert!(mail["spec"].get("externalTrafficPolicy").is_none());
+        let gateway = items(&m, "Gateway")
+            .into_iter()
+            .find(|g| g["metadata"]["name"] == MAIL_SERVICE)
+            .unwrap();
+        let ports: Vec<_> = gateway["spec"]["listeners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| (l["port"].as_u64().unwrap(), l["protocol"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            ports,
+            [
+                (25, "TCP"),
+                (465, "TCP"),
+                (587, "TCP"),
+                (993, "TCP"),
+                (995, "TCP")
+            ]
+        );
+        let routes = items(&m, "TCPRoute");
+        assert_eq!(routes.len(), 5);
+        assert_eq!(
+            routes[0]["spec"]["rules"][0]["backendRefs"][0],
+            json!({"name": MAIL_SERVICE, "port": 25})
+        );
+        let policy = item(&m, "BackendTrafficPolicy");
+        assert_eq!(policy["spec"]["proxyProtocol"]["version"], "V2");
+        assert_eq!(policy["spec"]["targetRefs"].as_array().unwrap().len(), 5);
+        let netpol = item(&m, "NetworkPolicy");
+        assert_eq!(netpol["metadata"]["namespace"], NAMESPACE);
+    }
+
+    #[test]
+    fn stalwart_trusts_the_envoys_pod_networks() {
+        use crate::kube::cluster::{Node, ZONE_INGRESS, ZONE_LABEL};
+        let node = |name: &str, cidr: &str, control: bool, zone: Option<&str>| Node {
+            name: name.into(),
+            control_plane: control,
+            labels: zone
+                .map(|z| [(ZONE_LABEL.to_string(), z.to_string())].into())
+                .unwrap_or_default(),
+            pod_cidrs: vec![cidr.into()],
+            ..Node::default()
+        };
+        let mut cluster = Cluster {
+            nodes: vec![
+                node("cp-1", "10.42.0.0/24", true, None),
+                node("worker-1", "10.42.3.0/24", false, None),
+                node("worker-2", "10.42.4.0/24", false, None),
+            ],
+            ..Cluster::default()
+        };
+        assert_eq!(proxy_networks(&cluster), ["10.42.3.0/24", "10.42.4.0/24"]);
+        cluster
+            .nodes
+            .push(node("ingress-1", "10.42.5.0/24", false, Some(ZONE_INGRESS)));
+        assert_eq!(proxy_networks(&cluster), ["10.42.5.0/24"]);
+
+        let listener = json!({
+            "bind": {"[::]:993": true},
+            "overrideProxyTrustedNetworks": {"10.42.5.0/24": true},
+        });
+        assert_eq!(mail_port(&listener), Some(993));
+        assert_eq!(listener_networks(&listener), ["10.42.5.0/24"]);
+        assert_eq!(mail_port(&json!({"bind": {"[::]:8080": true}})), None);
     }
 
     #[test]

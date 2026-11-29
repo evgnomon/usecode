@@ -17,7 +17,13 @@
 //!   rotation would sign with keys nobody published, and its own ACME can't
 //!   reach it behind the edge, so the mail ports get cert-manager's
 //!   certificate from `/tls` instead. It also gets a submission listener on
-//!   587, which the mail apps that don't do 465 use.
+//!   587, which the mail apps that don't do 465 use. Once the mail ports
+//!   are on the edge, its mail listeners take the PROXY protocol from the
+//!   Envoys' pod networks, so it sees who connected.
+//!
+//! On the edge the mail name points at the nodes the edge answers on (the
+//! ingress nodes), while reverse DNS and SPF stay with the workers Stalwart
+//! sends from.
 //!
 //! Nothing changes before the plan is shown and confirmed.
 
@@ -27,8 +33,11 @@ use crate::dns::{self, pdns::RRset};
 use crate::kube::Cluster;
 use crate::kube::cloudflare::{self, Cloudflare, client, send};
 use crate::kube::remote::{kubectl, kubectl_json};
+use crate::kube::roles::envoy_gateway;
 use crate::kube::roles::hcloud_csi::{LOCATION_LABEL, PROVIDER, PROVIDER_KEY, cluster_token};
-use crate::kube::roles::mail::{NAME, NAMESPACE, TLS_SECRET};
+use crate::kube::roles::mail::{
+    MAIL_SERVICE, NAME, NAMESPACE, TLS_SECRET, listener_networks, mail_port, proxy_networks,
+};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -496,14 +505,33 @@ pub async fn run(opts: Options) -> Result<bool> {
 
     // Where the mail ports answer, and where Stalwart can move to: its
     // volume keeps it in its node's location.
-    let service = kubectl_json(context, &["-n", NAMESPACE, "get", "service", "mail"])
+    let service = kubectl_json(context, &["-n", NAMESPACE, "get", "service", MAIL_SERVICE])
         .await
         .context("the mail role isn't installed: uc kube sync -t mail")?;
-    let answers_on: Vec<Ipv4Addr> = service["status"]["loadBalancer"]["ingress"]
-        .as_array()
+    // The mail role moves them onto the edge once Traefik is off.
+    let edge = service["spec"]["type"] != "LoadBalancer";
+    let answering = if edge {
+        kubectl_json(
+            context,
+            &[
+                "-n",
+                envoy_gateway::NAMESPACE,
+                "get",
+                "services",
+                "-l",
+                &envoy_gateway::envoys(),
+            ],
+        )
+        .await?
+    } else {
+        service
+    };
+    let answers_on: Vec<Ipv4Addr> = envoy_gateway::answers(&answering)
         .into_iter()
-        .flatten()
-        .filter_map(|i| i["ip"].as_str()?.parse().ok())
+        .filter_map(|ip| match ip {
+            IpAddr::V4(v4) => Some(v4),
+            IpAddr::V6(_) => None,
+        })
         .collect();
     let pods = kubectl_json(
         context,
@@ -513,6 +541,12 @@ pub async fn run(opts: Options) -> Result<bool> {
     let Some(running_on) = pods["items"][0]["spec"]["nodeName"].as_str() else {
         bail!("Stalwart isn't running: kubectl -n {NAMESPACE} get pods");
     };
+    if answers_on.is_empty() && edge {
+        bail!(
+            "the edge answers nowhere yet: kubectl -n {} get services,pods",
+            envoy_gateway::NAMESPACE
+        );
+    }
     if answers_on.is_empty() {
         bail!("the mail ports answer nowhere yet: kubectl -n {NAMESPACE} describe service mail");
     }
@@ -713,18 +747,57 @@ pub async fn run(opts: Options) -> Result<bool> {
             .as_object()
             .is_some_and(|b| b.keys().any(|a| a.ends_with(&format!(":{port}"))))
     };
+    // On the edge every mail connection comes from an Envoy, with the
+    // PROXY protocol.
+    let proxies = if edge {
+        proxy_networks(&cluster)
+    } else {
+        Vec::new()
+    };
+    let trusted: serde_json::Map<String, Value> =
+        proxies.iter().map(|n| (n.clone(), json!(true))).collect();
     if !listeners.iter().any(|l| binds(l, 587)) {
+        let mut object = json!({
+            "name": "submission",
+            "bind": {"[::]:587": true},
+            "protocol": "smtp",
+            "useTls": true,
+            "tlsImplicit": false,
+        });
+        if edge {
+            object["overrideProxyTrustedNetworks"] = json!(trusted);
+        }
         changes.push(Change::StalwartCreate {
             what: "a submission listener on 587 (STARTTLS)".into(),
             kind: "x:NetworkListener",
-            object: json!({
-                "name": "submission",
-                "bind": {"[::]:587": true},
-                "protocol": "smtp",
-                "useTls": true,
-                "tlsImplicit": false,
-            }),
+            object,
             then_default: None,
+        });
+    }
+    if edge && proxies.is_empty() {
+        notes.push(
+            "the nodes the Envoys run on have no pod networks (spec.podCIDRs), so Stalwart \
+             can't be told to take their PROXY protocol"
+                .into(),
+        );
+    }
+    for l in listeners.iter().filter(|_| edge && !proxies.is_empty()) {
+        let Some(port) = mail_port(l) else {
+            continue;
+        };
+        if listener_networks(l) == proxies {
+            continue;
+        }
+        changes.push(Change::Stalwart {
+            what: format!(
+                "{} on {port}: take the PROXY protocol from the Envoys ({})",
+                l["name"].as_str().unwrap_or("a listener"),
+                proxies.join(", ")
+            ),
+            kind: "x:NetworkListener",
+            id: l["id"].as_str().unwrap_or_default().into(),
+            patch: json!({"overrideProxyTrustedNetworks": trusted}),
+            restart: true,
         });
     }
 
@@ -934,7 +1007,20 @@ pub async fn run(opts: Options) -> Result<bool> {
     changes.extend(ptrs);
 
     // The plan.
-    println!("Mail server {host} on context {context}, the mail ports on {running_on}");
+    if edge {
+        println!(
+            "Mail server {host} on context {context}, running on {running_on}, the mail ports \
+             on the edge ({})",
+            server
+                .answers_on
+                .iter()
+                .map(Ipv4Addr::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    } else {
+        println!("Mail server {host} on context {context}, the mail ports on {running_on}");
+    }
     if changes.is_empty() {
         println!("Stalwart, DNS and Hetzner are as they should be.");
     } else {

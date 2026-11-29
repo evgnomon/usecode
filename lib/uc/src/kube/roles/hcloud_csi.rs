@@ -1259,6 +1259,7 @@ mod tests {
             labels: l,
             taints: Vec::new(),
             addresses: Vec::new(),
+            pod_cidrs: Vec::new(),
         }
     }
 

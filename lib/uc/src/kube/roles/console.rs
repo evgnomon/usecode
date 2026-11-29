@@ -1125,6 +1125,7 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
         cluster,
         &s.sites(&api_host),
     );
+    let manifest = envoy_gateway::guarded(manifest, cluster, NAMESPACE, &[]);
     let outcome = apply(ctx, cluster, &manifest.to_string()).await?;
     if ctx.check() || outcome == Outcome::Ok {
         return Ok(outcome);

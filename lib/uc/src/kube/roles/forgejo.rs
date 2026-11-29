@@ -31,9 +31,9 @@
 //!   the local admin login (default: `usecode`).
 //! * `forgejo_admin_email`: the local admin's email, without `forgejo_oidc`
 //!   only (default: `admin@<forgejo_host>`).
-//! * `forgejo_ssh_port`: serve git over SSH on this port of every node, e.g.
-//!   2222 (default: off; clone over HTTPS). Not 22, which the nodes' own
-//!   sshd has.
+//! * `forgejo_ssh_port`: serve git over SSH on this port of the edge (of
+//!   every node, while Traefik runs), e.g. 2222 (default: off; clone over
+//!   HTTPS). Not 22, which the nodes' own sshd has.
 //! * `forgejo_dns_target`: a name that already points at the workers, e.g.
 //!   `example.com` (as `lib/infra/dns.sh` leaves it); `forgejo_host` becomes
 //!   a CNAME to it, so it follows the workers too. Needs
@@ -75,7 +75,8 @@ use crate::kube::cloudflare::{self, Cloudflare};
 use crate::kube::cluster::{CONTROL_PLANE, Cluster, Node};
 use crate::kube::roles::console::{NAMESPACE as CONSOLE_NAMESPACE, OIDC_CLIENTS, secret_field};
 use crate::kube::roles::envoy_gateway::{
-    self, ISSUER, Leftovers, Site, TRAEFIK_REDIRECT, forget_traefik, traefik_redirect,
+    self, ISSUER, Leftovers, Passthrough, Port, Site, TRAEFIK_REDIRECT, forget_traefik, release_lb,
+    traefik_redirect,
 };
 use crate::kube::roles::hcloud_csi::{
     DRIVER, GENERIC_CLASS, LOCATION_LABEL, PROVIDER, PROVIDER_KEY, TOPOLOGY_KEY,
@@ -102,6 +103,8 @@ const HTTP_SERVICE: &str = "forgejo-http";
 const HTTP_PORT: u16 = 3000;
 /// The port SSH listens on inside the rootless image.
 const SSH_LISTEN_PORT: u16 = 2222;
+/// The chart's Service for git over SSH, and its Gateway on the edge.
+const SSH_SERVICE: &str = "forgejo-ssh";
 /// The OpenID Connect login source: its name is in the callback's path and
 /// on the button.
 const OIDC_SOURCE: &str = "usecode";
@@ -256,7 +259,13 @@ impl Settings {
             Some(port) => server["SSH_PORT"] = json!(port),
             None => server["DISABLE_SSH"] = json!(true),
         }
-        let extra = [self.site().objects(), vec![brand()]].concat();
+        let mut extra = [self.site().objects(), vec![brand()]].concat();
+        if !self.traefik {
+            if let Some(port) = self.ssh_port {
+                extra.extend(ssh_objects(port));
+            }
+            extra.push(envoy_gateway::edge_only(NAMESPACE, &[]));
+        }
         let mut values = json!({
             "persistence": {
                 "enabled": true,
@@ -322,7 +331,14 @@ impl Settings {
             values["ingress"] = json!({"enabled": false});
         }
         if let Some(port) = self.ssh_port {
-            values["service"] = json!({"ssh": {"type": "LoadBalancer", "port": port}});
+            // On the edge once Traefik is off; until then a LoadBalancer of
+            // its own, on every node.
+            let kind = if self.traefik {
+                "LoadBalancer"
+            } else {
+                "ClusterIP"
+            };
+            values["service"] = json!({"ssh": {"type": kind, "port": port}});
         }
         if let Some(issuer) = &self.oidc {
             let gitea = &mut values["gitea"];
@@ -954,6 +970,10 @@ async fn install(
     if ctx.check() {
         return Ok(Outcome::Changed);
     }
+    // ServiceLB's pods hold the port until the chart's LoadBalancer is gone.
+    if !s.traefik && s.ssh_port.is_some() {
+        release_lb(ctx, cluster, NAMESPACE, SSH_SERVICE).await?;
+    }
     let installed = helm(ctx, cluster)
         .args([
             "upgrade",
@@ -991,6 +1011,23 @@ async fn traefik_middleware(ctx: &Ctx, cluster: &Cluster) -> Result<Outcome> {
     }
     let list = json!({"apiVersion": "v1", "kind": "List", "items": [traefik_redirect(NAMESPACE)]});
     apply(ctx, cluster, &list.to_string()).await
+}
+
+/// git over SSH on the edge: `port` passed through to the chart's Service.
+fn ssh_objects(port: u16) -> Vec<Value> {
+    let ports = [Port {
+        name: "ssh",
+        port,
+        udp: false,
+    }];
+    Passthrough {
+        namespace: NAMESPACE,
+        name: SSH_SERVICE,
+        service: SSH_SERVICE,
+        ports: &ports,
+        proxy_protocol: false,
+    }
+    .objects()
 }
 
 /// The bytes in a Kubernetes quantity like `10Gi`, `20G` or `512Mi`.
@@ -1484,9 +1521,30 @@ mod tests {
         let off = settings(None).values();
         assert_eq!(off["gitea"]["config"]["server"]["DISABLE_SSH"], true);
         assert!(off.get("service").is_none());
+        // On the edge, once Traefik is off.
         let on = settings(Some(2222)).values();
         assert_eq!(on["gitea"]["config"]["server"]["SSH_PORT"], 2222);
-        assert_eq!(on["service"]["ssh"]["type"], "LoadBalancer");
+        assert_eq!(on["service"]["ssh"]["type"], "ClusterIP");
         assert_eq!(on["service"]["ssh"]["port"], 2222);
+        let extra = on["extraDeploy"].as_array().unwrap();
+        let route = extra.iter().find(|o| o["kind"] == "TCPRoute").unwrap();
+        assert_eq!(
+            route["spec"]["rules"][0]["backendRefs"][0],
+            json!({"name": SSH_SERVICE, "port": 2222})
+        );
+        assert!(extra.iter().any(|o| o["kind"] == "NetworkPolicy"));
+        // Its own LoadBalancer while Traefik runs.
+        let before = Settings {
+            traefik: true,
+            ..settings(Some(2222))
+        }
+        .values();
+        assert_eq!(before["service"]["ssh"]["type"], "LoadBalancer");
+        let extra = before["extraDeploy"].as_array().unwrap();
+        assert!(
+            extra
+                .iter()
+                .all(|o| o["kind"] != "TCPRoute" && o["kind"] != "NetworkPolicy")
+        );
     }
 }

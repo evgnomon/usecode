@@ -39,6 +39,7 @@ use crate::kube::cluster::{CONTROL_PLANE, Cluster};
 use crate::kube::roles::envoy_gateway::{self, ISSUER, Leftovers, Site, forget_traefik};
 use crate::kube::roles::forgejo::{bytes, check_resolves, dns, volume_workers};
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
+use crate::kube::roles::obs;
 use crate::kube::{apply, get_json, kubectl, unset, var};
 use crate::password::{self, Charset};
 use anyhow::{Result, bail};
@@ -417,6 +418,8 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
         &s.size
     };
     let manifest = envoy_gateway::with_traefik(s.manifest(size), cluster, &[s.site()]);
+    // obs keeps its dashboards here.
+    let manifest = envoy_gateway::guarded(manifest, cluster, NAMESPACE, &[obs::NAMESPACE]);
     let outcome = apply(ctx, cluster, &manifest.to_string()).await?;
     if ctx.check() || outcome == Outcome::Ok {
         return Ok(outcome);

@@ -13,6 +13,7 @@ pub mod pdns;
 use crate::kube::cluster::CONTROL_PLANE;
 use crate::kube::remote::kubectl_json;
 use crate::kube::roles::dns::{API_SECRET, APP, NAME_LABEL, NAMESPACE, SERVICE, addresses};
+use crate::kube::roles::envoy_gateway;
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use pdns::{Pdns, RRset, Records};
@@ -102,16 +103,33 @@ pub async fn servers(context: &str) -> Result<Vec<Server>> {
     Ok(servers)
 }
 
-/// The addresses port 53 answers on: every node's, behind one service.
+/// The addresses port 53 answers on: the edge's, or every node's while
+/// the service is still a `LoadBalancer` of its own.
 pub async fn answering(context: &str) -> Result<Vec<IpAddr>> {
     let service = kubectl_json(context, &["-n", NAMESPACE, "get", "service", SERVICE])
         .await
         .context("the dns role isn't installed: uc kube sync -t dns")?;
-    Ok(addresses(&service))
+    if service["spec"]["type"] == "LoadBalancer" {
+        return Ok(addresses(&service));
+    }
+    let envoys = kubectl_json(
+        context,
+        &[
+            "-n",
+            envoy_gateway::NAMESPACE,
+            "get",
+            "services",
+            "-l",
+            &envoy_gateway::envoys(),
+        ],
+    )
+    .await?;
+    Ok(envoy_gateway::answers(&envoys))
 }
 
-/// The workers port 53 answers on, with their address: the nodes the
-/// cluster's domain points at, so the natural name servers.
+/// The workers port 53 answers on (the ingress nodes, on a cluster with
+/// zones), with their address: the nodes the cluster's domain points at,
+/// so the natural name servers.
 pub async fn workers(context: &str, answering: &[IpAddr]) -> Result<Vec<(String, IpAddr)>> {
     let nodes = kubectl_json(context, &["get", "nodes"]).await?;
     Ok(nodes["items"]

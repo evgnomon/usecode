@@ -64,14 +64,19 @@ for Traefik next to their Gateways until it's gone, so moving over is:
 
 1. `uc kube sync`: Envoy Gateway, and every role's Gateway and routes.
    Run `k8s/cert-manager/install.sh` too, for its Gateway API support.
-2. Turn Traefik off on every controller, one at a time so etcd keeps its
-   quorum: the daemon owns `/etc/rancher/k3s/config.yaml`, so put
-   `disable+: [traefik]` in `/etc/rancher/k3s/config.yaml.d/90-edge.yaml`
-   and restart k3s there. Envoy's ServiceLB pods take the ports, after a
-   short outage. (`uc kube` doesn't do this step for you yet.)
-3. `lib/infra/dns.sh` for each name, then check every host.
-4. `uc kube sync` again: the roles delete what they left for Traefik, and
-   the issuer answers through the edge from then on.
+2. `uc kube traefik off cp-1 cp-2 cp-3` (every controller): it turns
+   Traefik off one controller at a time, so etcd keeps its quorum, and
+   waits for k3s to remove it. Envoy's ServiceLB pods take the ports,
+   after a short outage. The hosts' daemons need to know the setting:
+   `uc daemon install` them first if they're older than this.
+3. `uc kube sync` again: the roles delete what they left for Traefik, the
+   issuer answers through the edge, mail and DNS give up their own
+   `LoadBalancer`s for TCP and UDP listeners on the edge, and every
+   backend's namespace only takes connections from the Envoys.
+4. `uc mail configure` right away: Stalwart takes the Envoys' PROXY
+   protocol (mail through the edge fails until it does), and the mail
+   name points at the edge. `mail/verify` tells when it's still to do.
+5. `lib/infra/dns.sh` for each name, then check every host.
 
 ## Settings for `uc kube sync`
 

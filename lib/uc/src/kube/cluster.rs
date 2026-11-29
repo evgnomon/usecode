@@ -54,6 +54,8 @@ pub struct Node {
     pub taints: Vec<Taint>,
     /// Its internal and external IPs, as the kubelet reports them.
     pub addresses: Vec<String>,
+    /// The addresses its pods get (`spec.podCIDRs`).
+    pub pod_cidrs: Vec<String>,
 }
 
 impl Node {
@@ -186,8 +188,11 @@ fn items<T: DeserializeOwned>(json: &str) -> Result<Vec<T>> {
 pub fn parse_nodes(json: &str) -> Result<Vec<Node>> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
+    #[serde(rename_all = "camelCase")]
     struct Spec {
         taints: Vec<Taint>,
+        #[serde(rename = "podCIDRs")]
+        pod_cidrs: Vec<String>,
     }
     #[derive(Deserialize, Default)]
     #[serde(default)]
@@ -214,6 +219,7 @@ pub fn parse_nodes(json: &str) -> Result<Vec<Node>> {
             name: n.metadata.name,
             labels: n.metadata.labels,
             taints: n.spec.taints,
+            pod_cidrs: n.spec.pod_cidrs,
             addresses: n.status.addresses.into_iter().map(|a| a.address).collect(),
         })
         .collect();
@@ -293,11 +299,12 @@ mod tests {
         let json = r#"{"items":[
           {"metadata":{"name":"w","labels":{"provider":"hetzner"}},"spec":{}},
           {"metadata":{"name":"cp","labels":{"node-role.kubernetes.io/control-plane":"true"}},
-           "spec":{"taints":[{"key":"k","effect":"NoSchedule"}]}}]}"#;
+           "spec":{"taints":[{"key":"k","effect":"NoSchedule"}],"podCIDRs":["10.42.0.0/24"]}}]}"#;
         let nodes = parse_nodes(json).unwrap();
         assert_eq!(nodes[0].name, "cp");
         assert!(nodes[0].control_plane);
         assert_eq!(nodes[0].taints[0].effect, "NoSchedule");
+        assert_eq!(nodes[0].pod_cidrs, ["10.42.0.0/24"]);
         assert_eq!(nodes[1].label("provider"), Some("hetzner"));
     }
 

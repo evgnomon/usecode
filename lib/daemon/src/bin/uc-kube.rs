@@ -108,6 +108,16 @@ starts it, and keeps it running.
                               address); repeatable
   unlock CONTROLLER [CONTROLLER...]
                               open the API to anyone again
+  traefik off CONTROLLER [CONTROLLER...]
+                              turn k3s's own Traefik off on a cluster
+                              founded without hardening, so Envoy Gateway
+                              (uc kube sync) takes ports 80 and 443. One
+                              controller at a time, each back before the
+                              next, so etcd keeps its quorum; list every
+                              controller. Then uc kube sync moves the
+                              roles' names, mail and DNS onto the edge
+  traefik on CONTROLLER [CONTROLLER...]
+                              bring it back
   sync [OPTIONS]              set up the cluster kubectl points at, like
                               `uc sync` does this machine: Hetzner
                               Cloud Volumes for your PVCs, for a start.
@@ -158,6 +168,7 @@ fn run(args: &[String]) -> Result<()> {
         }
         // sync, logs and usage answer -h themselves.
         "enable" | "connect" | "status" | "disable" | "lock" | "unlock" | "remove" | "replace"
+        | "traefik"
             if wants_help(rest) =>
         {
             let section = usage_of(USAGE, &format!("  {cmd} "));
@@ -171,6 +182,7 @@ fn run(args: &[String]) -> Result<()> {
         "disable" => disable(rest),
         "lock" => lock(rest, false),
         "unlock" => lock(rest, true),
+        "traefik" => traefik(rest),
         "remove" => remove(rest),
         "replace" => replace(rest),
         "sync" => hand_over("uc-kube-sync", rest),
@@ -333,6 +345,10 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         );
     }
 
+    // Traefik is off on every controller or none (uc kube traefik): new
+    // ones follow the founder.
+    let no_traefik = founded && nodes[0].settings.no_traefik;
+
     let ha = nodes.len() > 1;
     // The token every controller shares: the one the founder already has
     // (it may have run alone until now), or a new one.
@@ -359,6 +375,7 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         s.agent = false;
         s.zone.clear();
         s.hardened = hardened;
+        s.no_traefik = no_traefik && !hardened;
         if let Some(v) = flag(flags, "--version") {
             s.version = v.to_string();
         }
@@ -894,6 +911,9 @@ fn status(args: &[String]) -> Result<()> {
     if s.hardened {
         println!("  hardened  yes (ADR-0001)");
     }
+    if s.no_traefik && !s.agent {
+        println!("  traefik   off: Envoy Gateway is the edge (uc kube traefik on {name})");
+    }
     println!(
         "  version   {}",
         if s.version.is_empty() {
@@ -1038,6 +1058,158 @@ fn source_address(from: &str) -> Result<String> {
         .ok_or_else(|| err!("can't resolve {public} ({from}) to an address"))
 }
 
+const TRAEFIK_USAGE: &str = "usage: uc kube traefik off|on CONTROLLER [CONTROLLER...]";
+
+/// Where Traefik was turned off by hand before `uc kube traefik` did it
+/// (lib/infra/README.md, "The edge").
+const EDGE_DROP_IN: &str = "/etc/rancher/k3s/config.yaml.d/90-edge.yaml";
+
+/// How long k3s may take to remove Traefik once every controller has it
+/// off.
+const TRAEFIK_GONE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Turn k3s's own Traefik off (or back on) on the controllers `names`,
+/// one at a time: each restarts k3s and serves again before the next is
+/// touched, so the control plane keeps its quorum.
+fn traefik(args: &[String]) -> Result<()> {
+    let (words, _) = parse(args, &[], &[])?;
+    let Some((state, names)) = words.split_first() else {
+        bail!("{TRAEFIK_USAGE}");
+    };
+    let off = match *state {
+        "off" => true,
+        "on" => false,
+        _ => bail!("{TRAEFIK_USAGE}"),
+    };
+    if names.is_empty() {
+        bail!("{TRAEFIK_USAGE}");
+    }
+
+    // Read them all first, so nothing changes unless every one can.
+    let mut nodes = Vec::new();
+    for name in names {
+        let target = Target::reach(name)?;
+        let settings = read_settings(&target)?;
+        if !settings.enabled || settings.agent {
+            bail!("{name} is not a Kubernetes controller; Traefik runs from the controllers");
+        }
+        if settings.hardened && !off {
+            bail!(
+                "{name}'s cluster is hardened: it has no Traefik, Envoy Gateway is its edge \
+                 (ADR-0001)"
+            );
+        }
+        nodes.push(Node {
+            name: name.to_string(),
+            target,
+            settings,
+            public: String::new(),
+            cluster: String::new(),
+        });
+    }
+    // Every controller applies k3s's addons, so one left out brings
+    // Traefik back.
+    if off && let Ok(all) = kube_nodes(&nodes[0].target) {
+        let controllers: Vec<&str> = all
+            .iter()
+            .filter(|n| n.control)
+            .map(|n| n.name.as_str())
+            .collect();
+        if controllers.len() > nodes.len() {
+            bail!(
+                "the cluster has {} controllers ({}) and you named {}: Traefik only stays off \
+                 once every controller has it off, so list them all",
+                controllers.len(),
+                controllers.join(", "),
+                nodes.len()
+            );
+        }
+    }
+
+    for node in &mut nodes {
+        let before = node.settings.clone();
+        // A hardened controller has it off already.
+        node.settings.no_traefik = off && !node.settings.hardened;
+        node.settings.validate()?;
+        if node.settings == before {
+            println!("{}: Traefik is {state} already", node.name);
+        } else {
+            println!("{}: turning Traefik {state} (k3s restarts)...", node.name);
+            redeliver(node, &before)?;
+            println!("{}: k3s is back", node.name);
+        }
+        let drop_in = node
+            .target
+            .output_as_root(&sh(&format!("test -e {EDGE_DROP_IN} && echo yes || true")))
+            .unwrap_or_default();
+        if drop_in == "yes" {
+            if off {
+                eprintln!(
+                    "note: {EDGE_DROP_IN} on {} turned Traefik off by hand; the daemon's \
+                     config does it now, so it can go",
+                    node.name
+                );
+            } else {
+                eprintln!(
+                    "warning: {EDGE_DROP_IN} on {} still turns Traefik off there: remove it \
+                     and restart k3s",
+                    node.name
+                );
+            }
+        }
+    }
+
+    if !off {
+        println!(
+            "\nk3s brings Traefik back, and its ServiceLB pods wait for ports 80 and 443 \
+             until Envoy lets go of them. `uc kube sync` gives the roles their Ingresses \
+             again."
+        );
+        return Ok(());
+    }
+    // k3s uninstalls it once no controller has it any more.
+    let via = &nodes[0];
+    print!("waiting for k3s to remove Traefik...");
+    let _ = std::io::stdout().flush();
+    let started = Instant::now();
+    loop {
+        // What `uc kube sync` goes by, too.
+        let found = kubectl(
+            &via.target,
+            &[
+                "get",
+                "ingressclass",
+                "traefik",
+                "-o",
+                "name",
+                "--ignore-not-found",
+            ],
+        );
+        if found.is_ok_and(|f| f.trim().is_empty()) {
+            println!(" gone");
+            break;
+        }
+        if started.elapsed() > TRAEFIK_GONE_TIMEOUT {
+            println!();
+            bail!(
+                "Traefik is still there after {}s (k3s kubectl -n kube-system get helmchart \
+                 on {} shows why); once it's gone, run `uc kube sync`",
+                TRAEFIK_GONE_TIMEOUT.as_secs(),
+                via.name
+            );
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    println!(
+        "\nEnvoy's ServiceLB pods take ports 80 and 443 now. Next, `uc kube sync`: the \
+         roles delete what they kept for Traefik, mail and DNS move onto the edge, and \
+         their namespaces only take connections from the Envoys. Then `uc mail configure` \
+         (Stalwart trusts the Envoys' PROXY protocol, and the mail name points at the \
+         edge), and lib/infra/dns.sh for the other names."
+    );
+    Ok(())
+}
+
 /// Tell the inventory what part `roles` hosts now play in Kubernetes,
 /// and have a bastion that follows the cluster follow it
 /// ([`uc_daemon::apply::follow_kube`]). The cluster change itself is
@@ -1164,6 +1336,8 @@ fn replace(args: &[String]) -> Result<()> {
         // The cluster is hardened or not as a whole; the new node takes
         // the old one's zone.
         hardened: via.settings.hardened,
+        // So is Traefik off on every controller, or on.
+        no_traefik: control && via.settings.no_traefik,
         zone: if control { String::new() } else { zone },
         ..Settings::default()
     };

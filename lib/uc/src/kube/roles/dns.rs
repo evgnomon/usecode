@@ -12,13 +12,20 @@
 //! is no replication between them: [`uc dns`](crate::dns) makes every change
 //! on each of them, and `uc dns sync` puts one back in line with another.
 //!
-//! They answer behind one k3s ServiceLB `LoadBalancer`, `dns/pdns`, on port
-//! 53 (UDP and TCP) of every node, like Traefik on 80 and 443: any node
-//! passes a query on to any ready instance (`externalTrafficPolicy:
-//! Cluster`), wherever it runs. So the name servers to advertise are the
-//! nodes your cluster's domain already points at, and where PowerDNS runs
-//! doesn't matter. An instance that's down simply gets no queries. Hetzner's
-//! own load balancers can't do UDP, so they're not used.
+//! They answer behind one Service, `dns/pdns`, on port 53 (UDP and TCP)
+//! of the edge (ADR-0001, Amendment 1): a UDP and a TCP listener with a
+//! `UDPRoute` and a `TCPRoute`, so any Envoy passes a query on to any ready
+//! instance, wherever it runs. So the name servers to advertise are the
+//! nodes the edge answers on (the ingress nodes, else the workers), and
+//! where PowerDNS runs doesn't matter. An instance that's down simply gets
+//! no queries. PowerDNS sees the Envoys' addresses, not the resolvers'. A
+//! NetworkPolicy keeps the namespace to the Envoys. Hetzner's own load
+//! balancers can't do UDP, so they're not used.
+//!
+//! While k3s's Traefik still runs, the Envoys have no address, so
+//! `dns/pdns` stays a k3s ServiceLB `LoadBalancer` on port 53 of every
+//! node (`externalTrafficPolicy: Cluster`), as before; the first run after
+//! Traefik is off moves it.
 //!
 //! The HTTP API has no Service and only answers on the pod's loopback;
 //! `uc dns` reaches it with `kubectl port-forward`.
@@ -45,6 +52,7 @@ use crate::configure::engine::{Outcome, Plan, Task};
 use crate::configure::vars::Vars;
 use crate::dns::probe;
 use crate::kube::cluster::{CONTROL_PLANE, Cluster};
+use crate::kube::roles::envoy_gateway::{self, Passthrough, Port, release_lb};
 use crate::kube::roles::forgejo::bytes;
 use crate::kube::roles::hcloud_csi::{self, GENERIC_CLASS, Layout, PROVIDER, PROVIDER_KEY};
 use crate::kube::{apply, get_json, kubectl, var};
@@ -103,6 +111,8 @@ pub struct Settings {
     pub workers: BTreeMap<String, Vec<String>>,
     /// What has to be fixed before anything is installed.
     pub problems: Vec<String>,
+    /// Port 53 is on the edge, not a `LoadBalancer`: Traefik is off.
+    pub edge: bool,
 }
 
 impl Settings {
@@ -307,28 +317,71 @@ impl Settings {
     }
 }
 
-/// The service every instance answers behind, on every node.
-pub fn service() -> Value {
-    json!({
+/// Port 53 on the edge, UDP and TCP.
+const EDGE_PORTS: [Port<'static>; 2] = [
+    Port {
+        name: "dns",
+        port: 53,
+        udp: true,
+    },
+    Port {
+        name: "dns-tcp",
+        port: 53,
+        udp: false,
+    },
+];
+
+/// Where port 53 answers on the edge.
+pub fn passthrough() -> Passthrough<'static> {
+    Passthrough {
+        namespace: NAMESPACE,
+        name: SERVICE,
+        service: SERVICE,
+        ports: &EDGE_PORTS,
+        proxy_protocol: false,
+    }
+}
+
+/// The service every instance answers behind: for the edge, or (`edge`
+/// false) on every node.
+pub fn service(edge: bool) -> Value {
+    let mut service = json!({
         "apiVersion": "v1",
         "kind": "Service",
         "metadata": {"name": SERVICE, "namespace": NAMESPACE, "labels": {NAME_LABEL: APP}},
         "spec": {
-            "type": "LoadBalancer",
-            // Any node passes queries on to any ready instance, wherever
-            // it runs.
-            "externalTrafficPolicy": "Cluster",
             "selector": {NAME_LABEL: APP},
             "ports": [
                 {"name": "dns", "port": 53, "targetPort": DNS_PORT, "protocol": "UDP"},
                 {"name": "dns-tcp", "port": 53, "targetPort": DNS_PORT, "protocol": "TCP"},
             ],
         },
-    })
+    });
+    if !edge {
+        service["spec"]["type"] = json!("LoadBalancer");
+        // Any node passes queries on to any ready instance, wherever it
+        // runs.
+        service["spec"]["externalTrafficPolicy"] = json!("Cluster");
+    }
+    service
+}
+
+/// The service, and port 53 on the edge with the namespace kept to the
+/// Envoys once Traefik is off.
+pub fn front(edge: bool) -> Value {
+    let mut items = vec![service(edge)];
+    if edge {
+        items.extend(passthrough().objects());
+        items.push(envoy_gateway::edge_only(NAMESPACE, &[]));
+    }
+    json!({"apiVersion": "v1", "kind": "List", "items": items})
 }
 
 pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars, layout: &Layout) -> Result<()> {
-    let settings = Arc::new(Settings::load(vars, layout)?);
+    let settings = Arc::new(Settings {
+        edge: !cluster.traefik(),
+        ..Settings::load(vars, layout)?
+    });
     let start = plan.tasks().len();
 
     let s = settings.clone();
@@ -371,6 +424,8 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars, layout: &Layo
             "dns/api-key",
             // The volumes need the driver and the storage classes.
             "hcloud_csi/storage-classes",
+            // Its Gateway needs the class.
+            envoy_gateway::READY,
         ])
         .run(move |ctx| async move { install(&ctx, &c, &s).await }),
     );
@@ -426,8 +481,13 @@ fn report(ctx: &Ctx, s: &Settings) -> Result<Outcome> {
         ));
     }
     ctx.note(&format!(
-        "PowerDNS {}, behind {NAMESPACE}/{SERVICE} on port 53 of every node",
-        s.image
+        "PowerDNS {}, behind {NAMESPACE}/{SERVICE} on port 53 of {}",
+        s.image,
+        if s.edge {
+            "the edge"
+        } else {
+            "every node, until Traefik is off and it moves to the edge"
+        }
     ));
     if problems.is_empty() {
         return Ok(Outcome::Ok);
@@ -508,7 +568,10 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
         }
     }
     let mut outcome = apply(ctx, cluster, &s.config().to_string()).await?;
-    outcome = outcome.and(apply(ctx, cluster, &service().to_string()).await?);
+    if s.edge {
+        outcome = outcome.and(release_lb(ctx, cluster, NAMESPACE, SERVICE).await?);
+    }
+    outcome = outcome.and(apply(ctx, cluster, &front(s.edge).to_string()).await?);
     let mut changed = Vec::new();
     for n in 1..=s.count() {
         // A claim can't shrink, and its class (its location) can't change.
@@ -632,12 +695,18 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
             ctx.log(&format!("{name} runs on {node}"));
         }
     }
-    let service = get_json(ctx, cluster, &["-n", NAMESPACE, "get", "service", SERVICE]).await?;
-    let ips = addresses(&service);
+    let ips = if s.edge {
+        envoy_gateway::edge_addresses(ctx, cluster).await?
+    } else {
+        let service = get_json(ctx, cluster, &["-n", NAMESPACE, "get", "service", SERVICE]).await?;
+        addresses(&service)
+    };
+    // The pods that publish it on the nodes.
+    let svclb = if s.edge { "svclb-envoy" } else { "svclb-pdns" };
     if ips.is_empty() {
         problems.push(format!(
-            "port 53 answers nowhere yet (kubectl -n kube-system get pods -l \
-             svccontroller.k3s.cattle.io/svcname={SERVICE} -o wide)"
+            "port 53 answers nowhere yet (kubectl -n kube-system get pods -o wide | grep \
+             {svclb})"
         ));
     }
     for ip in &ips {
@@ -646,8 +715,13 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
             Err(err) => problems.push(format!(
                 "{ip} doesn't answer on port 53: {err:#}; the host firewall doesn't stand in \
                  the way (ServiceLB's traffic is forwarded, never INPUT), so look at the \
-                 svclb-pdns pods (kubectl -n kube-system get pods -o wide | grep svclb-pdns) \
-                 or a Hetzner Cloud Firewall on the project"
+                 {svclb} pods (kubectl -n kube-system get pods -o wide | grep {svclb}){} \
+                 or a Hetzner Cloud Firewall on the project",
+                if s.edge {
+                    format!(", the routes (kubectl -n {NAMESPACE} describe udproute,tcproute)")
+                } else {
+                    String::new()
+                }
             )),
         }
     }
@@ -762,7 +836,7 @@ mod tests {
 
     #[test]
     fn every_instance_answers_behind_one_service() {
-        let service = service();
+        let service = service(false);
         assert_eq!(service["spec"]["type"], "LoadBalancer");
         assert_eq!(service["spec"]["externalTrafficPolicy"], "Cluster");
         assert_eq!(service["spec"]["selector"][NAME_LABEL], APP);
@@ -779,6 +853,41 @@ mod tests {
             .map(|p| (p["port"].as_u64().unwrap(), p["protocol"].as_str().unwrap()))
             .collect();
         assert_eq!(ports, [(53, "UDP"), (53, "TCP")]);
+    }
+
+    #[test]
+    fn port_53_moves_to_the_edge_once_traefik_is_off() {
+        let before = front(false);
+        assert_eq!(before["items"].as_array().unwrap().len(), 1);
+        let after = front(true);
+        let service = item(&after, "Service");
+        assert!(service["spec"].get("type").is_none());
+        let listeners = item(&after, "Gateway")["spec"]["listeners"].clone();
+        assert_eq!(listeners[0]["protocol"], "UDP");
+        assert_eq!(listeners[0]["port"], 53);
+        assert_eq!(listeners[1]["protocol"], "TCP");
+        assert_eq!(
+            item(&after, "UDPRoute")["spec"]["rules"][0]["backendRefs"][0],
+            json!({"name": SERVICE, "port": 53})
+        );
+        assert_eq!(
+            item(&after, "TCPRoute")["spec"]["parentRefs"][0]["sectionName"],
+            "dns-tcp"
+        );
+        // Resolvers' queries carry no PROXY header.
+        assert!(
+            after["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|i| i["kind"] != "BackendTrafficPolicy")
+        );
+        let netpol = item(&after, "NetworkPolicy");
+        let from = &netpol["spec"]["ingress"][0]["from"][0];
+        assert_eq!(
+            from["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"],
+            envoy_gateway::NAMESPACE
+        );
     }
 
     #[test]

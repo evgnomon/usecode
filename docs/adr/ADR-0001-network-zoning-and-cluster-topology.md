@@ -99,7 +99,7 @@ Total: **9 VMs**. VMs are named after their role. If `system` later moves to its
 - Control plane and data plane are split: the gateway controller runs in `system`; the Envoy proxies on `ingress-1` and `ingress-2` receive config over xDS and have no Kubernetes API permissions and no service account tokens.
 - Nodes carry the label `node-restriction.kubernetes.io/zone=ingress` (which a kubelet cannot set on itself), a taint, and required node affinity. An admission policy rejects any other pod that tries to tolerate the taint.
 - ingress-nginx is not used (retired upstream in March 2026).
-- The cloud load balancer accepts traffic from the WAF provider's ranges only on 80 and 443. The mail and DNS ports (25, 465, 587, 993; 53 UDP and TCP) are open to anyone and go to the same Envoy proxies (Amendment 1).
+- The cloud load balancer accepts traffic from the WAF provider's ranges only on 80 and 443. The mail and DNS ports (25, 465, 587, 993, 995; 53 UDP and TCP) are open to anyone and go to the same Envoy proxies (Amendment 1).
 
 **Nodes**
 
@@ -177,7 +177,7 @@ If the cluster runs on k3s, these defaults must change:
 - Where does CI/CD run? Preferred: hosted runners that push to Git, with the GitOps agent pulling. Self-hosted runners must run on ephemeral VMs outside `core`.
 - Which gateway: Envoy Gateway or an Istio ingress gateway?
 - Kubernetes distribution: k3s, Talos or another distribution?
-- Mail's implicit-TLS ports (465, 993): terminate TLS at Envoy, or pass it through so TLS ends at Stalwart on every mail port and no mail key sits on `ingress`?
+- Mail's implicit-TLS ports (465, 993, 995): terminate TLS at Envoy, or pass it through so TLS ends at Stalwart on every mail port and no mail key sits on `ingress`?
 - DNS through a UDP proxy: the DNS server only sees Envoy's address, so per-client limits have to happen at Envoy. Is that enough, or should DNS move to a managed provider?
 
 ## Revisit when
@@ -207,7 +207,7 @@ break the zones above.
 ### Decision
 
 **Through Envoy in the ingress zone.** Envoy proxies the TCP ports (25, 465,
-587, 993) and DNS's UDP and TCP 53, and passes the client's address on to
+587, 993, and 995 for POP3) and DNS's UDP and TCP 53, and passes the client's address on to
 Stalwart with the PROXY protocol. Workers then only ever get connections
 from the ingress proxies, the same as HTTP today.
 
@@ -287,6 +287,26 @@ What that sets up:
   cert-manager's HTTP-01 answers go too; the registry's TLS passes through
   with a `TLSRoute`. On a cluster that still runs Traefik the roles keep
   their Ingresses for it, and delete them once it's off.
+- Mail and DNS go through the edge too (Amendment 1), once Traefik is off:
+  each role brings a Gateway with TCP (and for DNS, UDP) listeners and
+  `TCPRoute`s and `UDPRoute`s to a `ClusterIP` Service, and gives up its
+  own ServiceLB `LoadBalancer`. Envoy passes the bytes through, so TLS on
+  every mail port ends at Stalwart and no mail key sits on `ingress`.
+  A `BackendTrafficPolicy` has Envoy open each mail connection with the
+  PROXY protocol (v2), and `uc mail configure` has Stalwart's mail
+  listeners take it from the pod networks of the nodes the Envoys run on,
+  so Stalwart no longer has to sit on the node that answers. The mail
+  name then points at the ingress nodes, while reverse DNS and SPF stay
+  with the worker Stalwart sends from. Forgejo's SSH port, when it's on,
+  is a `TCPRoute` the same way.
+- Each backend's namespace (console, forgejo, registry, rustfs, mail, dns)
+  gets a NetworkPolicy, `from-the-edge`, that only lets in the Envoys and
+  the namespace's own pods (and `obs` for rustfs, where it keeps its
+  dashboards), once Traefik is off.
+- `uc kube traefik off cp-1 cp-2 cp-3` turns k3s's Traefik off on a
+  cluster founded without hardening, one controller at a time (each
+  restarts k3s and serves again before the next), and waits for k3s to
+  remove it; new controllers follow.
 - Workers join with a one-hour bootstrap token (`k3s token create --ttl 1h`),
   never the server token; one that has it from before gets a bootstrap token
   the next time it's enabled.
@@ -298,20 +318,16 @@ Not done by usecode (yet), and left to the managed services or to you:
 
 - The WAF, load balancer, managed IdP, database, Cloud NAT, observability
   and the object-locked audit bucket (nothing ships the audit log there yet).
-- Mail and DNS through Envoy (Amendment 1): the `uc kube sync` mail and
-  DNS roles still publish their ports with ServiceLB `LoadBalancer`s.
+- Rate and connection limits at Envoy for the mail and DNS ports, and the
+  resolvers' addresses for PowerDNS (it sees the Envoys').
 - gVisor, Falco/Tetragon and the mesh.
-- Forgejo's SSH port still is a ServiceLB `LoadBalancer` of its own, not a
-  `TCPRoute` on the edge, and no NetworkPolicy yet keeps the backends to
-  connections from the Envoys.
-- Default-deny network policies for your own namespaces.
+- Default-deny network policies for your own namespaces, and for `obs`.
 - Firewall rules narrower than "the cluster's nodes reach each other": etcd
   (2379-2380) is not yet closed to the workers at the host firewall.
 - Re-resolving DDNS names for the bastion's WireGuard allowlist.
 - Hardening an existing cluster in place: k3s needs `secrets-encryption` the
   same on every controller, so found a new cluster and move over (and the
   same the other way round: a hardened cluster stays hardened).
-- Turning Traefik off on a running cluster: `uc kube` has no command for
-  it yet (see `lib/infra/README.md`, "The edge"). On a zoned cluster, the
-  mail and DNS `LoadBalancer`s stay without a node until they move to the
-  edge (Amendment 1), as ServiceLB only answers on the ingress nodes.
+- Turning Traefik back on doesn't move mail and DNS off the edge again:
+  `uc kube sync` gives the HTTP names their Ingresses back, and the mail
+  and DNS `LoadBalancer`s wait for the ports Envoy holds.

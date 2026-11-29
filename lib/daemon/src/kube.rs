@@ -107,6 +107,12 @@ pub struct Settings {
     /// when the cluster is founded.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hardened: bool,
+    /// k3s's own Traefik is off on a controller, so Envoy Gateway (`uc
+    /// kube sync`) is the edge, on a cluster founded without hardening
+    /// (a hardened one never has Traefik). Set with `uc kube traefik off`,
+    /// on every controller of the cluster.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_traefik: bool,
     /// The zone a worker is in ([`ZONES`]): its node is labelled
     /// [`ZONE_LABEL`]`=<zone>`, and an `ingress` node is tainted
     /// ([`INGRESS_TAINT`]) so only the edge proxies run there. Empty for
@@ -466,10 +472,6 @@ pub fn k3s_config(settings: &Settings, cfg: &Config) -> Result<String> {
         );
         if !settings.agent {
             set("secrets-encryption", true.into());
-            // The edge is Envoy Gateway in the ingress zone, not k3s's own.
-            // ServiceLB stays: it publishes Envoy's LoadBalancer, on the
-            // ingress nodes alone once they carry ENABLE_LB_LABEL.
-            set("disable", list(&["traefik"]));
             let psa = format!("admission-control-config-file={PSA_PATH}");
             let audit_log = format!("audit-log-path={AUDIT_LOG_DIR}/audit.log");
             let audit_policy = format!("audit-policy-file={AUDIT_POLICY_PATH}");
@@ -487,6 +489,13 @@ pub fn k3s_config(settings: &Settings, cfg: &Config) -> Result<String> {
             );
             taints.push(CONTROLLER_TAINT);
         }
+    }
+    if !settings.agent && (settings.hardened || settings.no_traefik) {
+        // The edge is Envoy Gateway (in the ingress zone, when there is
+        // one), not k3s's own. ServiceLB stays: it publishes Envoy's
+        // LoadBalancer, on the ingress nodes alone once they carry
+        // ENABLE_LB_LABEL.
+        set("disable", list(&["traefik"]));
     }
     // Tainted from the start, before `uc kube` labels the node, so nothing
     // else lands on it in between.
@@ -817,6 +826,28 @@ mod tests {
         assert!(!yaml.contains("protect-kernel-defaults"), "{yaml}");
         assert!(!yaml.contains("node-taint"), "{yaml}");
         assert!(!yaml.contains("disable"), "{yaml}");
+    }
+
+    #[test]
+    fn traefik_can_be_turned_off_on_a_plain_cluster() {
+        let mut settings = Settings {
+            enabled: true,
+            no_traefik: true,
+            ..Settings::default()
+        };
+        let yaml = k3s_config(&settings, &mesh()).unwrap();
+        assert!(yaml.contains("disable:\n- traefik"), "{yaml}");
+        assert!(!yaml.contains("protect-kernel-defaults"), "{yaml}");
+        // A worker runs no addons.
+        settings.agent = true;
+        settings.server = "https://10.10.0.2:6443".into();
+        settings.token = "t".into();
+        let yaml = k3s_config(&settings, &mesh()).unwrap();
+        assert!(!yaml.contains("traefik"), "{yaml}");
+        assert_eq!(
+            Settings::parse(&settings.encode().unwrap()).unwrap(),
+            settings
+        );
     }
 
     #[test]

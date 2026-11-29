@@ -32,12 +32,19 @@
 //!   once cert-manager is there (`lib/infra/k8s/cert-manager/install.sh`,
 //!   which turns its Gateway API support on).
 //!
+//! Ports that aren't HTTP (mail, DNS, git over SSH) are a [`Passthrough`]:
+//! a role's own Gateway with TCP and UDP listeners, and routes that pass
+//! the bytes through, with the PROXY protocol where the backend wants the
+//! client's address. Once the edge is Envoy's alone, every backend's
+//! namespace takes connections only from the Envoys ([`edge_only`]).
+//!
 //! While Traefik still runs, its ServiceLB pods hold ports 80 and 443, so
 //! Envoy stays inert: the roles keep their Ingresses for Traefik next to
 //! their Gateways, and the issuer keeps answering through Traefik. Once
-//! Traefik is off (`disable: [traefik]` on every controller), Envoy takes
+//! Traefik is off (`uc kube traefik off`, on every controller), Envoy takes
 //! the ports, and the next `uc kube sync` deletes what the roles left for
-//! Traefik ([`forget_traefik`]) and moves the issuer over.
+//! Traefik ([`forget_traefik`]), moves the issuer over, and moves mail and
+//! DNS from their own `LoadBalancer`s onto the edge ([`release_lb`]).
 //!
 //! Variables (`-e` or the user config):
 //!
@@ -56,6 +63,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -75,7 +83,10 @@ pub const EDGE_HTTP: &str = "http";
 /// The ClusterIssuer every role's certificate comes from.
 pub const ISSUER: &str = "letsencrypt";
 /// The label EG puts on the Envoys and their Service.
-const OWNING_CLASS: &str = "gateway.envoyproxy.io/owning-gatewayclass";
+pub const OWNING_CLASS: &str = "gateway.envoyproxy.io/owning-gatewayclass";
+/// The labels ServiceLB puts on the pods that publish a `LoadBalancer`.
+const LB_SERVICE: &str = "svccontroller.k3s.cattle.io/svcname";
+const LB_NAMESPACE: &str = "svccontroller.k3s.cattle.io/svcnamespace";
 /// ServiceLB (k3s's `LoadBalancer`) only runs on nodes with this label
 /// once any node has it: `uc kube enable --zone ingress` gives it the
 /// ingress nodes.
@@ -579,7 +590,7 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
         ));
     }
 
-    let selector = format!("{OWNING_CLASS}={CLASS}");
+    let selector = envoys();
     // The controller makes the Envoys a little after the class is accepted.
     let mut pods = Vec::new();
     for _ in 0..30 {
@@ -628,18 +639,7 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
         &["-n", NAMESPACE, "get", "services", "-l", &selector],
     )
     .await?;
-    let answers: Vec<String> = services["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|svc| {
-            svc["status"]["loadBalancer"]["ingress"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-        })
-        .filter_map(|i| i["ip"].as_str().map(str::to_string))
-        .collect();
+    let answers: Vec<String> = answers(&services).iter().map(IpAddr::to_string).collect();
     if answers.is_empty() {
         if s.traefik {
             ctx.note("Envoy has no address yet: Traefik holds ports 80 and 443");
@@ -842,6 +842,225 @@ pub fn redirect(namespace: &str, name: &str, host: &str) -> Value {
             }]}],
         },
     })
+}
+
+/// The label selector of the Envoys and their Service.
+pub fn envoys() -> String {
+    format!("{OWNING_CLASS}={CLASS}")
+}
+
+/// The addresses a `LoadBalancer` Service answers on, or every Service of
+/// a `List`.
+pub fn answers(services: &Value) -> Vec<IpAddr> {
+    let one = std::slice::from_ref(services);
+    let all = services["items"].as_array().map_or(one, Vec::as_slice);
+    let mut ips: Vec<IpAddr> = all
+        .iter()
+        .flat_map(|svc| {
+            svc["status"]["loadBalancer"]["ingress"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter_map(|i| i["ip"].as_str()?.parse().ok())
+        .collect();
+    ips.sort();
+    ips.dedup();
+    ips
+}
+
+/// Where the edge answers: the addresses of the Envoys' `LoadBalancer`.
+pub async fn edge_addresses(ctx: &Ctx, cluster: &Cluster) -> Result<Vec<IpAddr>> {
+    let services = get_json(
+        ctx,
+        cluster,
+        &["-n", NAMESPACE, "get", "services", "-l", &envoys()],
+    )
+    .await?;
+    Ok(answers(&services))
+}
+
+/// One port a [`Passthrough`] takes.
+#[derive(Debug, Clone, Copy)]
+pub struct Port<'a> {
+    /// The listener's name, and its route's after the Gateway's.
+    pub name: &'a str,
+    /// The port the edge answers on, and the backend Service's.
+    pub port: u16,
+    pub udp: bool,
+}
+
+/// What a role puts on the edge for ports that aren't HTTP: mail, DNS,
+/// git over SSH. A Gateway of its own with a TCP or UDP listener for each
+/// port, and a `TCPRoute` or `UDPRoute` from it to the same port of
+/// `service`. Envoy passes the bytes through as they are, so TLS (mail's
+/// implicit and STARTTLS alike) ends at the backend, and no key of it sits
+/// in the ingress zone. With `proxy_protocol`, Envoy opens every TCP
+/// connection with a PROXY protocol v2 header, so the backend still sees
+/// who connected; the backend has to expect it.
+#[derive(Debug, Clone, Copy)]
+pub struct Passthrough<'a> {
+    pub namespace: &'a str,
+    /// The Gateway's name.
+    pub name: &'a str,
+    pub service: &'a str,
+    pub ports: &'a [Port<'a>],
+    pub proxy_protocol: bool,
+}
+
+impl Passthrough<'_> {
+    pub fn route_name(&self, port: &Port) -> String {
+        format!("{}-{}", self.name, port.name)
+    }
+
+    /// The Gateway, its routes, and the policy that turns the PROXY
+    /// protocol on.
+    pub fn objects(&self) -> Vec<Value> {
+        let kind = |p: &Port| if p.udp { "UDPRoute" } else { "TCPRoute" };
+        let listeners: Vec<Value> = self
+            .ports
+            .iter()
+            .map(|p| {
+                json!({
+                    "name": p.name,
+                    "port": p.port,
+                    "protocol": if p.udp { "UDP" } else { "TCP" },
+                    "allowedRoutes": {
+                        "namespaces": {"from": "Same"},
+                        "kinds": [{"kind": kind(p)}],
+                    },
+                })
+            })
+            .collect();
+        let mut objects = vec![json!({
+            "apiVersion": "gateway.networking.k8s.io/v1",
+            "kind": "Gateway",
+            "metadata": {"name": self.name, "namespace": self.namespace},
+            "spec": {"gatewayClassName": CLASS, "listeners": listeners},
+        })];
+        objects.extend(self.ports.iter().map(|p| {
+            json!({
+                "apiVersion": "gateway.networking.k8s.io/v1",
+                "kind": kind(p),
+                "metadata": {"name": self.route_name(p), "namespace": self.namespace},
+                "spec": {
+                    "parentRefs": [{"name": self.name, "sectionName": p.name}],
+                    "rules": [{"backendRefs": [{"name": self.service, "port": p.port}]}],
+                },
+            })
+        }));
+        let tcp: Vec<Value> = self
+            .ports
+            .iter()
+            .filter(|p| !p.udp)
+            .map(|p| {
+                json!({
+                    "group": "gateway.networking.k8s.io",
+                    "kind": "TCPRoute",
+                    "name": self.route_name(p),
+                })
+            })
+            .collect();
+        if self.proxy_protocol && !tcp.is_empty() {
+            objects.push(json!({
+                "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+                "kind": "BackendTrafficPolicy",
+                "metadata": {
+                    "name": format!("{}-proxy-protocol", self.name),
+                    "namespace": self.namespace,
+                },
+                "spec": {"targetRefs": tcp, "proxyProtocol": {"version": "V2"}},
+            }));
+        }
+        objects
+    }
+}
+
+/// The NetworkPolicy that keeps a backend's namespace to connections
+/// from the Envoys, its own pods, and the namespaces in `also` (ADR-0001:
+/// the backends take nothing straight from the internet, or from the
+/// rest of the cluster). The kubelet's probes come from the node, which
+/// k3s's policies always let in.
+pub fn edge_only(namespace: &str, also: &[&str]) -> Value {
+    let mut from = vec![
+        json!({
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}},
+            "podSelector": {"matchLabels": {OWNING_CLASS: CLASS}},
+        }),
+        json!({"podSelector": {}}),
+    ];
+    from.extend(also.iter().map(
+        |ns| json!({"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": ns}}}),
+    ));
+    json!({
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": EDGE_ONLY, "namespace": namespace},
+        "spec": {
+            "podSelector": {},
+            "policyTypes": ["Ingress"],
+            "ingress": [{"from": from}],
+        },
+    })
+}
+
+/// [`edge_only`]'s name.
+pub const EDGE_ONLY: &str = "from-the-edge";
+
+/// Adds [`edge_only`] to the kubectl `List` `manifest` once the edge is
+/// Envoy's alone: while Traefik runs, its pods and ServiceLB's reach the
+/// backends from kube-system.
+pub fn guarded(mut manifest: Value, cluster: &Cluster, namespace: &str, also: &[&str]) -> Value {
+    if cluster.traefik() {
+        return manifest;
+    }
+    if let Some(items) = manifest["items"].as_array_mut() {
+        items.push(edge_only(namespace, also));
+    }
+    manifest
+}
+
+/// Takes `namespace/service` off ServiceLB when it is still a
+/// `LoadBalancer`, so its ports are free for the Envoys' own: ServiceLB's
+/// pods hold them on the nodes, and while they do the Envoys' can't start
+/// there, for any port. A role moving its ports onto the edge calls it
+/// before it applies its Gateway.
+pub async fn release_lb(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    namespace: &str,
+    service: &str,
+) -> Result<Outcome> {
+    let found = kubectl(ctx, cluster)
+        .args(["-n", namespace, "get", "service", service])
+        .args(["-o", "jsonpath={.spec.type}"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if !found.success() || found.stdout.trim() != "LoadBalancer" {
+        return Ok(Outcome::Ok);
+    }
+    ctx.log(&format!(
+        "{namespace}/{service} leaves ServiceLB for the edge"
+    ));
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    kubectl(ctx, cluster)
+        .args(["-n", namespace, "delete", "service", service, "--wait"])
+        .output()
+        .await?;
+    // None left is fine too: kubectl says so with an error.
+    kubectl(ctx, cluster)
+        .args(["-n", "kube-system", "wait", "--for=delete", "pod"])
+        .arg("-l")
+        .arg(format!("{LB_SERVICE}={service},{LB_NAMESPACE}={namespace}"))
+        .arg("--timeout=180s")
+        .any_code()
+        .output()
+        .await?;
+    Ok(Outcome::Changed)
 }
 
 /// The Traefik Middleware the roles' Ingresses redirect to HTTPS with.

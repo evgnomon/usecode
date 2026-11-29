@@ -510,6 +510,7 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
     {
         items.push(s.traefik_route());
     }
+    let manifest = envoy_gateway::guarded(manifest, cluster, NAMESPACE, &[]);
     if apply(ctx, cluster, &manifest.to_string()).await? == Outcome::Changed {
         outcome = Outcome::Changed;
     }
