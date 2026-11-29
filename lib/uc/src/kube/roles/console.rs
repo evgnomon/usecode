@@ -78,7 +78,7 @@ use crate::kube::roles::envoy_gateway::{self, ISSUER, Leftovers, Site, forget_tr
 use crate::kube::roles::forgejo::{bytes, check_resolves, dns, volume_workers};
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
 use crate::kube::roles::registry::{AUTH_SECRET, NAMESPACE as REGISTRY_NAMESPACE};
-use crate::kube::{apply, get_json, kubectl, unset, var};
+use crate::kube::{apply, get_json, kubectl, restricted_container, restricted_pod, unset, var};
 use crate::password::{self, Charset};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -90,6 +90,12 @@ pub(super) const NAMESPACE: &str = "console";
 const NAME: &str = "console";
 const DB: &str = "console-db";
 const DB_IMAGE: &str = "postgres:17-alpine";
+/// The image's `postgres` user (Alpine's, not Debian's 999).
+const DB_UID: u32 = 70;
+/// The console image's `node` user.
+const UID: u32 = 1000;
+/// The API's: nobody.
+const API_UID: u32 = 65534;
 const DB_USER: &str = "console";
 const CLAIM: &str = "console-db-data";
 const DB_SECRET: &str = "console-db";
@@ -287,8 +293,12 @@ impl Settings {
                     "metadata": {"labels": {"app": DB}},
                     "spec": {
                         "affinity": workers(true),
+                        // As postgres from the start, not root handing over to
+                        // it; the group makes a fresh volume writable for it.
+                        "securityContext": restricted_pod(DB_UID),
                         "containers": [{
                             "name": "postgres",
+                            "securityContext": restricted_container(),
                             "image": DB_IMAGE,
                             "ports": [{"containerPort": DB_PORT, "name": "postgres"}],
                             "env": [
@@ -364,6 +374,7 @@ impl Settings {
                     },
                     "spec": {
                         "affinity": workers(false),
+                        "securityContext": restricted_pod(UID),
                         // One per node where there are enough of them.
                         "topologySpreadConstraints": [{
                             "maxSkew": 1,
@@ -384,15 +395,7 @@ impl Settings {
                                 "periodSeconds": 20,
                                 "failureThreshold": 6,
                             },
-                            // The image's `node` user, by number: runAsNonRoot can't
-                            // check a user name.
-                            "securityContext": {
-                                "runAsNonRoot": true,
-                                "runAsUser": 1000,
-                                "runAsGroup": 1000,
-                                "allowPrivilegeEscalation": false,
-                                "readOnlyRootFilesystem": true,
-                            },
+                            "securityContext": read_only(),
                             "resources": {
                                 "requests": {"cpu": "50m", "memory": "96Mi"},
                                 "limits": {"memory": "384Mi"},
@@ -518,6 +521,7 @@ impl Settings {
                             "whenUnsatisfiable": "ScheduleAnyway",
                             "labelSelector": {"matchLabels": {"app": API}},
                         }],
+                        "securityContext": restricted_pod(API_UID),
                         // Optional: no site logs in with usecode.dev until one adds itself.
                         "volumes": [{"name": OIDC_CLIENTS, "secret": {"secretName": OIDC_CLIENTS, "optional": true}}],
                         "containers": [{
@@ -534,13 +538,7 @@ impl Settings {
                                 "periodSeconds": 20,
                                 "failureThreshold": 6,
                             },
-                            "securityContext": {
-                                "runAsNonRoot": true,
-                                "runAsUser": 65534,
-                                "runAsGroup": 65534,
-                                "allowPrivilegeEscalation": false,
-                                "readOnlyRootFilesystem": true,
-                            },
+                            "securityContext": read_only(),
                             // Each password check is 32 MiB of scrypt.
                             "resources": {
                                 "requests": {"cpu": "50m", "memory": "64Mi"},
@@ -552,6 +550,14 @@ impl Settings {
             },
         })
     }
+}
+
+/// The console's and the API's containers: restricted, and writing
+/// nothing but their volumes.
+fn read_only() -> Value {
+    let mut sc = restricted_container();
+    sc["readOnlyRootFilesystem"] = json!(true);
+    sc
 }
 
 /// A short hash of a secret's keys and values, for the annotation that says
@@ -1381,6 +1387,23 @@ mod tests {
             .iter()
             .find(|i| i["kind"] == kind && i["metadata"]["name"] == name)
             .unwrap()
+    }
+
+    #[test]
+    fn runs_under_restricted_pod_security() {
+        let s = settings();
+        let m = s.manifest(&s.size, None, None);
+        let pods = crate::kube::pod_specs(&m);
+        assert_eq!(pods.len(), 3);
+        for (name, pod) in pods {
+            assert_eq!(
+                crate::kube::restricted_violations(pod),
+                Vec::<String>::new(),
+                "{name}"
+            );
+        }
+        let db = &item(&m, "Deployment", DB)["spec"]["template"]["spec"];
+        assert_eq!(db["securityContext"]["runAsUser"], DB_UID);
     }
 
     #[test]

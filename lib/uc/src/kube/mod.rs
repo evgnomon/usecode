@@ -90,14 +90,120 @@ pub async fn apply(ctx: &Ctx, cluster: &Cluster, manifest: &str) -> Result<Outco
 /// A pod's securityContext under Pod Security `restricted`, which a
 /// hardened cluster enforces: it runs as `uid` (by number, which
 /// runAsNonRoot can check) and its volumes are made writable for it.
+/// A volume written by root before is handed to `uid`'s group once, the
+/// first time the pod starts like this, not on every start.
 pub fn restricted_pod(uid: u32) -> Value {
     serde_json::json!({
         "runAsNonRoot": true,
         "runAsUser": uid,
         "runAsGroup": uid,
         "fsGroup": uid,
+        "fsGroupChangePolicy": "OnRootMismatch",
         "seccompProfile": {"type": "RuntimeDefault"},
     })
+}
+
+/// What Pod Security `restricted` refuses in a pod spec, empty when it
+/// would let it in: the same checks the API server makes, for the tests
+/// of the roles that build their pods themselves.
+#[cfg(test)]
+pub fn restricted_violations(pod: &Value) -> Vec<String> {
+    let mut found = Vec::new();
+    let sc = &pod["securityContext"];
+    for key in ["hostNetwork", "hostPID", "hostIPC"] {
+        if pod[key] == true {
+            found.push(key.to_string());
+        }
+    }
+    let allowed = [
+        "configMap",
+        "csi",
+        "downwardAPI",
+        "emptyDir",
+        "ephemeral",
+        "persistentVolumeClaim",
+        "projected",
+        "secret",
+    ];
+    for v in pod["volumes"].as_array().into_iter().flatten() {
+        let kinds = v.as_object().into_iter().flatten().map(|(k, _)| k.as_str());
+        for kind in kinds.filter(|k| *k != "name") {
+            if !allowed.contains(&kind) {
+                found.push(format!(
+                    "volume {} is {kind}",
+                    v["name"].as_str().unwrap_or_default()
+                ));
+            }
+        }
+    }
+    let containers = ["initContainers", "containers"]
+        .iter()
+        .flat_map(|k| pod[*k].as_array().into_iter().flatten());
+    for c in containers {
+        let name = c["name"].as_str().unwrap_or_default();
+        let csc = &c["securityContext"];
+        let either = |key: &str| {
+            if csc.get(key).is_some() {
+                &csc[key]
+            } else {
+                &sc[key]
+            }
+        };
+        if csc["privileged"] == true {
+            found.push(format!("{name} is privileged"));
+        }
+        if csc["allowPrivilegeEscalation"] != false {
+            found.push(format!("{name} may escalate"));
+        }
+        if either("runAsNonRoot") != true {
+            found.push(format!("{name} isn't runAsNonRoot"));
+        }
+        if either("runAsUser") == 0 {
+            found.push(format!("{name} runs as root"));
+        }
+        let seccomp = &either("seccompProfile")["type"];
+        if seccomp != "RuntimeDefault" && seccomp != "Localhost" {
+            found.push(format!("{name} has no seccomp profile"));
+        }
+        if !csc["capabilities"]["drop"]
+            .as_array()
+            .is_some_and(|d| d.contains(&serde_json::json!("ALL")))
+        {
+            found.push(format!("{name} doesn't drop ALL capabilities"));
+        }
+        for add in csc["capabilities"]["add"].as_array().into_iter().flatten() {
+            if add != "NET_BIND_SERVICE" {
+                found.push(format!("{name} adds {add}"));
+            }
+        }
+        for p in c["ports"].as_array().into_iter().flatten() {
+            if p.get("hostPort").is_some() {
+                found.push(format!("{name} has a hostPort"));
+            }
+        }
+    }
+    found
+}
+
+/// The pod specs of the workloads in a kubectl `List`.
+#[cfg(test)]
+pub fn pod_specs(list: &Value) -> Vec<(String, &Value)> {
+    list["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| o["spec"]["template"]["spec"].is_object())
+        .map(|o| {
+            (
+                format!(
+                    "{}/{}",
+                    o["kind"].as_str().unwrap_or_default(),
+                    o["metadata"]["name"].as_str().unwrap_or_default()
+                ),
+                &o["spec"]["template"]["spec"],
+            )
+        })
+        .collect()
 }
 
 /// A container's securityContext under Pod Security `restricted`: no

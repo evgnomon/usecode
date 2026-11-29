@@ -40,7 +40,7 @@ use crate::kube::roles::envoy_gateway::{self, ISSUER, Leftovers, Site, forget_tr
 use crate::kube::roles::forgejo::{bytes, check_resolves, dns, volume_workers};
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
 use crate::kube::roles::obs;
-use crate::kube::{apply, get_json, kubectl, unset, var};
+use crate::kube::{apply, get_json, kubectl, restricted_container, restricted_pod, unset, var};
 use crate::password::{self, Charset};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -142,15 +142,11 @@ impl Settings {
                             ]}]
                         }}},
                         // A fresh volume belongs to root; the group lets RustFS write it.
-                        "securityContext": {
-                            "runAsUser": UID,
-                            "runAsGroup": UID,
-                            "fsGroup": UID,
-                            "fsGroupChangePolicy": "OnRootMismatch",
-                        },
+                        "securityContext": restricted_pod(UID),
                         "containers": [{
                             "name": NAME,
                             "image": IMAGE,
+                            "securityContext": restricted_container(),
                             "ports": [
                                 {"name": "s3", "containerPort": PORT},
                                 {"name": "console", "containerPort": CONSOLE_PORT},
@@ -587,6 +583,10 @@ mod tests {
             {"name": "data", "persistentVolumeClaim": {"claimName": CLAIM}}
         )));
         assert_eq!(pod["securityContext"]["fsGroup"], UID);
+        assert_eq!(
+            crate::kube::restricted_violations(pod),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

@@ -299,9 +299,16 @@ What that sets up:
   name then points at the ingress nodes, while reverse DNS and SPF stay
   with the worker Stalwart sends from. Forgejo's SSH port, when it's on,
   is a `TCPRoute` the same way.
-- Stalwart and PowerDNS run under restricted Pod Security, as numbered
-  users with no capabilities, and the roles that keep data on a volume
-  (and Stalwart's sending address) stay off the ingress nodes.
+- Every role's pods run under restricted Pod Security, as numbered users
+  with no capabilities and the runtime's seccomp profile: Stalwart,
+  PowerDNS, the console (and its Postgres), Forgejo, the registry, RustFS
+  and obs. A volume a pod wrote as root before is handed to its user's
+  group the first time it starts so (`fsGroupChangePolicy: OnRootMismatch`).
+  obs's two collectors read the host (`/proc`, `/sys`, `/var/log`), which
+  no standard but `privileged` allows, so they run in a namespace of their
+  own, `obs-agents`, labelled `privileged` and `usecode.dev/zone=ingress`
+  (agents on every VM, the ingress nodes too). The roles that keep data
+  on a volume (and Stalwart's sending address) stay off the ingress nodes.
 - Each backend's namespace (console, forgejo, registry, rustfs, mail, dns)
   gets a NetworkPolicy, `from-the-edge`, that only lets in the Envoys and
   the namespace's own pods (and `obs` for rustfs, where it keeps its
@@ -324,8 +331,6 @@ Not done by usecode (yet), and left to the managed services or to you:
 - Rate and connection limits at Envoy for the mail and DNS ports, and the
   resolvers' addresses for PowerDNS (it sees the Envoys').
 - gVisor, Falco/Tetragon and the mesh.
-- Restricted Pod Security for the console, Forgejo, the registry, RustFS
-  and obs isn't checked yet on a hardened cluster.
 - Default-deny network policies for your own namespaces, and for `obs`.
 - Firewall rules narrower than "the cluster's nodes reach each other": etcd
   (2379-2380) is not yet closed to the workers at the host firewall.

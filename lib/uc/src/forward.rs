@@ -84,7 +84,7 @@ const HINTS: &[Hint] = &[
         path: "/metrics",
     },
     Hint {
-        namespace: "obs",
+        namespace: "obs-agents",
         service: "node-exporter",
         port: 9100,
         what: "node-exporter (one node)",

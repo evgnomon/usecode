@@ -42,7 +42,7 @@ use crate::kube::cluster::{CONTROL_PLANE, Cluster};
 use crate::kube::roles::envoy_gateway::{self, CLASS, ISSUER, Leftovers, forget_traefik};
 use crate::kube::roles::forgejo::{bytes, check_resolves, dns, volume_workers};
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
-use crate::kube::{apply, get_json, kubectl, unset, var};
+use crate::kube::{apply, get_json, kubectl, restricted_container, restricted_pod, unset, var};
 use crate::password::{self, Charset};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -58,6 +58,10 @@ const OLD_CLAIM: &str = "registry";
 pub const AUTH_SECRET: &str = "registry-auth";
 const TLS_SECRET: &str = "registry-tls";
 const PORT: u16 = 5000;
+/// Who the registry runs as: its image has no user of its own, and
+/// runs as root without one. The images it kept as root before become
+/// this user's group's the first time it starts so.
+const UID: u32 = 1000;
 const CERTS: &str = "/certs";
 /// Touched as the registry starts; a certificate newer than it is one the
 /// registry hasn't read yet.
@@ -137,9 +141,11 @@ impl Settings {
                                 {"key": PROVIDER_KEY, "operator": "In", "values": [PROVIDER]},
                             ]}]
                         }}},
+                        "securityContext": restricted_pod(UID),
                         "initContainers": [{
                             "name": "htpasswd",
                             "image": "httpd:2.4-alpine",
+                            "securityContext": restricted_container(),
                             "command": ["sh", "-c",
                                 "printf '%s' \"$PASSWORD\" | htpasswd -iBc /auth/htpasswd \"$USERNAME\""],
                             "env": [
@@ -151,6 +157,7 @@ impl Settings {
                         "containers": [{
                             "name": NAME,
                             "image": IMAGE,
+                            "securityContext": restricted_container(),
                             "command": ["sh", "-c", format!(
                                 "touch {STARTED} && exec /entrypoint.sh /etc/distribution/config.yml"
                             )],
@@ -701,6 +708,20 @@ mod tests {
         assert!(volumes.as_array().unwrap().contains(&json!(
             {"name": "data", "persistentVolumeClaim": {"claimName": CLAIM}}
         )));
+    }
+
+    #[test]
+    fn runs_under_restricted_pod_security() {
+        let m = settings().manifest("10Gi");
+        let pods = crate::kube::pod_specs(&m);
+        assert_eq!(pods.len(), 1);
+        for (name, pod) in pods {
+            assert_eq!(
+                crate::kube::restricted_violations(pod),
+                Vec::<String>::new(),
+                "{name}"
+            );
+        }
     }
 
     #[test]

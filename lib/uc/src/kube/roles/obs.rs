@@ -13,9 +13,9 @@
 //! container logs ──► victoria-logs-collector ──► VictoriaLogs
 //! ```
 //!
-//! Six helm releases in the `obs` namespace, from the `vm` and
-//! `prometheus-community` chart repositories. VictoriaMetrics and
-//! VictoriaLogs keep their data on Hetzner Cloud Volumes from
+//! Six helm releases from the `vm` and `prometheus-community` chart
+//! repositories: the two collectors in `obs-agents`, the rest in `obs`.
+//! VictoriaMetrics and VictoriaLogs keep their data on Hetzner Cloud Volumes from
 //! [`hcloud_csi`](super::hcloud_csi), in two different locations, so losing
 //! a location loses metrics or logs, never both. Metrics go to the primary
 //! location (`hcloud-volumes`), logs to the next location with the most
@@ -23,6 +23,13 @@
 //! to any Hetzner worker in its location and keep its data. They run on
 //! worker nodes only; the two collectors run on every node. Removing a
 //! release leaves its volume; only deleting the claim deletes it.
+//!
+//! Everything in `obs` runs under restricted Pod Security, as numbered
+//! users with no capabilities. The collectors can't: they read the host's
+//! `/proc`, `/sys` and `/var/log`, so `obs-agents` is labelled
+//! `privileged`, and `usecode.dev/zone=ingress` so they may run on the
+//! ingress nodes too (ADR-0001: agents on every VM). A cluster from before
+//! has them in `obs`; the role moves them.
 //!
 //! VictoriaMetrics scrapes the apiserver, the kubelets (cAdvisor too), and
 //! every Service or Pod with the `prometheus.io/scrape: "true"` and
@@ -65,14 +72,17 @@ use crate::configure::engine::{Outcome, Plan, Task};
 use crate::configure::modules::copy;
 use crate::configure::vars::Vars;
 use crate::fs::{self, Store};
-use crate::kube::cluster::{CONTROL_PLANE, Cluster};
+use crate::kube::cluster::{CONTROL_PLANE, Cluster, ZONE_INGRESS, ZONE_TAINT_KEY};
 use crate::kube::remote::{kubectl_json, port_forward};
 use crate::kube::roles::forgejo::bytes;
 use crate::kube::roles::hcloud_csi::{
     self, DRIVER, GENERIC_CLASS, Layout, PROVIDER, PROVIDER_KEY, TOPOLOGY_KEY,
 };
 use crate::kube::roles::rustfs;
-use crate::kube::{apply, files_dir, get_json, helm, helm_repo, kubectl, unset, var};
+use crate::kube::{
+    apply, files_dir, get_json, helm, helm_repo, kubectl, restricted_container, restricted_pod,
+    unset, var,
+};
 use crate::password::{self, Charset};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -82,6 +92,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const NAMESPACE: &str = "obs";
+/// Where the collectors run, which need the host (see the module docs).
+pub const AGENTS_NAMESPACE: &str = "obs-agents";
+/// Who VictoriaMetrics, VictoriaLogs, vmalert and the dashboards sidecar
+/// run as: the VictoriaLogs chart's default, the others' images run as
+/// root without one. What the stores kept as root before becomes this
+/// user's group's the first time they start so.
+const UID: u32 = 1000;
 const VM_REPO: &str = "vm";
 const VM_REPO_URL: &str = "https://victoriametrics.github.io/helm-charts/";
 const PROM_REPO: &str = "prometheus-community";
@@ -172,6 +189,15 @@ pub const RELEASES: &[Release] = &[
 ];
 
 impl Release {
+    /// The namespace it runs in.
+    pub fn namespace(&self) -> &'static str {
+        if self.daemon {
+            AGENTS_NAMESPACE
+        } else {
+            NAMESPACE
+        }
+    }
+
     /// The chart's name, as `helm list` shows it with its version.
     fn chart_name(&self) -> &str {
         self.chart.split_once('/').map_or(self.chart, |(_, c)| c)
@@ -358,6 +384,14 @@ impl Settings {
         // the default scrape config also wants the port.
         let port = |port: u16| json!({"prometheus.io/port": port.to_string()});
         let metrics_url = format!("http://{METRICS}:{METRICS_PORT}");
+        // The VictoriaMetrics charts' way to say it: `enabled` and the
+        // context itself.
+        let restricted = |mut sc: Value| {
+            sc["enabled"] = json!(true);
+            sc
+        };
+        let pod_sc = restricted(restricted_pod(UID));
+        let container_sc = restricted(restricted_container());
         match release.name {
             "node-exporter" => json!({
                 "fullnameOverride": release.name,
@@ -378,6 +412,8 @@ impl Settings {
                     "persistentVolume": {"enabled": true, "existingClaim": METRICS_CLAIM},
                     "scrape": {"enabled": true},
                     "affinity": on_volume_workers,
+                    "podSecurityContext": pod_sc,
+                    "securityContext": container_sc,
                     "resources": {
                         "requests": {"cpu": "100m", "memory": "256Mi"},
                         "limits": {"memory": "1Gi"},
@@ -404,6 +440,8 @@ impl Settings {
                     "remoteRead": {"url": metrics_url},
                     "service": {"annotations": scrape(ALERTS_PORT)},
                     "config": {"alerts": {"groups": self.rule_groups()}},
+                    "podSecurityContext": pod_sc,
+                    "securityContext": container_sc,
                     "resources": {
                         "requests": {"cpu": "20m", "memory": "64Mi"},
                         "limits": {"memory": "256Mi"},
@@ -424,6 +462,8 @@ impl Settings {
                     "retentionMaxDiskUsagePercent": 80,
                     "persistentVolume": {"enabled": true, "existingClaim": LOGS_CLAIM},
                     "affinity": on_volume_workers,
+                    "podSecurityContext": pod_sc,
+                    "securityContext": container_sc,
                     "service": {"annotations": scrape(LOGS_PORT)},
                     "resources": {
                         "requests": {"cpu": "50m", "memory": "128Mi"},
@@ -433,7 +473,7 @@ impl Settings {
             }),
             "vl-collector" => json!({
                 "fullnameOverride": release.name,
-                "remoteWrite": [{"url": format!("http://{LOGS}:{LOGS_PORT}")}],
+                "remoteWrite": [{"url": format!("http://{LOGS}.{NAMESPACE}.svc:{LOGS_PORT}")}],
                 "tolerations": [{"operator": "Exists"}],
             }),
             other => unreachable!("no values for {other}"),
@@ -509,6 +549,7 @@ fn dashboards_sidecar() -> Value {
             {"name": "RCLONE_CONFIG_RUSTFS_SECRET_ACCESS_KEY", "valueFrom": key("secret-key")},
         ],
         "volumeMounts": [{"name": "dashboards", "mountPath": DASHBOARDS_PATH}],
+        "securityContext": restricted_container(),
         "resources": {
             "requests": {"cpu": "5m", "memory": "16Mi"},
             "limits": {"memory": "128Mi"},
@@ -542,14 +583,9 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars, layout: &Layo
     );
 
     let c = cluster.clone();
-    let namespace = json!({
-        "apiVersion": "v1",
-        "kind": "Namespace",
-        "metadata": {"name": NAMESPACE},
-    })
-    .to_string();
+    let namespace = namespaces().to_string();
     plan.add(
-        Task::new("obs/namespace", "Create the obs namespace")
+        Task::new("obs/namespace", "Create the obs and obs-agents namespaces")
             .tags(&["obs"])
             .after(["obs/report"])
             .run(move |ctx| async move { apply(&ctx, &c, &namespace).await }),
@@ -660,6 +696,30 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars, layout: &Layo
         &unset(cluster, "obs_enabled", "true"),
     );
     Ok(())
+}
+
+/// `obs`, restricted like every namespace of a hardened cluster, and
+/// `obs-agents`, where the collectors may use the host and run on the
+/// ingress nodes.
+fn namespaces() -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "List",
+        "items": [
+            {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": NAMESPACE}},
+            {
+                "apiVersion": "v1",
+                "kind": "Namespace",
+                "metadata": {
+                    "name": AGENTS_NAMESPACE,
+                    "labels": {
+                        "pod-security.kubernetes.io/enforce": "privileged",
+                        ZONE_TAINT_KEY: ZONE_INGRESS,
+                    },
+                },
+            },
+        ],
+    })
 }
 
 fn values_file(dir: &Path, release: &Release) -> PathBuf {
@@ -1022,8 +1082,13 @@ async fn install(
     values_file: &Path,
 ) -> Result<Outcome> {
     let values = s.values(release);
+    let namespace = release.namespace();
+    let mut outcome = Outcome::Ok;
+    if namespace != NAMESPACE {
+        outcome = moved(ctx, cluster, release).await?;
+    }
     let list = helm(ctx, cluster)
-        .args(["list", "-n", NAMESPACE, "--filter"])
+        .args(["list", "-n", namespace, "--filter"])
         .arg(format!("^{}$", release.name))
         .args(["-o", "json"])
         .read_only()
@@ -1036,13 +1101,13 @@ async fn install(
     });
     if deployed {
         let got = helm(ctx, cluster)
-            .args(["get", "values", release.name, "-n", NAMESPACE, "-o", "json"])
+            .args(["get", "values", release.name, "-n", namespace, "-o", "json"])
             .read_only()
             .output()
             .await?;
         let got: Value = serde_json::from_str(&got.stdout)?;
         if got == values {
-            return Ok(Outcome::Ok);
+            return Ok(outcome);
         }
     }
     if ctx.check() {
@@ -1050,7 +1115,7 @@ async fn install(
     }
     let installed = helm(ctx, cluster)
         .args(["upgrade", "--install", release.name, release.chart])
-        .args(["-n", NAMESPACE, "--version", release.version])
+        .args(["-n", namespace, "--version", release.version])
         .arg("-f")
         .arg(values_file.display().to_string())
         // The first start of a store attaches a new volume.
@@ -1061,6 +1126,32 @@ async fn install(
         bail!("{err:#}\n\n{}", logs(ctx, cluster, release).await);
     }
     Ok(Outcome::Changed)
+}
+
+/// Takes `release` out of `obs`, where a cluster from before has it,
+/// so it can go to its own namespace: a DaemonSet can't move, and two of
+/// them would both bind the node's port.
+async fn moved(ctx: &Ctx, cluster: &Cluster, release: &Release) -> Result<Outcome> {
+    let list = helm(ctx, cluster)
+        .args(["list", "-n", NAMESPACE, "--filter"])
+        .arg(format!("^{}$", release.name))
+        .args(["-o", "json"])
+        .read_only()
+        .output()
+        .await?;
+    let releases: Vec<Value> = serde_json::from_str(&list.stdout)?;
+    if releases.is_empty() {
+        return Ok(Outcome::Ok);
+    }
+    ctx.log(&format!(
+        "moving {} from {NAMESPACE} to {}",
+        release.name,
+        release.namespace()
+    ));
+    helm(ctx, cluster)
+        .args(["uninstall", release.name, "-n", NAMESPACE, "--wait"])
+        .run_step()
+        .await
 }
 
 /// The kind and name of what runs `release`.
@@ -1077,6 +1168,7 @@ fn workload(release: &Release) -> String {
 /// failure message.
 async fn logs(ctx: &Ctx, cluster: &Cluster, release: &Release) -> String {
     let target = workload(release);
+    let namespace = release.namespace();
     let mut runs = vec![vec![
         "logs",
         target.as_str(),
@@ -1091,7 +1183,7 @@ async fn logs(ctx: &Ctx, cluster: &Cluster, release: &Release) -> String {
     let mut text = String::new();
     for args in runs {
         let out = kubectl(ctx, cluster)
-            .args(["-n", NAMESPACE])
+            .args(["-n", namespace])
             .args(args.iter().copied())
             .any_code()
             .read_only()
@@ -1121,7 +1213,7 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
     let mut problems = Vec::new();
     for r in RELEASES {
         let rollout = kubectl(ctx, cluster)
-            .args(["-n", NAMESPACE, "rollout", "status", &workload(r)])
+            .args(["-n", r.namespace(), "rollout", "status", &workload(r)])
             .arg("--timeout=300s")
             .any_code()
             .read_only()
@@ -1392,6 +1484,46 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn the_stores_run_under_restricted_pod_security() {
+        let s = Settings {
+            rustfs: true,
+            ..settings(None)
+        };
+        for name in [METRICS, "vmalert", LOGS] {
+            let server = &s.values(release(name))["server"];
+            assert_eq!(server["podSecurityContext"]["enabled"], true, "{name}");
+            let mut containers =
+                vec![json!({"name": name, "securityContext": server["securityContext"]})];
+            containers.extend(
+                server["extraContainers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
+            let pod = json!({
+                "securityContext": server["podSecurityContext"],
+                "volumes": server["extraVolumes"],
+                "containers": containers,
+            });
+            assert_eq!(
+                crate::kube::restricted_violations(&pod),
+                Vec::<String>::new(),
+                "{name}"
+            );
+        }
+        for r in RELEASES {
+            assert_eq!(r.namespace() == AGENTS_NAMESPACE, r.daemon, "{}", r.name);
+        }
+        let agents = &namespaces()["items"][1]["metadata"];
+        assert_eq!(agents["name"], AGENTS_NAMESPACE);
+        assert_eq!(
+            agents["labels"]["pod-security.kubernetes.io/enforce"],
+            "privileged"
+        );
     }
 
     #[test]

@@ -81,7 +81,9 @@ use crate::kube::roles::envoy_gateway::{
 use crate::kube::roles::hcloud_csi::{
     DRIVER, GENERIC_CLASS, LOCATION_LABEL, PROVIDER, PROVIDER_KEY, TOPOLOGY_KEY,
 };
-use crate::kube::{apply, files_dir, get_json, helm, kubectl, unset, var};
+use crate::kube::{
+    apply, files_dir, get_json, helm, kubectl, restricted_container, restricted_pod, unset, var,
+};
 use crate::password::{self, Charset};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -101,6 +103,8 @@ const TLS_SECRET: &str = "forgejo-tls";
 /// The chart's web Service and its port.
 const HTTP_SERVICE: &str = "forgejo-http";
 const HTTP_PORT: u16 = 3000;
+/// The rootless image's `git` user, which owns everything on the volume.
+const UID: u32 = 1000;
 /// The port SSH listens on inside the rootless image.
 const SSH_LISTEN_PORT: u16 = 2222;
 /// The chart's Service for git over SSH, and its Gateway on the edge.
@@ -312,6 +316,10 @@ impl Settings {
                 "requests": {"cpu": "100m", "memory": "256Mi"},
                 "limits": {"memory": "1Gi"},
             },
+            // Restricted Pod Security; the chart's init containers take the
+            // container's context too.
+            "podSecurityContext": restricted_pod(UID),
+            "containerSecurityContext": restricted_container(),
         });
         if self.traefik {
             values["ingress"] = json!({
@@ -1443,6 +1451,20 @@ mod tests {
         assert_eq!(
             s.callback(),
             "https://git.example.com/user/oauth2/usecode/callback"
+        );
+    }
+
+    #[test]
+    fn runs_under_restricted_pod_security() {
+        let v = settings(None).values();
+        let pod = json!({
+            "securityContext": v["podSecurityContext"],
+            "volumes": v["extraVolumes"],
+            "containers": [{"name": "forgejo", "securityContext": v["containerSecurityContext"]}],
+        });
+        assert_eq!(
+            crate::kube::restricted_violations(&pod),
+            Vec::<String>::new()
         );
     }
 
