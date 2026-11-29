@@ -70,7 +70,7 @@ use crate::kube::roles::envoy_gateway::{
 };
 use crate::kube::roles::forgejo::{bytes, volume_workers};
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
-use crate::kube::{apply, get_json, kubectl, restricted_container, restricted_pod, unset, var};
+use crate::kube::{apply, get_json, kubectl, restricted_pod, unset, var};
 use crate::mail::stalwart::Stalwart;
 use crate::password::{self, Charset};
 use anyhow::{Result, bail};
@@ -238,7 +238,14 @@ impl Settings {
                         "containers": [{
                             "name": NAME,
                             "image": format!("{IMAGE}:{}", self.version),
-                            "securityContext": restricted_container(),
+                            // The image's binary carries the file capability
+                            // cap_net_bind_service, and the kernel refuses to
+                            // exec it (EPERM) unless it's in the bounding set;
+                            // restricted allows adding this one.
+                            "securityContext": {
+                                "allowPrivilegeEscalation": false,
+                                "capabilities": {"drop": ["ALL"], "add": ["NET_BIND_SERVICE"]},
+                            },
                             "ports": ports,
                             "env": env,
                             "volumeMounts": [
