@@ -7,6 +7,7 @@
 
 pub mod console;
 pub mod dns;
+pub mod envoy_gateway;
 pub mod forgejo;
 pub mod hcloud_csi;
 pub mod mail;

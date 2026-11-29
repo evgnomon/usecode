@@ -8,18 +8,19 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 What runs on top of a usecode k3s cluster (`uc kube`): cert-manager for
 Let's Encrypt certificates, a small nginx site on your domain so you
 can see the whole path work end to end. Traffic comes in through the
-Traefik that k3s ships with; nothing about k3s is changed. Your private
-container registry is one more step on top: `uc kube sync -t registry`
-(below).
+edge, Envoy Gateway (`uc kube sync -t envoy_gateway`): its controller sits
+on the controllers, and the Envoys that face the internet hold no
+Kubernetes credentials at all. Your private container registry is one
+more step on top: `uc kube sync -t registry` (below).
 
 ```
-k8s/cert-manager/   chart values and the Let's Encrypt ClusterIssuer
-k8s/nginx/          nginx Deployment, Service and Ingress (HTTPS, HTTP redirected)
-dns.sh              points a name's A records at the workers
+k8s/cert-manager/   chart values (the ClusterIssuer is the edge role's)
+k8s/nginx/          nginx Deployment, Service, Gateway and routes (HTTPS, HTTP redirected)
+dns.sh              points a name's A records at the nodes the edge answers on
 bootstrap.sh        installs everything and updates DNS
 ```
 
-Tools: `kubectl`, `helm`, `cf` (Cloudflare CLI, mise `npm:cf`), `dig`.
+Tools: `uc`, `kubectl`, `helm`, `cf` (Cloudflare CLI, mise `npm:cf`), `dig`.
 Your settings live in `~/.bashrc.d/infra.sh`, credentials in
 `~/.bashrc.d/cloudflare.sh`:
 
@@ -38,13 +39,39 @@ source ~/.bashrc.d/cloudflare.sh
 lib/infra/bootstrap.sh
 ```
 
-It installs cert-manager, points `$INFRA_DOMAIN` at the workers' public
-IPv4 addresses, installs nginx, waits until public DNS agrees, and only then
-adds the ClusterIssuer. Until the issuer exists cert-manager asks Let's Encrypt for
-nothing, so it never validates against stale DNS.
+It installs the edge (`uc kube sync -t envoy_gateway`) and cert-manager,
+points `$INFRA_DOMAIN` at the public IPv4 addresses of the nodes the edge
+answers on, installs nginx, waits until public DNS agrees, and only then
+adds the ClusterIssuer on a new cluster. Until the issuer exists
+cert-manager asks Let's Encrypt for nothing, so it never validates against
+stale DNS.
 
-Running it again changes nothing. Added or replaced a worker? Just
+Running it again changes nothing. Added or replaced a node? Just
 `lib/infra/dns.sh` to fix the records.
+
+## The edge
+
+`uc kube sync -t envoy_gateway` runs Envoy Gateway's controller on the
+controllers and one Envoy on each ingress node (each worker, on a cluster
+without zones). Every role gets its own Gateway for 443 on the one
+`usecode` GatewayClass, so they all share one fleet of Envoys and one
+load balancer, and the `edge` Gateway in `envoy-gateway-system` takes port
+80: the roles' HTTP-to-HTTPS redirects and cert-manager's HTTP-01 answers.
+
+On a cluster that still runs k3s's Traefik, Envoy waits behind it, since
+Traefik's ServiceLB pods hold 80 and 443. The roles keep their Ingresses
+for Traefik next to their Gateways until it's gone, so moving over is:
+
+1. `uc kube sync`: Envoy Gateway, and every role's Gateway and routes.
+   Run `k8s/cert-manager/install.sh` too, for its Gateway API support.
+2. Turn Traefik off on every controller, one at a time so etcd keeps its
+   quorum: the daemon owns `/etc/rancher/k3s/config.yaml`, so put
+   `disable+: [traefik]` in `/etc/rancher/k3s/config.yaml.d/90-edge.yaml`
+   and restart k3s there. Envoy's ServiceLB pods take the ports, after a
+   short outage. (`uc kube` doesn't do this step for you yet.)
+3. `lib/infra/dns.sh` for each name, then check every host.
+4. `uc kube sync` again: the roles delete what they left for Traefik, and
+   the issuer answers through the edge from then on.
 
 ## Settings for `uc kube sync`
 
@@ -185,7 +212,7 @@ kubectl -n mail get secret mail-admin -o jsonpath='{.data.password}' | base64 -d
 ```
 
 Log in and go through Stalwart's wizard: use `mail.example.com` as the
-hostname and keep the HTTP listener on 8080 (Traefik talks to it). Then
+hostname and keep the HTTP listener on 8080 (the edge talks to it). Then
 add your domain, and let `uc mail configure` do the part that decides
 whether your mail is trusted:
 
@@ -236,7 +263,7 @@ Rather not have them? `dns_enabled: false` at the top level of your
 config turns them off everywhere, or under `kube.<context>` for one
 cluster.
 
-Like Traefik on 80 and 443, port 53 (UDP and TCP) answers on every node
+Like the edge on 80 and 443, port 53 (UDP and TCP) answers on every node
 and hands each query to whichever instance is up, wherever it runs. So
 your name servers are simply the workers `$INFRA_DOMAIN` already points
 at. The volumes are spread over your locations (`dns_locations: [nbg1,
@@ -381,16 +408,17 @@ the defaults.
 
 ## Good to know
 
-- DNS lists the workers only. Traefik still answers on every node, control
-  planes included, so keep that in mind for the firewall.
-- Traefik's load balancer listens on IPv4 only, so `dns.sh` removes AAAA
-  records for the domain.
+- DNS lists the ingress nodes, or the workers when the cluster has no
+  ingress zone: those run an Envoy each. On a cluster without zones,
+  ServiceLB still opens 80 and 443 on every node, control planes included,
+  so keep that in mind for the firewall.
+- The edge's load balancer listens on the nodes' IPv4 addresses only, so
+  `dns.sh` removes AAAA records for the domain.
 - The registry runs on one worker at a time, in the volume's location. If
   that worker goes away, it starts on another one there with the same
   images; with a single worker there, it waits for it to come back.
-- Traefik closes a request after 60 seconds by default, so pushing a very
-  large layer over a slow line can fail. Push from somewhere close to the
-  cluster, or raise `entryPoints.websecure.transport.respondingTimeouts.readTimeout`
-  with a k3s `HelmChartConfig` for Traefik.
+- The edge passes the registry's TLS straight through, and puts no time
+  limit on a request to the other roles, so a big push or upload over a
+  slow line goes through; Envoy only drops a connection that sits idle.
 - Let's Encrypt allows 5 certificates per exact set of names per week; avoid
   rebuilding more often than that.

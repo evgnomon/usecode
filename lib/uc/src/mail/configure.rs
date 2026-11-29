@@ -15,7 +15,7 @@
 //!   point at each other.
 //! * Stalwart itself: DNS and DKIM keys are left to uc, as its own DKIM
 //!   rotation would sign with keys nobody published, and its own ACME can't
-//!   reach it behind Traefik, so the mail ports get cert-manager's
+//!   reach it behind the edge, so the mail ports get cert-manager's
 //!   certificate from `/tls` instead. It also gets a submission listener on
 //!   587, which the mail apps that don't do 465 use.
 //!

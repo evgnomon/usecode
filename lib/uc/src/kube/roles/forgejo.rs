@@ -12,9 +12,9 @@
 //! survives `helm uninstall`; only deleting the claim
 //! deletes it.
 //!
-//! The web UI is on `https://<forgejo_host>` through k3s's Traefik, with a
-//! Let's Encrypt certificate from the `letsencrypt` ClusterIssuer that
-//! `lib/infra/bootstrap.sh` sets up. With `forgejo_dns_target` the role
+//! The web UI is on `https://<forgejo_host>` through the edge
+//! ([`envoy_gateway`](super::envoy_gateway)), with a Let's Encrypt
+//! certificate from its `letsencrypt` ClusterIssuer. With `forgejo_dns_target` the role
 //! keeps the name a CNAME to it on Cloudflare, with `cf`; otherwise point it
 //! at the workers yourself (`lib/infra/dns.sh <forgejo_host>`).
 //!
@@ -74,6 +74,9 @@ use crate::configure::vars::Vars;
 use crate::kube::cloudflare::{self, Cloudflare};
 use crate::kube::cluster::{CONTROL_PLANE, Cluster, Node};
 use crate::kube::roles::console::{NAMESPACE as CONSOLE_NAMESPACE, OIDC_CLIENTS, secret_field};
+use crate::kube::roles::envoy_gateway::{
+    self, ISSUER, Leftovers, Site, TRAEFIK_REDIRECT, forget_traefik, traefik_redirect,
+};
 use crate::kube::roles::hcloud_csi::{
     DRIVER, GENERIC_CLASS, LOCATION_LABEL, PROVIDER, PROVIDER_KEY, TOPOLOGY_KEY,
 };
@@ -94,7 +97,9 @@ const CHART_VERSION: &str = "17.1.7";
 const CLAIM: &str = "forgejo-data";
 const ADMIN_SECRET: &str = "forgejo-admin";
 const TLS_SECRET: &str = "forgejo-tls";
-const ISSUER: &str = "letsencrypt";
+/// The chart's web Service and its port.
+const HTTP_SERVICE: &str = "forgejo-http";
+const HTTP_PORT: u16 = 3000;
 /// The port SSH listens on inside the rootless image.
 const SSH_LISTEN_PORT: u16 = 2222;
 /// The OpenID Connect login source: its name is in the callback's path and
@@ -148,6 +153,8 @@ pub struct Settings {
     pub admin_email: String,
     pub ssh_port: Option<u16>,
     pub version: String,
+    /// k3s's Traefik still runs, so the chart keeps its Ingress for it.
+    pub traefik: bool,
     /// The CNAME target for `host`, when the role manages its record.
     pub dns_target: Option<String>,
     pub dns_zone: String,
@@ -206,6 +213,7 @@ impl Settings {
             class: var(vars, "forgejo_storage_class")?.unwrap_or_else(|| GENERIC_CLASS.into()),
             ssh_port: ssh_port.filter(|p| *p != 0),
             version: var(vars, "forgejo_version")?.unwrap_or_else(|| CHART_VERSION.into()),
+            traefik: false,
             dns_target,
             dns_zone,
             oidc,
@@ -219,6 +227,18 @@ impl Settings {
     pub fn callback(&self) -> String {
         let host = self.host.as_deref().unwrap_or_default();
         format!("https://{host}/user/oauth2/{OIDC_SOURCE}/callback")
+    }
+
+    /// Where the web UI answers on the edge.
+    pub fn site(&self) -> Site<'_> {
+        Site {
+            namespace: NAMESPACE,
+            name: RELEASE,
+            host: self.host.as_deref().unwrap_or_default(),
+            tls_secret: TLS_SECRET,
+            service: HTTP_SERVICE,
+            port: HTTP_PORT,
+        }
     }
 
     /// The chart values.
@@ -236,6 +256,7 @@ impl Settings {
             Some(port) => server["SSH_PORT"] = json!(port),
             None => server["DISABLE_SSH"] = json!(true),
         }
+        let extra = [self.site().objects(), vec![brand()]].concat();
         let mut values = json!({
             "persistence": {
                 "enabled": true,
@@ -271,25 +292,8 @@ impl Settings {
                     "other": {"SHOW_FOOTER_POWERED_BY": false, "SHOW_FOOTER_VERSION": false},
                 },
             },
-            "ingress": {
-                "enabled": true,
-                "className": "traefik",
-                "annotations": {
-                    "cert-manager.io/cluster-issuer": ISSUER,
-                    "traefik.ingress.kubernetes.io/router.middlewares":
-                        format!("{NAMESPACE}-redirect-https@kubernetescrd"),
-                },
-                "hosts": [{"host": host, "paths": [
-                    {"path": "/", "pathType": "Prefix", "port": "http"}
-                ]}],
-                "tls": [{"secretName": TLS_SECRET, "hosts": [host]}],
-            },
-            "extraDeploy": [{
-                "apiVersion": "traefik.io/v1alpha1",
-                "kind": "Middleware",
-                "metadata": {"name": "redirect-https", "namespace": NAMESPACE},
-                "spec": {"redirectScheme": {"scheme": "https", "permanent": true}},
-            }, brand()],
+            // The Gateway and its routes, next to the chart's own objects.
+            "extraDeploy": extra,
             // usecode's logo and favicons over Forgejo's.
             "extraVolumes": [{"name": "brand", "configMap": {"name": BRAND}}],
             "extraContainerVolumeMounts": [
@@ -300,6 +304,27 @@ impl Settings {
                 "limits": {"memory": "1Gi"},
             },
         });
+        if self.traefik {
+            values["ingress"] = json!({
+                "enabled": true,
+                "className": "traefik",
+                "annotations": {
+                    "cert-manager.io/cluster-issuer": ISSUER,
+                    "traefik.ingress.kubernetes.io/router.middlewares":
+                        format!("{NAMESPACE}-{TRAEFIK_REDIRECT}@kubernetescrd"),
+                },
+                "hosts": [{"host": host, "paths": [
+                    {"path": "/", "pathType": "Prefix", "port": "http"}
+                ]}],
+                "tls": [{"secretName": TLS_SECRET, "hosts": [host]}],
+            });
+            values["extraDeploy"]
+                .as_array_mut()
+                .expect("extraDeploy is a list")
+                .push(traefik_redirect(NAMESPACE));
+        } else {
+            values["ingress"] = json!({"enabled": false});
+        }
         if let Some(port) = self.ssh_port {
             values["service"] = json!({"ssh": {"type": "LoadBalancer", "port": port}});
         }
@@ -340,7 +365,10 @@ impl Settings {
 }
 
 pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()> {
-    let settings = Arc::new(Settings::load(vars)?);
+    let settings = Arc::new(Settings {
+        traefik: cluster.traefik(),
+        ..Settings::load(vars)?
+    });
     let start = plan.tasks().len();
     let values_file = files_dir(vars, cluster).join("forgejo-values.yaml");
     let values_yaml = format!(
@@ -429,6 +457,28 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
             }),
     );
 
+    // Before the chart drops its Ingress: deleting it here touches the
+    // Gateway, so cert-manager moves the certificate over.
+    let c = cluster.clone();
+    plan.add(
+        Task::new("forgejo/traefik", "Delete what Traefik served Forgejo with")
+            .tags(&["git"])
+            .after(["forgejo/report"])
+            .when(
+                !cluster.traefik(),
+                "Traefik still runs, and serves Forgejo until it is off",
+            )
+            .run(move |ctx| async move {
+                let left = Leftovers {
+                    namespace: NAMESPACE,
+                    ingresses: &[RELEASE],
+                    traefik: &[("middleware.traefik.io", TRAEFIK_REDIRECT)],
+                    gateways: &[RELEASE],
+                };
+                forget_traefik(&ctx, &c, &left).await
+            }),
+    );
+
     let (c, s, vf) = (cluster.clone(), settings.clone(), values_file);
     plan.add(
         Task::new("forgejo/install", "Install Forgejo with helm")
@@ -437,11 +487,14 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
                 "forgejo/admin",
                 "forgejo/oidc",
                 "forgejo/files",
-                // cert-manager asks Let's Encrypt as soon as the Ingress is
+                "forgejo/traefik",
+                // cert-manager asks Let's Encrypt as soon as the Gateway is
                 // there, so the name has to resolve by then.
                 "forgejo/dns",
                 // Its volume needs the driver and the storage class.
                 "hcloud_csi/storage-classes",
+                // Its Gateway needs the class.
+                envoy_gateway::READY,
             ])
             .run(move |ctx| async move { install(&ctx, &c, &s, &vf).await }),
     );
@@ -680,7 +733,7 @@ pub(super) async fn dns(ctx: &Ctx, host: &str, target: &str, zone: &str) -> Resu
         outcome = Outcome::Changed;
     }
     if keep.is_none() {
-        // Not proxied: Traefik answers Let's Encrypt itself, as for the
+        // Not proxied: the edge answers Let's Encrypt itself, as for the
         // other names.
         let record = json!({
             "type": "CNAME",
@@ -1260,6 +1313,7 @@ mod tests {
             admin_email: "admin@git.example.com".into(),
             ssh_port,
             version: CHART_VERSION.into(),
+            traefik: false,
             dns_target: None,
             dns_zone: "example.com".into(),
             oidc: None,
@@ -1278,8 +1332,12 @@ mod tests {
             false
         );
         assert_eq!(v["gitea"]["config"]["other"]["SHOW_FOOTER_VERSION"], false);
-        let brand = &v["extraDeploy"][1];
-        assert_eq!(brand["kind"], "ConfigMap");
+        let brand = v["extraDeploy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["kind"] == "ConfigMap")
+            .unwrap();
         assert!(brand["data"]["logo.svg"].as_str().unwrap().contains("<svg"));
         assert_eq!(brand["data"]["favicon.svg"], brand["data"]["logo.svg"]);
         for png in ["logo.png", "favicon.png", "apple-touch-icon.png"] {
@@ -1389,8 +1447,24 @@ mod tests {
     #[test]
     fn serves_https_on_the_host() {
         let v = settings(None).values();
-        assert_eq!(v["ingress"]["hosts"][0]["host"], "git.example.com");
-        assert_eq!(v["ingress"]["tls"][0]["hosts"][0], "git.example.com");
+        assert_eq!(v["ingress"]["enabled"], false);
+        let gateway = v["extraDeploy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["kind"] == "Gateway")
+            .unwrap();
+        assert_eq!(
+            gateway["spec"]["listeners"][0]["hostname"],
+            "git.example.com"
+        );
+        let with = Settings {
+            traefik: true,
+            ..settings(None)
+        }
+        .values();
+        assert_eq!(with["ingress"]["hosts"][0]["host"], "git.example.com");
+        assert_eq!(with["ingress"]["tls"][0]["hosts"][0], "git.example.com");
         assert_eq!(
             v["gitea"]["config"]["server"]["ROOT_URL"],
             "https://git.example.com/"

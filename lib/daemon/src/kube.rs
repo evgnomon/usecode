@@ -101,7 +101,7 @@ pub struct Settings {
     /// The cluster is set up the way ADR-0001 (docs/adr) wants it: k3s
     /// hardened along the CIS guide (restricted Pod Security by default,
     /// audit logs, Secrets encrypted at rest, seccomp by default, kernel
-    /// defaults protected, no Traefik or ServiceLB), the controllers kept
+    /// defaults protected, no Traefik: Envoy Gateway is the edge), the controllers kept
     /// for the cluster's own pods, and the ingress zone guarded by an
     /// admission policy. Every node of a cluster has the same value, set
     /// when the cluster is founded.
@@ -126,6 +126,11 @@ pub const ZONE_WORKER: &str = "worker";
 /// NodeRestriction admission plugin stops it), so a compromised node
 /// can't move itself into another zone: `uc kube` sets it as the admin.
 pub const ZONE_LABEL: &str = "node-restriction.kubernetes.io/zone";
+
+/// ServiceLB (k3s's `LoadBalancer`) runs only on nodes with this label
+/// once any node has it, so `uc kube` gives it the ingress nodes: the
+/// edge's ports answer there and nowhere else.
+pub const ENABLE_LB_LABEL: &str = "svccontroller.k3s.cattle.io/enablelb";
 
 /// The taint key of a zone's nodes, and the namespace label that lets a
 /// namespace's pods tolerate it ([`hardening_manifest`]).
@@ -462,7 +467,9 @@ pub fn k3s_config(settings: &Settings, cfg: &Config) -> Result<String> {
         if !settings.agent {
             set("secrets-encryption", true.into());
             // The edge is Envoy Gateway in the ingress zone, not k3s's own.
-            set("disable", list(&["traefik", "servicelb"]));
+            // ServiceLB stays: it publishes Envoy's LoadBalancer, on the
+            // ingress nodes alone once they carry ENABLE_LB_LABEL.
+            set("disable", list(&["traefik"]));
             let psa = format!("admission-control-config-file={PSA_PATH}");
             let audit_log = format!("audit-log-path={AUDIT_LOG_DIR}/audit.log");
             let audit_policy = format!("audit-policy-file={AUDIT_POLICY_PATH}");
@@ -760,7 +767,6 @@ mod tests {
             "protect-kernel-defaults: true",
             "secrets-encryption: true",
             "- traefik",
-            "- servicelb",
             "- seccomp-default=true",
             "- admission-control-config-file=/etc/rancher/k3s/psa.yaml",
             "- audit-policy-file=/etc/rancher/k3s/audit.yaml",

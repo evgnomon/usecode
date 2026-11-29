@@ -19,9 +19,9 @@
 //! deletes it. The console itself holds nothing and runs as several
 //! replicas on the workers.
 //!
-//! It answers on `https://<console_host>` through k3s's Traefik, with a
-//! Let's Encrypt certificate from the `letsencrypt` ClusterIssuer that
-//! `lib/infra/bootstrap.sh` sets up. With `console_dns_target` the role
+//! It answers on `https://<console_host>` through the edge
+//! ([`envoy_gateway`](super::envoy_gateway)), with a Let's Encrypt
+//! certificate from its `letsencrypt` ClusterIssuer. With `console_dns_target` the role
 //! keeps the name a CNAME to it on Cloudflare's API; otherwise point it at
 //! the workers yourself (`lib/infra/dns.sh <console_host>`).
 //!
@@ -74,6 +74,7 @@ use crate::configure::ctx::Ctx;
 use crate::configure::engine::{Outcome, Plan, Task};
 use crate::configure::vars::Vars;
 use crate::kube::cluster::{CONTROL_PLANE, Cluster};
+use crate::kube::roles::envoy_gateway::{self, ISSUER, Leftovers, Site, forget_traefik};
 use crate::kube::roles::forgejo::{bytes, check_resolves, dns, volume_workers};
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
 use crate::kube::roles::registry::{AUTH_SECRET, NAMESPACE as REGISTRY_NAMESPACE};
@@ -103,7 +104,7 @@ const PULL_SECRET: &str = "registry";
 /// The annotation on console-stripe and the pods that says which keys they have.
 const FINGERPRINT: &str = "usecode.dev/stripe-fingerprint";
 const TLS_SECRET: &str = "console-tls";
-/// The API: its StatefulSet, Service and Ingress, its database on console-db.
+/// The API: its StatefulSet, Service and Gateway, its database on console-db.
 const API: &str = "api";
 const API_PORT: u16 = 8000;
 const API_TLS_SECRET: &str = "api-tls";
@@ -113,7 +114,6 @@ const API_SECRET: &str = "api-secret";
 pub(super) const OIDC_CLIENTS: &str = "oidc-clients";
 /// Where the API finds them.
 const OIDC_CLIENTS_DIR: &str = "/etc/usecode/oidc-clients";
-const ISSUER: &str = "letsencrypt";
 const PORT: u16 = 8080;
 const DB_PORT: u16 = 5432;
 /// The environment variables that switch billing on, as the console reads them.
@@ -411,34 +411,6 @@ impl Settings {
                 "ports": [{"name": "http", "port": PORT, "targetPort": PORT}],
             },
         });
-        let redirect = json!({
-            "apiVersion": "traefik.io/v1alpha1",
-            "kind": "Middleware",
-            "metadata": meta("redirect-https"),
-            "spec": {"redirectScheme": {"scheme": "https", "permanent": true}},
-        });
-        let ingress = json!({
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "Ingress",
-            "metadata": {
-                "name": NAME,
-                "namespace": NAMESPACE,
-                "annotations": {
-                    "cert-manager.io/cluster-issuer": ISSUER,
-                    "traefik.ingress.kubernetes.io/router.middlewares":
-                        format!("{NAMESPACE}-redirect-https@kubernetescrd"),
-                },
-            },
-            "spec": {
-                "ingressClassName": "traefik",
-                "tls": [{"hosts": [host], "secretName": TLS_SECRET}],
-                "rules": [{"host": host, "http": {"paths": [{
-                    "path": "/",
-                    "pathType": "Prefix",
-                    "backend": {"service": {"name": NAME, "port": {"number": PORT}}},
-                }]}}],
-            },
-        });
         let mut api = self.api_manifest(fingerprint, smtp_fingerprint);
         if self.pull_registry().is_some() {
             console["spec"]["template"]["spec"]["imagePullSecrets"] =
@@ -454,22 +426,37 @@ impl Settings {
                 "ports": [{"name": "http", "port": API_PORT, "targetPort": API_PORT}],
             },
         });
-        let mut api_ingress = ingress.clone();
-        api_ingress["metadata"]["name"] = json!(API);
-        api_ingress["spec"]["tls"] = json!([{"hosts": [api_host], "secretName": API_TLS_SECRET}]);
-        api_ingress["spec"]["rules"] = json!([{"host": api_host, "http": {"paths": [{
-            "path": "/",
-            "pathType": "Prefix",
-            "backend": {"service": {"name": API, "port": {"number": API_PORT}}},
-        }]}}]);
-        json!({
-            "apiVersion": "v1",
-            "kind": "List",
-            "items": [
-                claim, db, db_service, api, api_service, console, service, redirect, ingress,
-                api_ingress,
-            ],
-        })
+        let [site, api_site] = self.sites(&api_host);
+        let items = [
+            vec![claim, db, db_service, api, api_service, console, service],
+            site.objects(),
+            api_site.objects(),
+        ]
+        .concat();
+        json!({"apiVersion": "v1", "kind": "List", "items": items})
+    }
+
+    /// Where the console and the API answer on the edge; `api_host` is
+    /// [`api_host`](Self::api_host).
+    pub fn sites<'a>(&'a self, api_host: &'a str) -> [Site<'a>; 2] {
+        [
+            Site {
+                namespace: NAMESPACE,
+                name: NAME,
+                host: self.host.as_deref().unwrap_or_default(),
+                tls_secret: TLS_SECRET,
+                service: NAME,
+                port: PORT,
+            },
+            Site {
+                namespace: NAMESPACE,
+                name: API,
+                host: api_host,
+                tls_secret: API_TLS_SECRET,
+                service: API,
+                port: API_PORT,
+            },
+        ]
     }
 
     /// The API's StatefulSet: named instances, on the `api` database of
@@ -738,13 +725,38 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
             "console/stripe",
             "console/smtp",
             "console/pull-secret",
-            // cert-manager asks Let's Encrypt as soon as the Ingress is
+            // cert-manager asks Let's Encrypt as soon as the Gateway is
             // there, so the name has to resolve by then.
             "console/dns",
             // Its volume needs the driver and the storage class.
             "hcloud_csi/storage-classes",
+            // Its Gateways need the class.
+            envoy_gateway::READY,
         ])
         .run(move |ctx| async move { install(&ctx, &c, &s).await }),
+    );
+
+    let c = cluster.clone();
+    plan.add(
+        Task::new(
+            "console/traefik",
+            "Delete what Traefik served the console and the API with",
+        )
+        .tags(&["console"])
+        .after(["console/install"])
+        .when(
+            !cluster.traefik(),
+            "Traefik still runs, and serves the console until it is off",
+        )
+        .run(move |ctx| async move {
+            let left = Leftovers {
+                namespace: NAMESPACE,
+                ingresses: &[NAME, API],
+                traefik: &[("middleware.traefik.io", envoy_gateway::TRAEFIK_REDIRECT)],
+                gateways: &[NAME, API],
+            };
+            forget_traefik(&ctx, &c, &left).await
+        }),
     );
 
     let (c, s) = (cluster.clone(), settings.clone());
@@ -754,7 +766,7 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
             "Check the console, the API and the database run and have their certificates",
         )
         .tags(&["console"])
-        .after(["console/install"])
+        .after(["console/install", "console/traefik"])
         .run(move |ctx| async move { verify(&ctx, &c, &s).await }),
     );
 
@@ -1107,13 +1119,13 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
         Some(fp) => Some(fp),
         None => smtp_fingerprint(ctx, cluster).await?,
     };
-    let outcome = apply(
-        ctx,
+    let api_host = s.api_host();
+    let manifest = envoy_gateway::with_traefik(
+        s.manifest(size, fingerprint.as_deref(), smtp.as_deref()),
         cluster,
-        &s.manifest(size, fingerprint.as_deref(), smtp.as_deref())
-            .to_string(),
-    )
-    .await?;
+        &s.sites(&api_host),
+    );
+    let outcome = apply(ctx, cluster, &manifest.to_string()).await?;
     if ctx.check() || outcome == Outcome::Ok {
         return Ok(outcome);
     }
@@ -1516,21 +1528,30 @@ mod tests {
         assert_eq!(get("API_URL")["value"], "https://api.usecode.dev");
         assert_eq!(get("API_INTERNAL_URL")["value"], "http://api:8000");
 
-        let ingress = item(&m, "Ingress", API);
-        assert_eq!(ingress["spec"]["rules"][0]["host"], "api.usecode.dev");
+        let gateway = item(&m, "Gateway", API);
         assert_eq!(
-            ingress["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]["name"],
-            API
+            gateway["spec"]["listeners"][0]["hostname"],
+            "api.usecode.dev"
         );
-        assert_eq!(ingress["spec"]["tls"][0]["secretName"], API_TLS_SECRET);
+        assert_eq!(
+            gateway["spec"]["listeners"][0]["tls"]["certificateRefs"][0]["name"],
+            API_TLS_SECRET
+        );
+        let route = item(&m, "HTTPRoute", API);
+        assert_eq!(route["spec"]["rules"][0]["backendRefs"][0]["name"], API);
     }
 
     #[test]
     fn serves_https_on_the_host() {
         let m = settings().manifest("10Gi", None, None);
-        let ingress = item(&m, "Ingress", NAME);
-        assert_eq!(ingress["spec"]["rules"][0]["host"], "usecode.dev");
-        assert_eq!(ingress["spec"]["tls"][0]["secretName"], TLS_SECRET);
+        let gateway = item(&m, "Gateway", NAME);
+        assert_eq!(gateway["spec"]["listeners"][0]["hostname"], "usecode.dev");
+        assert_eq!(
+            gateway["spec"]["listeners"][0]["tls"]["certificateRefs"][0]["name"],
+            TLS_SECRET
+        );
+        let redirect = item(&m, "HTTPRoute", "console-redirect");
+        assert_eq!(redirect["spec"]["hostnames"][0], "usecode.dev");
     }
 
     #[test]

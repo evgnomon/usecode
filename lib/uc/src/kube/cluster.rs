@@ -17,6 +17,21 @@ pub const CONTROL_PLANE: &str = "node-role.kubernetes.io/control-plane";
 /// The annotation that makes a storage class the default.
 pub const DEFAULT_CLASS: &str = "storageclass.kubernetes.io/is-default-class";
 
+/// The node label saying which zone a node is in (ADR-0001), set by
+/// `uc kube enable --zone` as the admin: a kubelet can't set a
+/// `node-restriction.kubernetes.io/` label on its own node.
+pub const ZONE_LABEL: &str = "node-restriction.kubernetes.io/zone";
+
+/// The zone the edge proxies run in, and nothing else.
+pub const ZONE_INGRESS: &str = "ingress";
+
+/// The taint key of a zone's nodes, and the namespace label that lets a
+/// namespace's pods tolerate it.
+pub const ZONE_TAINT_KEY: &str = "usecode.dev/zone";
+
+/// The IngressClass k3s's own Traefik serves.
+pub const TRAEFIK_CLASS: &str = "traefik";
+
 #[derive(Debug, Clone, Default)]
 pub struct Cluster {
     /// The kubeconfig context every kubectl and helm call is pinned to, so
@@ -27,6 +42,8 @@ pub struct Cluster {
     pub nodes: Vec<Node>,
     pub storage_classes: Vec<StorageClass>,
     pub claims: Vec<Claim>,
+    /// The IngressClasses there are, `traefik` while k3s's Traefik runs.
+    pub ingress_classes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -42,6 +59,11 @@ pub struct Node {
 impl Node {
     pub fn label(&self, key: &str) -> Option<&str> {
         self.labels.get(key).map(String::as_str)
+    }
+
+    /// Whether the node is in the ingress zone.
+    pub fn ingress(&self) -> bool {
+        self.label(ZONE_LABEL) == Some(ZONE_INGRESS)
     }
 }
 
@@ -98,9 +120,23 @@ impl Cluster {
             nodes: parse_nodes(&get("nodes", false)?)?,
             storage_classes: parse_storage_classes(&get("storageclasses", false)?)?,
             claims: parse_claims(&get("persistentvolumeclaims", true)?)?,
+            ingress_classes: parse_names(&get("ingressclasses", false)?)?,
             context,
             server,
         })
+    }
+}
+
+impl Cluster {
+    /// Whether k3s's Traefik still runs, so it holds ports 80 and 443 and
+    /// the roles keep their Ingresses for it.
+    pub fn traefik(&self) -> bool {
+        self.ingress_classes.iter().any(|c| c == TRAEFIK_CLASS)
+    }
+
+    /// The nodes of the ingress zone, none when the cluster has no zones.
+    pub fn ingress_nodes(&self) -> Vec<&Node> {
+        self.nodes.iter().filter(|n| n.ingress()).collect()
     }
 }
 
@@ -183,6 +219,17 @@ pub fn parse_nodes(json: &str) -> Result<Vec<Node>> {
         .collect();
     nodes.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(nodes)
+}
+
+fn parse_names(json: &str) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Raw {
+        metadata: Meta,
+    }
+    Ok(items::<Raw>(json)?
+        .into_iter()
+        .map(|r| r.metadata.name)
+        .collect())
 }
 
 fn parse_storage_classes(json: &str) -> Result<Vec<StorageClass>> {

@@ -10,9 +10,9 @@
 //! them. It runs on worker nodes only, never on a control plane. Removing
 //! the deployment leaves the volume; only deleting the claim deletes it.
 //!
-//! The web admin is on `https://<mail_host>/admin` through k3s's Traefik,
-//! with a Let's Encrypt certificate from the `letsencrypt` ClusterIssuer that
-//! `lib/infra/bootstrap.sh` sets up. The mail ports (25, 465, 587, 993,
+//! The web admin is on `https://<mail_host>/admin` through the edge
+//! ([`envoy_gateway`](super::envoy_gateway)), with a Let's Encrypt
+//! certificate from its `letsencrypt` ClusterIssuer. The mail ports (25, 465, 587, 993,
 //! 995) are a k3s ServiceLB `LoadBalancer` with `externalTrafficPolicy:
 //! Local`, so Stalwart sees the senders' real addresses for SPF, DMARC and
 //! its spam checks, and only the node Stalwart runs on answers. The same
@@ -53,6 +53,7 @@ use crate::configure::engine::{Outcome, Plan, Task};
 use crate::configure::vars::Vars;
 use crate::kube::cloudflare;
 use crate::kube::cluster::{CONTROL_PLANE, Cluster};
+use crate::kube::roles::envoy_gateway::{self, ISSUER, Leftovers, Site, forget_traefik};
 use crate::kube::roles::forgejo::{bytes, volume_workers};
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
 use crate::kube::{apply, get_json, kubectl, unset, var};
@@ -69,8 +70,7 @@ const IMAGE: &str = "stalwartlabs/stalwart";
 const CLAIM: &str = "mail-data";
 pub const ADMIN_SECRET: &str = "mail-admin";
 pub const TLS_SECRET: &str = "mail-tls";
-const ISSUER: &str = "letsencrypt";
-/// Stalwart's plain HTTP listener, which Traefik talks to.
+/// Stalwart's plain HTTP listener, which the edge talks to.
 pub const HTTP_PORT: u16 = 8080;
 /// The image runs as this user; the volume is made writable for it.
 const UID: u32 = 2000;
@@ -120,6 +120,18 @@ impl Settings {
 
     /// Everything Stalwart is, as one kubectl `List`, with the claim at
     /// `size` and `tls` the current certificate's expiry, if there is one.
+    /// Where the web admin answers on the edge.
+    pub fn site(&self) -> Site<'_> {
+        Site {
+            namespace: NAMESPACE,
+            name: NAME,
+            host: self.host.as_deref().unwrap_or_default(),
+            tls_secret: TLS_SECRET,
+            service: NAME,
+            port: HTTP_PORT,
+        }
+    }
+
     pub fn manifest(&self, size: &str, tls: Option<&str>) -> Value {
         let host = self.host.as_deref().unwrap_or_default();
         let meta = |name: &str| json!({"name": name, "namespace": NAMESPACE});
@@ -223,39 +235,8 @@ impl Settings {
                 )).collect::<Vec<_>>(),
             },
         });
-        let redirect = json!({
-            "apiVersion": "traefik.io/v1alpha1",
-            "kind": "Middleware",
-            "metadata": meta("redirect-https"),
-            "spec": {"redirectScheme": {"scheme": "https", "permanent": true}},
-        });
-        let ingress = json!({
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "Ingress",
-            "metadata": {
-                "name": NAME,
-                "namespace": NAMESPACE,
-                "annotations": {
-                    "cert-manager.io/cluster-issuer": ISSUER,
-                    "traefik.ingress.kubernetes.io/router.middlewares":
-                        format!("{NAMESPACE}-redirect-https@kubernetescrd"),
-                },
-            },
-            "spec": {
-                "ingressClassName": "traefik",
-                "tls": [{"hosts": [host], "secretName": TLS_SECRET}],
-                "rules": [{"host": host, "http": {"paths": [{
-                    "path": "/",
-                    "pathType": "Prefix",
-                    "backend": {"service": {"name": NAME, "port": {"number": HTTP_PORT}}},
-                }]}}],
-            },
-        });
-        json!({
-            "apiVersion": "v1",
-            "kind": "List",
-            "items": [claim, deployment, web, mail, redirect, ingress],
-        })
+        let items = [vec![claim, deployment, web, mail], self.site().objects()].concat();
+        json!({"apiVersion": "v1", "kind": "List", "items": items})
     }
 }
 
@@ -303,8 +284,33 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
                 "mail/admin",
                 // Its volume needs the driver and the storage class.
                 "hcloud_csi/storage-classes",
+                // Its Gateway needs the class.
+                envoy_gateway::READY,
             ])
             .run(move |ctx| async move { install(&ctx, &c, &s).await }),
+    );
+
+    let c = cluster.clone();
+    plan.add(
+        Task::new(
+            "mail/traefik",
+            "Delete what Traefik served the web admin with",
+        )
+        .tags(&["mail"])
+        .after(["mail/install"])
+        .when(
+            !cluster.traefik(),
+            "Traefik still runs, and serves the web admin until it is off",
+        )
+        .run(move |ctx| async move {
+            let left = Leftovers {
+                namespace: NAMESPACE,
+                ingresses: &[NAME],
+                traefik: &[("middleware.traefik.io", envoy_gateway::TRAEFIK_REDIRECT)],
+                gateways: &[NAME],
+            };
+            forget_traefik(&ctx, &c, &left).await
+        }),
     );
 
     let (c, s) = (cluster.clone(), settings.clone());
@@ -314,7 +320,7 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
             "Check Stalwart runs on its Hetzner Volume and has its certificate",
         )
         .tags(&["mail"])
-        .after(["mail/install"])
+        .after(["mail/install", "mail/traefik"])
         .run(move |ctx| async move { verify(&ctx, &c, &s).await }),
     );
 
@@ -466,7 +472,9 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
         &s.size
     };
     let tls = certificate_expiry(ctx, cluster).await?;
-    let manifest = s.manifest(size, tls.as_deref()).to_string();
+    let manifest =
+        envoy_gateway::with_traefik(s.manifest(size, tls.as_deref()), cluster, &[s.site()])
+            .to_string();
     let outcome = apply(ctx, cluster, &manifest).await?;
     if ctx.check() || outcome == Outcome::Ok {
         return Ok(outcome);
@@ -600,7 +608,7 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
     }
     ctx.note(&format!(
         "first time? In the wizard at https://{host}/admin: server hostname {host}, keep \
-         the HTTP listener on {HTTP_PORT} (Traefik talks to it). Stalwart reads that setup \
+         the HTTP listener on {HTTP_PORT} (the edge talks to it). Stalwart reads that setup \
          only when it starts, so restart it once the wizard is done (kubectl -n \
          {NAMESPACE} rollout restart deployment/{NAME}); before that it shows the wizard \
          again. Then add your domain, and `uc mail configure` does its DNS, the workers' \
@@ -764,9 +772,20 @@ mod tests {
     #[test]
     fn serves_the_admin_on_the_host() {
         let m = settings().manifest("10Gi", None);
-        let ingress = item(&m, "Ingress");
-        assert_eq!(ingress["spec"]["rules"][0]["host"], "mail.example.com");
-        assert_eq!(ingress["spec"]["tls"][0]["secretName"], TLS_SECRET);
+        let gateway = item(&m, "Gateway");
+        assert_eq!(
+            gateway["spec"]["listeners"][0]["hostname"],
+            "mail.example.com"
+        );
+        assert_eq!(
+            gateway["spec"]["listeners"][0]["tls"]["certificateRefs"][0]["name"],
+            TLS_SECRET
+        );
+        let route = item(&m, "HTTPRoute");
+        assert_eq!(
+            route["spec"]["rules"][0]["backendRefs"][0]["port"],
+            HTTP_PORT
+        );
         let env = container(&m)["env"].as_array().unwrap();
         assert!(env.contains(&json!(
             {"name": "STALWART_PUBLIC_URL", "value": "https://mail.example.com"}

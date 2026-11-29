@@ -254,7 +254,7 @@ What that sets up:
   later. It gives the k3s defaults of "Implementation notes for k3s":
   `secrets-encryption`, `protect-kernel-defaults` (the daemon writes and
   loads `/etc/sysctl.d/90-kubelet.conf`), kubelet `seccomp-default` and a
-  5-minute streaming timeout, Traefik and ServiceLB off, embedded etcd across
+  5-minute streaming timeout, Traefik off, embedded etcd across
   the controllers, and the controllers tainted `CriticalAddonsOnly=true:NoExecute`
   so only `system` pods run next to etcd.
 - Pod Security `restricted` is the default in every namespace but
@@ -269,7 +269,24 @@ What that sets up:
 - `--zone` labels the node `node-restriction.kubernetes.io/zone=<zone>`,
   set by `uc kube` as the admin once the node is up (a kubelet can't set it
   on itself). An `ingress` node registers tainted
-  `usecode.dev/zone=ingress:NoExecute`.
+  `usecode.dev/zone=ingress:NoExecute`, and gets
+  `svccontroller.k3s.cattle.io/enablelb=true`, so ServiceLB (kept, where the
+  ADR says `--disable=servicelb`: it publishes Envoy's `LoadBalancer`)
+  answers on the ingress nodes only.
+- `uc kube sync` runs the edge first (`envoy_gateway`): Envoy Gateway's
+  controller on the controllers, with a toleration for `CriticalAddonsOnly`;
+  one `GatewayClass` (`usecode`) whose `EnvoyProxy` merges every Gateway onto
+  one fleet of Envoys, a DaemonSet on the ingress nodes (on the workers when
+  there are none) in `envoy-gateway-system`, labelled
+  `usecode.dev/zone=ingress`, behind one `LoadBalancer` with
+  `externalTrafficPolicy: Local`. The Envoys mount no service account token;
+  the one they fetch xDS with is for the controller's audience, which the
+  API server refuses, and `envoy_gateway/verify` checks both. The roles'
+  HTTP names each get a Gateway with cert-manager's annotation, an
+  `HTTPRoute`, and a redirect on the `edge` Gateway's port 80, where
+  cert-manager's HTTP-01 answers go too; the registry's TLS passes through
+  with a `TLSRoute`. On a cluster that still runs Traefik the roles keep
+  their Ingresses for it, and delete them once it's off.
 - Workers join with a one-hour bootstrap token (`k3s token create --ttl 1h`),
   never the server token; one that has it from before gets a bootstrap token
   the next time it's enabled.
@@ -283,9 +300,10 @@ Not done by usecode (yet), and left to the managed services or to you:
   and the object-locked audit bucket (nothing ships the audit log there yet).
 - Mail and DNS through Envoy (Amendment 1): the `uc kube sync` mail and
   DNS roles still publish their ports with ServiceLB `LoadBalancer`s.
-- Envoy Gateway, gVisor, Falco/Tetragon and the mesh: install them on the
-  cluster, with the proxies' required node affinity and toleration for the
-  ingress zone, in a namespace labelled `usecode.dev/zone=ingress`.
+- gVisor, Falco/Tetragon and the mesh.
+- Forgejo's SSH port still is a ServiceLB `LoadBalancer` of its own, not a
+  `TCPRoute` on the edge, and no NetworkPolicy yet keeps the backends to
+  connections from the Envoys.
 - Default-deny network policies for your own namespaces.
 - Firewall rules narrower than "the cluster's nodes reach each other": etcd
   (2379-2380) is not yet closed to the workers at the host firewall.
@@ -293,6 +311,7 @@ Not done by usecode (yet), and left to the managed services or to you:
 - Hardening an existing cluster in place: k3s needs `secrets-encryption` the
   same on every controller, so found a new cluster and move over (and the
   same the other way round: a hardened cluster stays hardened).
-- The usecode roles (`uc kube sync`) still use Traefik and ServiceLB, so
-  until they move to Envoy Gateway, found the cluster they run on with
-  `--no-harden`.
+- Turning Traefik off on a running cluster: `uc kube` has no command for
+  it yet (see `lib/infra/README.md`, "The edge"). On a zoned cluster, the
+  mail and DNS `LoadBalancer`s stay without a node until they move to the
+  edge (Amendment 1), as ServiceLB only answers on the ingress nodes.

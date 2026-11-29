@@ -11,10 +11,10 @@
 //! the deployment leaves the volume; only deleting the claim deletes it.
 //!
 //! It answers on `https://<registry_host>` with a Let's Encrypt certificate
-//! from the `letsencrypt` ClusterIssuer that `lib/infra/bootstrap.sh` sets
-//! up. k3s's Traefik passes the TLS straight through to the registry, which
-//! serves it itself: Traefik's HTTP entrypoints cut a request off after 60s,
-//! and pushing a big layer is one long request. The registry reads its
+//! from the edge's `letsencrypt` ClusterIssuer
+//! ([`envoy_gateway`](super::envoy_gateway)). The edge passes the TLS
+//! straight through to the registry (a `TLSRoute`), which serves it itself,
+//! so no proxy in between cuts a long push off. The registry reads its
 //! certificate once, so it restarts when cert-manager renews it. With `registry_dns_target` the role
 //! keeps the name a CNAME to it on Cloudflare's API; otherwise point it
 //! at the workers yourself (`lib/infra/dns.sh <registry_host>`).
@@ -39,6 +39,7 @@ use crate::configure::ctx::Ctx;
 use crate::configure::engine::{Outcome, Plan, Task};
 use crate::configure::vars::Vars;
 use crate::kube::cluster::{CONTROL_PLANE, Cluster};
+use crate::kube::roles::envoy_gateway::{self, CLASS, ISSUER, Leftovers, forget_traefik};
 use crate::kube::roles::forgejo::{bytes, check_resolves, dns, volume_workers};
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
 use crate::kube::{apply, get_json, kubectl, unset, var};
@@ -56,7 +57,6 @@ const CLAIM: &str = "registry-data";
 const OLD_CLAIM: &str = "registry";
 pub const AUTH_SECRET: &str = "registry-auth";
 const TLS_SECRET: &str = "registry-tls";
-const ISSUER: &str = "letsencrypt";
 const PORT: u16 = 5000;
 const CERTS: &str = "/certs";
 /// Touched as the registry starts; a certificate newer than it is one the
@@ -208,10 +208,46 @@ impl Settings {
                 "issuerRef": {"name": ISSUER, "kind": "ClusterIssuer"},
             },
         });
+        let gateway = json!({
+            "apiVersion": "gateway.networking.k8s.io/v1",
+            "kind": "Gateway",
+            "metadata": meta(NAME),
+            "spec": {
+                "gatewayClassName": CLASS,
+                "listeners": [{
+                    "name": "tls",
+                    "port": 443,
+                    "protocol": "TLS",
+                    "hostname": host,
+                    "tls": {"mode": "Passthrough"},
+                    "allowedRoutes": {"namespaces": {"from": "Same"}},
+                }],
+            },
+        });
         let route = json!({
+            "apiVersion": "gateway.networking.k8s.io/v1",
+            "kind": "TLSRoute",
+            "metadata": meta(NAME),
+            "spec": {
+                "parentRefs": [{"name": NAME, "sectionName": "tls"}],
+                "hostnames": [host],
+                "rules": [{"backendRefs": [{"name": NAME, "port": PORT}]}],
+            },
+        });
+        json!({
+            "apiVersion": "v1",
+            "kind": "List",
+            "items": [claim, deployment, service, certificate, gateway, route],
+        })
+    }
+
+    /// What Traefik passes the TLS through with until it is off.
+    pub fn traefik_route(&self) -> Value {
+        let host = self.host.as_deref().unwrap_or_default();
+        json!({
             "apiVersion": "traefik.io/v1alpha1",
             "kind": "IngressRouteTCP",
-            "metadata": meta(NAME),
+            "metadata": {"name": NAME, "namespace": NAMESPACE},
             "spec": {
                 "entryPoints": ["websecure"],
                 "routes": [{
@@ -220,11 +256,6 @@ impl Settings {
                 }],
                 "tls": {"passthrough": true},
             },
-        });
-        json!({
-            "apiVersion": "v1",
-            "kind": "List",
-            "items": [claim, deployment, service, certificate, route],
         })
     }
 }
@@ -290,13 +321,37 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
             .tags(&["registry"])
             .after([
                 "registry/auth",
-                // cert-manager asks Let's Encrypt as soon as the Ingress is
-                // there, so the name has to resolve by then.
+                // cert-manager asks Let's Encrypt as soon as the Certificate
+                // is there, so the name has to resolve by then.
                 "registry/dns",
                 // Its volume needs the driver and the storage class.
                 "hcloud_csi/storage-classes",
+                // Its Gateway needs the class.
+                envoy_gateway::READY,
             ])
             .run(move |ctx| async move { install(&ctx, &c, &s).await }),
+    );
+
+    let c = cluster.clone();
+    plan.add(
+        Task::new(
+            "registry/traefik",
+            "Delete what Traefik served the registry with",
+        )
+        .tags(&["registry"])
+        .after(["registry/install"])
+        .when(
+            !cluster.traefik(),
+            "Traefik still runs, and serves the registry until it is off",
+        )
+        .run(move |ctx| async move {
+            let left = Leftovers {
+                namespace: NAMESPACE,
+                traefik: &[("ingressroutetcp.traefik.io", NAME)],
+                ..Leftovers::default()
+            };
+            forget_traefik(&ctx, &c, &left).await
+        }),
     );
 
     let (c, s) = (cluster.clone(), settings.clone());
@@ -306,7 +361,7 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
             "Check the registry runs on its Hetzner Volume and has its certificate",
         )
         .tags(&["registry"])
-        .after(["registry/install"])
+        .after(["registry/install", "registry/traefik"])
         .run(move |ctx| async move { verify(&ctx, &c, &s).await }),
     );
 
@@ -449,7 +504,13 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
         &s.size
     };
     let mut outcome = forget_ingress(ctx, cluster).await?;
-    if apply(ctx, cluster, &s.manifest(size).to_string()).await? == Outcome::Changed {
+    let mut manifest = s.manifest(size);
+    if cluster.traefik()
+        && let Some(items) = manifest["items"].as_array_mut()
+    {
+        items.push(s.traefik_route());
+    }
+    if apply(ctx, cluster, &manifest.to_string()).await? == Outcome::Changed {
         outcome = Outcome::Changed;
     }
     if ctx.check() || outcome == Outcome::Ok {
@@ -473,35 +534,13 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
 /// it goes in the foreground: `apply` then makes the Certificate anew, from
 /// the secret that is still there.
 async fn forget_ingress(ctx: &Ctx, cluster: &Cluster) -> Result<Outcome> {
-    let found = kubectl(ctx, cluster)
-        .args(["-n", NAMESPACE, "get", "ingress", NAME, "-o", "name"])
-        .any_code()
-        .read_only()
-        .output()
-        .await?;
-    if !found.success() {
-        return Ok(Outcome::Ok);
-    }
-    if ctx.check() {
-        return Ok(Outcome::Changed);
-    }
-    kubectl(ctx, cluster)
-        .args(["-n", NAMESPACE, "delete", "ingress", NAME])
-        .args(["--cascade=foreground", "--wait"])
-        .output()
-        .await?;
-    kubectl(ctx, cluster)
-        .args([
-            "-n",
-            NAMESPACE,
-            "delete",
-            "middleware.traefik.io",
-            "redirect-https",
-        ])
-        .arg("--ignore-not-found")
-        .output()
-        .await?;
-    Ok(Outcome::Changed)
+    let left = Leftovers {
+        namespace: NAMESPACE,
+        ingresses: &[NAME],
+        traefik: &[("middleware.traefik.io", envoy_gateway::TRAEFIK_REDIRECT)],
+        gateways: &[],
+    };
+    forget_traefik(ctx, cluster, &left).await
 }
 
 /// The tail of the registry's logs and the claim's events, for a failure
@@ -689,12 +728,18 @@ mod tests {
     #[test]
     fn serves_its_own_tls_on_the_host() {
         let m = settings().manifest("10Gi");
-        let route = item(&m, "IngressRouteTCP");
+        let gateway = item(&m, "Gateway");
+        let listener = &gateway["spec"]["listeners"][0];
+        assert_eq!(listener["hostname"], "registry.example.com");
+        assert_eq!(listener["protocol"], "TLS");
+        assert_eq!(listener["tls"]["mode"], "Passthrough");
+        let route = item(&m, "TLSRoute");
+        assert_eq!(route["spec"]["rules"][0]["backendRefs"][0]["port"], PORT);
+        let traefik = settings().traefik_route();
         assert_eq!(
-            route["spec"]["routes"][0]["match"],
+            traefik["spec"]["routes"][0]["match"],
             "HostSNI(`registry.example.com`)"
         );
-        assert_eq!(route["spec"]["tls"]["passthrough"], true);
         let cert = item(&m, "Certificate");
         assert_eq!(cert["spec"]["dnsNames"][0], "registry.example.com");
         assert_eq!(cert["spec"]["secretName"], TLS_SECRET);

@@ -1,8 +1,9 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 #
-# A test site: nginx behind Traefik on @DOMAIN@, HTTPS with a Let's
-# Encrypt certificate, plain HTTP redirected. bootstrap.sh fills in the domain.
+# A test site: nginx behind the edge (Envoy Gateway) on @DOMAIN@, HTTPS
+# with a Let's Encrypt certificate, plain HTTP redirected on the edge's
+# port 80. bootstrap.sh fills in the domain.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -44,38 +45,60 @@ spec:
     - port: 80
       targetPort: 80
 ---
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: redirect-https
-  namespace: default
-spec:
-  redirectScheme:
-    scheme: https
-    permanent: true
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
 metadata:
   name: nginx
   namespace: default
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt
-    traefik.ingress.kubernetes.io/router.middlewares: default-redirect-https@kubernetescrd
 spec:
-  ingressClassName: traefik
-  tls:
-    - hosts:
-        - @DOMAIN@
-      secretName: nginx-tls
+  gatewayClassName: usecode
+  listeners:
+    - name: https
+      port: 443
+      protocol: HTTPS
+      hostname: @DOMAIN@
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: nginx-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nginx
+  namespace: default
+spec:
+  parentRefs:
+    - name: nginx
+      sectionName: https
+  hostnames:
+    - @DOMAIN@
   rules:
-    - host: @DOMAIN@
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: nginx
-                port:
-                  number: 80
+    - backendRefs:
+        - name: nginx
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nginx-redirect
+  namespace: default
+spec:
+  parentRefs:
+    - name: edge
+      namespace: envoy-gateway-system
+      sectionName: http
+  hostnames:
+    - @DOMAIN@
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301

@@ -2,10 +2,11 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 #
-# Point NAME at the cluster's workers: one A record per worker's public
-# IPv4, nothing else. Stale A records are removed, and so are AAAA ones,
-# since Traefik's load balancer only listens on IPv4. Then wait until
-# public resolvers agree.
+# Point NAME at the nodes the edge (Envoy) answers on: the ingress nodes
+# when the cluster has an ingress zone, else the workers. One A record per
+# node's public IPv4, nothing else. Stale A records are removed, and so are
+# AAAA ones, since the edge's ServiceLB load balancer only listens on the
+# cluster's IPv4 addresses. Then wait until public resolvers agree.
 #
 # Usage: dns.sh [NAME [ZONE]]   (defaults: $INFRA_DOMAIN, and the zone is
 #        $INFRA_DOMAIN too, so dns.sh registry.$INFRA_DOMAIN just works)
@@ -17,10 +18,14 @@ ZONE=${2:-${INFRA_DOMAIN:-$DOMAIN}}
 : "${CLOUDFLARE_API_TOKEN:?source ~/.bashrc.d/cloudflare.sh first}"
 
 # k3s reports the public addresses as InternalIP; keep the IPv4 ones.
-want=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' \
-  -o jsonpath='{range .items[*].status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}' \
-  | grep -v : | sort -u)
-[ -n "$want" ] || { echo "no worker nodes found" >&2; exit 1; }
+addresses() { # label selector -> IPv4 addresses
+  kubectl get nodes -l "$1" \
+    -o jsonpath='{range .items[*].status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}' \
+    | grep -v : | sort -u || true
+}
+want=$(addresses node-restriction.kubernetes.io/zone=ingress)
+[ -n "$want" ] || want=$(addresses '!node-role.kubernetes.io/control-plane')
+[ -n "$want" ] || { echo "no ingress or worker nodes found" >&2; exit 1; }
 
 records() { # type -> "id content" lines
   cf dns records list -z "$ZONE" --name "$DOMAIN" --type "$1" \

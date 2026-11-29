@@ -11,9 +11,9 @@
 //! the deployment leaves the volume; only deleting the claim deletes it.
 //!
 //! Inside the cluster the S3 API is `http://rustfs.rustfs.svc:9000`. Outside
-//! it answers on `https://<rustfs_host>` through k3s's Traefik, with a
-//! Let's Encrypt certificate from the `letsencrypt` ClusterIssuer that
-//! `lib/infra/bootstrap.sh` sets up. With `rustfs_dns_target` the role keeps
+//! it answers on `https://<rustfs_host>` through the edge
+//! ([`envoy_gateway`](super::envoy_gateway)), with a Let's Encrypt
+//! certificate from its `letsencrypt` ClusterIssuer. With `rustfs_dns_target` the role keeps
 //! the name a CNAME to it on Cloudflare's API; otherwise point it at the
 //! workers yourself (`lib/infra/dns.sh <rustfs_host>`). The web console is
 //! not exposed: `uc forward rustfs` brings it to localhost.
@@ -36,6 +36,7 @@ use crate::configure::ctx::Ctx;
 use crate::configure::engine::{Outcome, Plan, Task};
 use crate::configure::vars::Vars;
 use crate::kube::cluster::{CONTROL_PLANE, Cluster};
+use crate::kube::roles::envoy_gateway::{self, ISSUER, Leftovers, Site, forget_traefik};
 use crate::kube::roles::forgejo::{bytes, check_resolves, dns, volume_workers};
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
 use crate::kube::{apply, get_json, kubectl, unset, var};
@@ -50,7 +51,6 @@ const IMAGE: &str = "rustfs/rustfs:1.0.1";
 const CLAIM: &str = "rustfs-data";
 pub const ROOT_SECRET: &str = "rustfs-root";
 const TLS_SECRET: &str = "rustfs-tls";
-const ISSUER: &str = "letsencrypt";
 pub const PORT: u16 = 9000;
 const CONSOLE_PORT: u16 = 9001;
 /// The image's user and group.
@@ -93,10 +93,21 @@ impl Settings {
         })
     }
 
+    /// Where the S3 API answers on the edge.
+    pub fn site(&self) -> Site<'_> {
+        Site {
+            namespace: NAMESPACE,
+            name: NAME,
+            host: self.host.as_deref().unwrap_or_default(),
+            tls_secret: TLS_SECRET,
+            service: NAME,
+            port: PORT,
+        }
+    }
+
     /// Everything RustFS is, as one kubectl `List`, with the claim at
     /// `size`.
     pub fn manifest(&self, size: &str) -> Value {
-        let host = self.host.as_deref().unwrap_or_default();
         let meta = |name: &str| json!({"name": name, "namespace": NAMESPACE});
         let secret = |key: &str| json!({"secretKeyRef": {"name": ROOT_SECRET, "key": key}});
         let claim = json!({
@@ -182,39 +193,8 @@ impl Settings {
                 ],
             },
         });
-        let redirect = json!({
-            "apiVersion": "traefik.io/v1alpha1",
-            "kind": "Middleware",
-            "metadata": meta("redirect-https"),
-            "spec": {"redirectScheme": {"scheme": "https", "permanent": true}},
-        });
-        let ingress = json!({
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "Ingress",
-            "metadata": {
-                "name": NAME,
-                "namespace": NAMESPACE,
-                "annotations": {
-                    "cert-manager.io/cluster-issuer": ISSUER,
-                    "traefik.ingress.kubernetes.io/router.middlewares":
-                        format!("{NAMESPACE}-redirect-https@kubernetescrd"),
-                },
-            },
-            "spec": {
-                "ingressClassName": "traefik",
-                "tls": [{"hosts": [host], "secretName": TLS_SECRET}],
-                "rules": [{"host": host, "http": {"paths": [{
-                    "path": "/",
-                    "pathType": "Prefix",
-                    "backend": {"service": {"name": NAME, "port": {"number": PORT}}},
-                }]}}],
-            },
-        });
-        json!({
-            "apiVersion": "v1",
-            "kind": "List",
-            "items": [claim, deployment, service, redirect, ingress],
-        })
+        let items = [vec![claim, deployment, service], self.site().objects()].concat();
+        json!({"apiVersion": "v1", "kind": "List", "items": items})
     }
 }
 
@@ -273,13 +253,35 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
             .tags(&["rustfs"])
             .after([
                 "rustfs/auth",
-                // cert-manager asks Let's Encrypt as soon as the Ingress is
+                // cert-manager asks Let's Encrypt as soon as the Gateway is
                 // there, so the name has to resolve by then.
                 "rustfs/dns",
                 // Its volume needs the driver and the storage class.
                 "hcloud_csi/storage-classes",
+                // Its Gateway needs the class.
+                envoy_gateway::READY,
             ])
             .run(move |ctx| async move { install(&ctx, &c, &s).await }),
+    );
+
+    let c = cluster.clone();
+    plan.add(
+        Task::new("rustfs/traefik", "Delete what Traefik served RustFS with")
+            .tags(&["rustfs"])
+            .after(["rustfs/install"])
+            .when(
+                !cluster.traefik(),
+                "Traefik still runs, and serves RustFS until it is off",
+            )
+            .run(move |ctx| async move {
+                let left = Leftovers {
+                    namespace: NAMESPACE,
+                    ingresses: &[NAME],
+                    traefik: &[("middleware.traefik.io", envoy_gateway::TRAEFIK_REDIRECT)],
+                    gateways: &[NAME],
+                };
+                forget_traefik(&ctx, &c, &left).await
+            }),
     );
 
     let (c, s) = (cluster.clone(), settings.clone());
@@ -289,7 +291,7 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
             "Check RustFS runs on its Hetzner Volume and has its certificate",
         )
         .tags(&["rustfs"])
-        .after(["rustfs/install"])
+        .after(["rustfs/install", "rustfs/traefik"])
         .run(move |ctx| async move { verify(&ctx, &c, &s).await }),
     );
 
@@ -414,7 +416,8 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
     } else {
         &s.size
     };
-    let outcome = apply(ctx, cluster, &s.manifest(size).to_string()).await?;
+    let manifest = envoy_gateway::with_traefik(s.manifest(size), cluster, &[s.site()]);
+    let outcome = apply(ctx, cluster, &manifest.to_string()).await?;
     if ctx.check() || outcome == Outcome::Ok {
         return Ok(outcome);
     }
@@ -525,7 +528,7 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
         .await?;
     if cert.stdout.trim() != "True" {
         ctx.note(&format!(
-            "the certificate for {host} is not ready yet; once DNS points at the workers \
+            "the certificate for {host} is not ready yet; once DNS points at the edge \
              and the {ISSUER} ClusterIssuer exists, cert-manager gets it \
              (kubectl -n {NAMESPACE} describe certificate {TLS_SECRET})"
         ));
@@ -609,12 +612,23 @@ mod tests {
     #[test]
     fn serves_s3_over_https_on_the_host() {
         let m = settings().manifest("10Gi");
-        let ingress = item(&m, "Ingress");
-        assert_eq!(ingress["spec"]["rules"][0]["host"], "s3.example.com");
+        let gateway = item(&m, "Gateway");
         assert_eq!(
-            ingress["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]["port"]["number"],
-            PORT
+            gateway["spec"]["listeners"][0]["hostname"],
+            "s3.example.com"
         );
-        assert_eq!(ingress["spec"]["tls"][0]["secretName"], TLS_SECRET);
+        assert_eq!(
+            gateway["spec"]["listeners"][0]["tls"]["certificateRefs"][0]["name"],
+            TLS_SECRET
+        );
+        let route = item(&m, "HTTPRoute");
+        assert_eq!(route["spec"]["rules"][0]["backendRefs"][0]["port"], PORT);
+        assert!(
+            m["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|i| i["kind"] != "Ingress")
+        );
     }
 }

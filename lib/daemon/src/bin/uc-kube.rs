@@ -47,7 +47,8 @@ starts it, and keeps it running.
                               a namespace labelled usecode.dev/zone=ingress)
                               or worker (the product). Labels the node
                               node-restriction.kubernetes.io/zone=ZONE,
-                              which a node can't set on itself
+                              which a node can't set on itself. ServiceLB
+                              then answers on the ingress nodes only
       Workers join with a one-hour bootstrap token, never the cluster's
       server token (which is admin to the whole cluster).
   enable HOST [HOST...] --control
@@ -64,7 +65,8 @@ starts it, and keeps it running.
                               in config.yaml). A new cluster is hardened
                               (ADR-0001): restricted Pod Security, audit
                               logs, Secrets encrypted, seccomp by default,
-                              no Traefik or ServiceLB, controllers for
+                              no Traefik (Envoy Gateway instead, from
+                              uc kube sync), controllers for
                               system pods only, the ingress zone guarded.
                               A cluster keeps what it was founded with
       --no-connect            don't touch your kubeconfig
@@ -617,7 +619,8 @@ fn join_token(ctrl: &Target, ctrl_name: &str, worker: &str) -> Result<String> {
 }
 
 /// Label `node` with its zone, which only the admin can do, and taint an
-/// ingress node (again: it registered with the taint, this keeps it).
+/// ingress node (again: it registered with the taint, this keeps it). An
+/// ingress node is where ServiceLB answers; a node of another zone is not.
 fn place_in_zone(via: &Target, node: &str, zone: &str) -> Result<()> {
     let label = format!("{}={zone}", kube::ZONE_LABEL);
     kubectl(via, &["label", "node", node, &label, "--overwrite"])?;
@@ -626,6 +629,11 @@ fn place_in_zone(via: &Target, node: &str, zone: &str) -> Result<()> {
             via,
             &["taint", "node", node, kube::INGRESS_TAINT, "--overwrite"],
         )?;
+        let lb = format!("{}=true", kube::ENABLE_LB_LABEL);
+        kubectl(via, &["label", "node", node, &lb, "--overwrite"])?;
+    } else {
+        let lb = format!("{}-", kube::ENABLE_LB_LABEL);
+        kubectl(via, &["label", "node", node, &lb])?;
     }
     Ok(())
 }

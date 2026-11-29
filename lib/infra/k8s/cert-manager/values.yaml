@@ -2,6 +2,12 @@
 # Copyright (C) The Usecode Authors (see AUTHORS)
 crds:
   enabled: true
+# Certificates for the roles' Gateways (Envoy Gateway, the edge), and
+# HTTP-01 answers through an HTTPRoute.
+config:
+  apiVersion: controller.config.cert-manager.io/v1alpha1
+  kind: ControllerConfiguration
+  enableGatewayAPI: true
 resources:
   requests:
     cpu: 20m
