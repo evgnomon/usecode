@@ -17,10 +17,11 @@
 //! `TCPRoute`s that pass the bytes through to Stalwart, so TLS ends there
 //! and no mail key sits in the ingress zone. Envoy opens each connection
 //! with the PROXY protocol (v2), so Stalwart still sees the senders' real
-//! addresses for SPF, DMARC and its spam checks; [`uc mail
-//! configure`](crate::mail::configure) has Stalwart's mail listeners take it
-//! from the Envoys' pod networks ([`proxy_networks`]), and `mail/verify`
-//! tells when they don't yet. The mail name points at the edge, while
+//! addresses for SPF, DMARC and its spam checks. Stalwart's mail listeners
+//! take it from the Envoys' pod networks ([`proxy_networks`]): `mail/install`
+//! sets that right after the ports move (and whenever those networks
+//! change), [`uc mail configure`](crate::mail::configure) too, and
+//! `mail/verify` tells when they don't. The mail name points at the edge, while
 //! Stalwart sends from the worker it runs on, which keeps the reverse DNS
 //! and SPF. A NetworkPolicy keeps the namespace to the Envoys.
 //!
@@ -590,28 +591,126 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
     if s.edge {
         moved = release_lb(ctx, cluster, NAMESPACE, MAIL_SERVICE).await?;
     }
-    let outcome = moved.clone().and(apply(ctx, cluster, &manifest).await?);
-    if moved != Outcome::Ok && !ctx.check() {
-        ctx.note(
-            "the mail ports moved to the edge: run `uc mail configure` now, so Stalwart \
-             takes the Envoys' PROXY protocol and the mail name points at the edge; mail \
-             fails until then",
-        );
+    let moved = moved != Outcome::Ok;
+    let outcome = Outcome::changed(moved).and(apply(ctx, cluster, &manifest).await?);
+    if !ctx.check() && outcome != Outcome::Ok {
+        // The first start attaches a new volume.
+        let rollout = kubectl(ctx, cluster)
+            .args(["-n", NAMESPACE, "rollout", "status"])
+            .arg(format!("deployment/{NAME}"))
+            .arg("--timeout=600s")
+            .output()
+            .await;
+        if let Err(err) = rollout {
+            bail!("{err:#}\n\n{}", logs(ctx, cluster).await);
+        }
     }
-    if ctx.check() || outcome == Outcome::Ok {
+    if !s.edge {
         return Ok(outcome);
     }
-    // The first start attaches a new volume.
-    let rollout = kubectl(ctx, cluster)
-        .args(["-n", NAMESPACE, "rollout", "status"])
-        .arg(format!("deployment/{NAME}"))
-        .arg("--timeout=600s")
-        .output()
-        .await;
-    if let Err(err) = rollout {
-        bail!("{err:#}\n\n{}", logs(ctx, cluster).await);
+    let trusted = trust_proxies(ctx, cluster, moved).await?;
+    if moved && !ctx.check() {
+        ctx.note(
+            "the mail ports moved to the edge: run `uc mail configure` now, so the mail \
+             name points at the edge",
+        );
     }
-    Ok(outcome)
+    Ok(outcome.and(trusted))
+}
+
+/// Has Stalwart's mail listeners take the Envoys' PROXY protocol
+/// ([`proxy_networks`]), and restarts it for them. It runs after the mail
+/// ports moved to the edge, not before: until then ServiceLB may hand
+/// Stalwart connections from those very networks without the header.
+/// Moving them while Stalwart can't be asked fails the run, since mail
+/// fails until `uc mail configure` sets it.
+async fn trust_proxies(ctx: &Ctx, cluster: &Cluster, moved: bool) -> Result<Outcome> {
+    let ready = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "deployment", NAME])
+        .args(["-o", "jsonpath={.status.readyReplicas}"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if !ready.success() || matches!(ready.stdout.trim(), "" | "0") {
+        // Nothing to ask yet; `uc mail configure` sees to it once it runs.
+        return Ok(Outcome::Ok);
+    }
+    let want = proxy_networks(cluster);
+    if want.is_empty() {
+        ctx.note(
+            "the nodes the Envoys run on have no pod networks (spec.podCIDRs), so Stalwart \
+             can't be told to take their PROXY protocol",
+        );
+        return Ok(Outcome::Ok);
+    }
+    let connected = async {
+        let stalwart = Stalwart::admin(&cluster.context).await?;
+        let listeners = stalwart.get("x:NetworkListener").await?;
+        anyhow::Ok((stalwart, listeners))
+    }
+    .await;
+    let (stalwart, listeners) = match connected {
+        Ok(found) => found,
+        Err(err) if moved && !ctx.check() => bail!(
+            "the mail ports moved to the edge, but uc can't tell Stalwart to take the Envoys' \
+             PROXY protocol ({err:#}), so mail through the edge fails: run `uc mail configure`"
+        ),
+        Err(err) => {
+            ctx.note(&format!(
+                "can't ask Stalwart whether its mail listeners take the Envoys' PROXY \
+                 protocol ({err:#}); `uc mail configure` sees to it"
+            ));
+            return Ok(Outcome::Ok);
+        }
+    };
+    let trusted: serde_json::Map<String, Value> =
+        want.iter().map(|n| (n.clone(), json!(true))).collect();
+    let wrong: Vec<(&str, u16)> = listeners
+        .iter()
+        .filter_map(|l| {
+            let port = mail_port(l)?;
+            (listener_networks(l) != want).then(|| (l["id"].as_str().unwrap_or_default(), port))
+        })
+        .collect();
+    if wrong.is_empty() {
+        return Ok(Outcome::Ok);
+    }
+    ctx.log(&format!(
+        "Stalwart's listeners on {} take the PROXY protocol from {}",
+        wrong
+            .iter()
+            .map(|(_, p)| p.to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
+        want.join(", ")
+    ));
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    for (id, _) in &wrong {
+        stalwart
+            .update(
+                "x:NetworkListener",
+                id,
+                json!({"overrideProxyTrustedNetworks": trusted}),
+            )
+            .await?;
+    }
+    drop(stalwart);
+    // Stalwart reads its listeners when it starts.
+    for args in [
+        vec!["rollout", "restart"],
+        vec!["rollout", "status", "--timeout=300s"],
+    ] {
+        kubectl(ctx, cluster)
+            .args(["-n", NAMESPACE])
+            .args(args)
+            .arg(format!("deployment/{NAME}"))
+            .output()
+            .await?;
+    }
+    Ok(Outcome::Changed)
 }
 
 /// The tail of Stalwart's logs and the claim's events, for a failure
