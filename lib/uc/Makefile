@@ -2,7 +2,7 @@
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
 ROOT_DIR ?= $(abspath ../..)
-SOURCES := $(shell find src tests -type f) Cargo.toml $(ROOT_DIR)/Cargo.lock
+SOURCES := $(shell find src tests -type f) build.rs $(ROOT_DIR)/lib/version.rs Cargo.toml $(ROOT_DIR)/Cargo.lock
 include $(ROOT_DIR)/lib/profile.mk
 # build builds for the host, without --target, so uc shares target/$(PROFILE)
 # and its compiled dependencies with the other crates. deb and dist build the

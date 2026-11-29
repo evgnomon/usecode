@@ -127,7 +127,10 @@ impl Connection {
             started
         };
         if let Err(err) = started {
-            if err.to_string().contains("DHCP server socket: Address already in use") {
+            if err
+                .to_string()
+                .contains("DHCP server socket: Address already in use")
+            {
                 error!(
                     "UDP port 67 is taken. On WSL with networkingMode=mirrored, add \
                      'ignoredPorts=67' under [experimental] in %USERPROFILE%\\.wslconfig \

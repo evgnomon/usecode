@@ -22,7 +22,7 @@ use flags::FlagSet;
 use inventory::{Inventory, NewHost, Vault};
 use net::{join_host_port, parse_cidr};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("USECODE_VERSION");
 const SUMMARY: &str = "apply WireGuard mesh and port-forwarding config on this host";
 
 fn main() -> ExitCode {

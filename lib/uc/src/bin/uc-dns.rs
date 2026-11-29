@@ -15,7 +15,7 @@ use uc::kube;
 /// instances that share nothing, behind port 53 of every node. Every
 /// change here is made on each of them, so they answer the same.
 #[derive(Parser)]
-#[command(name = "uc dns", bin_name = "uc dns", version, after_help = EXAMPLES)]
+#[command(name = "uc dns", bin_name = "uc dns", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// The kubeconfig context [default: the current one].
     #[arg(long, value_name = "NAME", env = "UC_KUBE_CONTEXT", global = true)]

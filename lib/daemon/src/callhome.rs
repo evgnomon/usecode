@@ -145,7 +145,7 @@ impl Facts {
         Ok(Facts {
             name,
             machine_id: hashed_machine_id(&machine_id),
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: env!("USECODE_VERSION").to_string(),
             arch: std::env::consts::ARCH.to_string(),
             os: fs::read_to_string("/etc/os-release")
                 .map(|body| os_name(&body))
@@ -190,7 +190,7 @@ pub fn client() -> Result<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
-        .user_agent(concat!("usecoded/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("usecoded/", env!("USECODE_VERSION")))
         .build()
         .ctx("make an HTTP client")
 }
@@ -300,7 +300,7 @@ pub fn heartbeat(
 ) -> Result<Answer<u64>> {
     let client = client()?;
     let mut body = json!({
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": env!("USECODE_VERSION"),
         "uptime_seconds": uptime(),
         "modules": modules,
     });
@@ -385,7 +385,7 @@ mod tests {
         let facts = Facts {
             name: "e2e".into(),
             machine_id: hashed_machine_id("e2e"),
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: env!("USECODE_VERSION").into(),
             arch: std::env::consts::ARCH.into(),
             os: "test".into(),
         };

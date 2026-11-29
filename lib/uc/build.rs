@@ -8,7 +8,11 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+#[path = "../version.rs"]
+mod version;
+
 fn main() {
+    version::emit();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("roles");
     let mut files = Vec::new();
     walk(&root, &root, &mut files);

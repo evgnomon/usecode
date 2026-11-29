@@ -113,7 +113,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         "--version" | "-v" => {
-            println!("uc {}", env!("CARGO_PKG_VERSION"));
+            println!("uc {}", env!("USECODE_VERSION"));
             return ExitCode::SUCCESS;
         }
         arg if arg.starts_with('-') => {

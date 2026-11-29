@@ -15,7 +15,7 @@ const SUMMARY: &str = "push container images to the registry behind the bastion"
 /// Opens an SSH tunnel to the registry through the bastion, logs in, then
 /// tags each image under the registry and pushes it.
 #[derive(Parser)]
-#[command(name = "uc image push", bin_name = "uc image push", version)]
+#[command(name = "uc image push", bin_name = "uc image push", version = env!("USECODE_VERSION"))]
 struct Cli {
     #[command(flatten)]
     config: Config,

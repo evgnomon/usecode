@@ -108,7 +108,7 @@ pub fn run() -> Result<()> {
     let mut modules = modules();
     eprintln!(
         "usecoded {} running: {}",
-        env!("CARGO_PKG_VERSION"),
+        env!("USECODE_VERSION"),
         modules
             .iter()
             .map(|m| m.name())

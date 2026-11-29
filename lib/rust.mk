@@ -12,7 +12,7 @@
 
 ROOT_DIR ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 include $(ROOT_DIR)/lib/profile.mk
-SOURCES := $(shell find src -type f) Cargo.toml $(ROOT_DIR)/Cargo.lock $(EXTRA_SOURCES)
+SOURCES := $(shell find src -type f) $(wildcard build.rs) $(ROOT_DIR)/lib/version.rs Cargo.toml $(ROOT_DIR)/Cargo.lock $(EXTRA_SOURCES)
 BIN ?= $(NAME)
 EXTRA_BINS ?=
 BINS := $(BIN) $(EXTRA_BINS)

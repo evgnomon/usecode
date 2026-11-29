@@ -15,7 +15,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::SystemTime;
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("USECODE_VERSION");
 const SCRIPT_WARNING: &str =
     "# if you can read this, you didn't launch try from its shell function. run: uc try --help";
 

@@ -55,7 +55,7 @@ fn run(args: &[String]) -> Result<()> {
             Ok(())
         }
         ["version" | "-v" | "--version"] => {
-            println!("usecoded {}", env!("CARGO_PKG_VERSION"));
+            println!("usecoded {}", env!("USECODE_VERSION"));
             Ok(())
         }
         ["help" | "-h" | "--help"] | [] => {

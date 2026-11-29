@@ -403,7 +403,7 @@ fn connect(state: &State) -> Result<std::result::Result<Socket, String>> {
     headers.insert("authorization", auth.parse().ctx("host secret")?);
     headers.insert(
         "user-agent",
-        concat!("usecoded/", env!("CARGO_PKG_VERSION"))
+        concat!("usecoded/", env!("USECODE_VERSION"))
             .parse()
             .ctx("user agent")?,
     );
@@ -748,7 +748,7 @@ mod tests {
         let facts = Facts {
             name: "relay-e2e".into(),
             machine_id: "relay-e2e".into(),
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: env!("USECODE_VERSION").into(),
             arch: std::env::consts::ARCH.into(),
             os: "test".into(),
         };

@@ -16,7 +16,7 @@ pub mod vm;
 pub mod wyhash;
 
 /// Version information
-pub const VERSION: &str = "0.7.0";
+pub const VERSION: &str = env!("USECODE_VERSION");
 
 // Re-export commonly used types and functions
 pub use config::Config;

@@ -24,7 +24,7 @@ use uc::workspace::{self as ws, NAMESPACE, PULL_SECRET, Spec};
 /// VS Code. It only needs kubectl to reach the cluster: SSH goes through
 /// kubectl port-forward, nothing is exposed.
 #[derive(Parser)]
-#[command(name = "uc workspace", bin_name = "uc workspace", version, after_help = EXAMPLES)]
+#[command(name = "uc workspace", bin_name = "uc workspace", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// The kubeconfig context [default: the current one].
     #[arg(long, value_name = "NAME", env = "UC_KUBE_CONTEXT", global = true)]

@@ -16,7 +16,7 @@ use uc::mail::inbox::Config;
 /// --edit) and it opens in $EDITOR, then asks before sending. It goes out
 /// over the SMTP server of the account in ~/.config/usecode/mail.yaml.
 #[derive(Parser)]
-#[command(name = "uc mail send", bin_name = "uc mail send", version, after_help = EXAMPLES)]
+#[command(name = "uc mail send", bin_name = "uc mail send", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// To these, the same as --to.
     #[arg(value_name = "ADDRESS")]

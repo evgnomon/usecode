@@ -18,7 +18,7 @@ use crate::config::CFG;
 /// directory upwards); PGHOST, PGPORT, PGUSER, PGPASSWORD and PGDATABASE
 /// override them. With no subcommand, SQL piped on stdin is executed.
 #[derive(Parser)]
-#[command(name = "uc-db-pg", version)]
+#[command(name = "uc-db-pg", version = env!("USECODE_VERSION"))]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,

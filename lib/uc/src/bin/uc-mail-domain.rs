@@ -15,7 +15,7 @@ use uc::mail::manage;
 /// A new domain gets its DKIM keys from Stalwart; `uc mail configure`
 /// then puts them, and the rest of the DNS mail needs, in place.
 #[derive(Parser)]
-#[command(name = "uc mail domain", bin_name = "uc mail domain", version, after_help = EXAMPLES)]
+#[command(name = "uc mail domain", bin_name = "uc mail domain", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// The kubeconfig context [default: the current one].
     #[arg(long, value_name = "NAME", env = "UC_KUBE_CONTEXT", global = true)]

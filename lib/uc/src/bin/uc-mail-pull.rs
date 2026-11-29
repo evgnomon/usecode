@@ -15,7 +15,7 @@ use uc::mail::inbox;
 /// per message. Each pull only fetches what came since the last one, and
 /// leaves the mail on the server as it was, unread stays unread.
 #[derive(Parser)]
-#[command(name = "uc mail pull", bin_name = "uc mail pull", version, after_help = EXAMPLES)]
+#[command(name = "uc mail pull", bin_name = "uc mail pull", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// Only these accounts [default: all of them].
     #[arg(value_name = "ACCOUNT")]

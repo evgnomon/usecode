@@ -25,7 +25,7 @@ const SUMMARY: &str = "switch this machine's profile, creating it if needed";
 /// fullname and useremail, and secret stores of its own in secrets/PATH.
 /// Without a name, prints the profiles, the active one marked.
 #[derive(Parser)]
-#[command(name = "uc profile", bin_name = "uc profile", version)]
+#[command(name = "uc profile", bin_name = "uc profile", version = env!("USECODE_VERSION"))]
 struct Cli {
     /// The profile to switch to, e.g. `laptop-wsl` or `laptop-wsl/dark`.
     #[arg(conflicts_with = "off")]

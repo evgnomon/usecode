@@ -660,7 +660,7 @@ impl UsecodeServer {
 impl ServerHandler for UsecodeServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
-            Implementation::new("usecode agent", env!("CARGO_PKG_VERSION")),
+            Implementation::new("usecode agent", env!("USECODE_VERSION")),
         )
     }
 }

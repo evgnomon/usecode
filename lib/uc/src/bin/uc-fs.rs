@@ -16,7 +16,7 @@ use uc::kube;
 /// cluster, finding its name and keys there, or to any S3 endpoint given
 /// with UC_FS_ENDPOINT, UC_FS_ACCESS_KEY and UC_FS_SECRET_KEY.
 #[derive(Parser)]
-#[command(name = "uc fs", bin_name = "uc fs", version, after_help = EXAMPLES)]
+#[command(name = "uc fs", bin_name = "uc fs", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// The kubeconfig context [default: the current one].
     #[arg(long, value_name = "NAME", env = "UC_KUBE_CONTEXT", global = true)]

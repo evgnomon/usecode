@@ -213,7 +213,10 @@ mod tests {
             usage_of(usage, "  enable "),
             "  enable HOST --to C\n      --version V   a release\n  enable HOST --control\n"
         );
-        assert_eq!(usage_of(usage, "  disable "), "  disable HOST\n      --purge\n");
+        assert_eq!(
+            usage_of(usage, "  disable "),
+            "  disable HOST\n      --purge\n"
+        );
         assert_eq!(usage_of(usage, "  nope "), "");
     }
 

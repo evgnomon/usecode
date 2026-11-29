@@ -23,7 +23,7 @@ use serde_json::json;
 use crate::client::Signer;
 
 #[derive(Parser)]
-#[command(name = "uc-secret-server", version, verbatim_doc_comment)]
+#[command(name = "uc-secret-server", version = env!("USECODE_VERSION"), verbatim_doc_comment)]
 /// Secret manager – SSH pubkey auth + vault-style encrypted storage.
 ///
 /// Secrets live in /var/secrets/<tenant>/<resource_group>/secrets/<name>.
