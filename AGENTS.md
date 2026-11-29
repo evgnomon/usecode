@@ -40,5 +40,11 @@ General rules for working in the usecode project.
 * `origin` is https://git.usecode.dev/usecode/usecode.git; GitHub is the `github` remote. For now `origin` has both as push URLs, so `git push` goes to both: keep it that way until told otherwise.
 * Build and install after git pull, and before `git push` (see above).
 
+# Issues
+* Issues go on git.usecode.dev, not GitHub: `fj -H git.usecode.dev issue create -R origin "TITLE" --body-file FILE`.
+* Every new issue is linked to the usecode.dev project, https://git.usecode.dev/usecode/-/projects/2.
+* Keep issues small enough to close in one session, so they close often. When an issue (or what's left of it) won't be done in this session, split it: put each part that's left in an issue of its own.
+  * Each new issue starts with a link back to where it came from ("Part 2 of #3"), names related issues (#N), and carries over the context it needs.
+
 # Working directory
 * Note the directory you received the prompt in. When the task is done, `cd` back to it, so the user isn't left in the last directory you switched to.
