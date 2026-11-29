@@ -212,7 +212,12 @@ impl Placement {
     /// (default: the location with the most workers after that one).
     pub fn new(layout: &Layout, metrics: Option<&str>, logs: Option<&str>) -> Placement {
         let mut p = Placement::default();
-        for n in layout.nodes.iter().filter(|n| !n.robot && !n.control_plane) {
+        // Not the ingress zone, which runs the Envoys alone.
+        for n in layout
+            .nodes
+            .iter()
+            .filter(|n| !n.robot && !n.control_plane && !n.ingress)
+        {
             if let Some(loc) = &n.location {
                 p.workers
                     .entry(loc.clone())
@@ -1295,6 +1300,7 @@ mod tests {
             robot: false,
             needs_label: false,
             taints: Vec::new(),
+            ingress: false,
         };
         let mut nodes = vec![node("cp1", "fsn1", true)];
         nodes.extend(workers.iter().map(|(n, l)| node(n, l, false)));

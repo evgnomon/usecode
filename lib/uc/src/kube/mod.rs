@@ -87,6 +87,29 @@ pub async fn apply(ctx: &Ctx, cluster: &Cluster, manifest: &str) -> Result<Outco
     ))
 }
 
+/// A pod's securityContext under Pod Security `restricted`, which a
+/// hardened cluster enforces: it runs as `uid` (by number, which
+/// runAsNonRoot can check) and its volumes are made writable for it.
+pub fn restricted_pod(uid: u32) -> Value {
+    serde_json::json!({
+        "runAsNonRoot": true,
+        "runAsUser": uid,
+        "runAsGroup": uid,
+        "fsGroup": uid,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    })
+}
+
+/// A container's securityContext under Pod Security `restricted`: no
+/// capabilities, and no way to gain any. Ports below 1024 still open:
+/// containerd lets pods bind them unprivileged.
+pub fn restricted_container() -> Value {
+    serde_json::json!({
+        "allowPrivilegeEscalation": false,
+        "capabilities": {"drop": ["ALL"]},
+    })
+}
+
 /// Read-only kubectl that returns its stdout as JSON.
 pub async fn get_json(ctx: &Ctx, cluster: &Cluster, args: &[&str]) -> Result<serde_json::Value> {
     let out = kubectl(ctx, cluster)

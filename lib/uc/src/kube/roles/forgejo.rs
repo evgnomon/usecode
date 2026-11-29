@@ -653,7 +653,8 @@ pub(super) async fn volume_workers(
     let usable = cluster
         .nodes
         .iter()
-        .filter(|n| !n.control_plane && n.label(PROVIDER_KEY) == Some(PROVIDER))
+        // The ingress zone runs the Envoys alone.
+        .filter(|n| !n.control_plane && !n.ingress() && n.label(PROVIDER_KEY) == Some(PROVIDER))
         .filter(|n| match &class_location {
             Some(loc) => worker_location(n) == Some(loc.as_str()),
             None => true,

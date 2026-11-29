@@ -572,6 +572,7 @@ pub async fn run(opts: Options) -> Result<bool> {
             n.name == running_on
                 || (opts.pinned.is_none()
                     && !n.control_plane
+                    && !n.ingress()
                     && n.label(PROVIDER_KEY) == Some(PROVIDER)
                     && n.label(LOCATION_LABEL).is_some()
                     && n.label(LOCATION_LABEL) == node.label(LOCATION_LABEL))

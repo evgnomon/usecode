@@ -55,7 +55,7 @@ use crate::kube::cluster::{CONTROL_PLANE, Cluster};
 use crate::kube::roles::envoy_gateway::{self, Passthrough, Port, release_lb};
 use crate::kube::roles::forgejo::bytes;
 use crate::kube::roles::hcloud_csi::{self, GENERIC_CLASS, Layout, PROVIDER, PROVIDER_KEY};
-use crate::kube::{apply, get_json, kubectl, var};
+use crate::kube::{apply, get_json, kubectl, restricted_container, restricted_pod, var};
 use crate::password::{self, Charset};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -136,7 +136,12 @@ impl Settings {
     /// Spreads the volumes over the locations with Hetzner Cloud workers,
     /// the busiest first, unless `asked` names them.
     fn place(&mut self, layout: &Layout, asked: &[String]) {
-        for n in layout.nodes.iter().filter(|n| !n.robot && !n.control_plane) {
+        // Not the ingress zone, which runs the Envoys alone.
+        for n in layout
+            .nodes
+            .iter()
+            .filter(|n| !n.robot && !n.control_plane && !n.ingress)
+        {
             if let Some(loc) = &n.location {
                 self.workers
                     .entry(loc.clone())
@@ -271,16 +276,18 @@ impl Settings {
                     "metadata": {"labels": labels, "annotations": {CONFIG_ANNOTATION: config}},
                     "spec": {
                         "affinity": affinity,
-                        "securityContext": {"fsGroup": UID},
+                        "securityContext": restricted_pod(UID),
                         "initContainers": [{
                             "name": "schema",
                             "image": self.image,
+                            "securityContext": restricted_container(),
                             "command": ["sh", "-c", init],
                             "volumeMounts": [data],
                         }],
                         "containers": [{
                             "name": APP,
                             "image": self.image,
+                            "securityContext": restricted_container(),
                             "env": [{
                                 "name": "PDNS_AUTH_API_KEY",
                                 "valueFrom": {"secretKeyRef": {"name": API_SECRET, "key": "api-key"}},
@@ -749,6 +756,7 @@ mod tests {
             robot: false,
             needs_label: false,
             taints: Vec::new(),
+            ingress: false,
         }
     }
 

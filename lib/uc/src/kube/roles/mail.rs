@@ -69,7 +69,7 @@ use crate::kube::roles::envoy_gateway::{
 };
 use crate::kube::roles::forgejo::{bytes, volume_workers};
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
-use crate::kube::{apply, get_json, kubectl, unset, var};
+use crate::kube::{apply, get_json, kubectl, restricted_container, restricted_pod, unset, var};
 use crate::mail::stalwart::Stalwart;
 use crate::password::{self, Charset};
 use anyhow::{Result, bail};
@@ -233,10 +233,11 @@ impl Settings {
                         "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
                             "nodeSelectorTerms": [{"matchExpressions": placement}]
                         }}},
-                        "securityContext": {"fsGroup": UID},
+                        "securityContext": restricted_pod(UID),
                         "containers": [{
                             "name": NAME,
                             "image": format!("{IMAGE}:{}", self.version),
+                            "securityContext": restricted_container(),
                             "ports": ports,
                             "env": env,
                             "volumeMounts": [

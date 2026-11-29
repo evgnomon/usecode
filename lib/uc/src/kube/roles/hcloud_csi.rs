@@ -105,6 +105,9 @@ pub struct HNode {
     /// The `hetzner-location` label is missing; the API knows it.
     pub needs_label: bool,
     pub taints: Vec<Taint>,
+    /// In the ingress zone, where only the edge's Envoys run: no volume
+    /// is ever used there.
+    pub ingress: bool,
 }
 
 /// The location plan, worked out before any task runs.
@@ -211,6 +214,7 @@ impl Layout {
                 source,
                 robot,
                 taints: n.taints.clone(),
+                ingress: n.ingress(),
             });
         }
 
