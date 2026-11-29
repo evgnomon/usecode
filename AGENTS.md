@@ -40,6 +40,7 @@ General rules for working in the usecode project.
 * Issues go on git.usecode.dev, never GitHub: `fj -H git.usecode.dev issue create -r usecode/usecode --no-template "<title>" --body-file <file>`. The repository there is `usecode/usecode`.
 * `origin` is https://git.usecode.dev/usecode/usecode.git; GitHub is the `github` remote. For now `origin` has both as push URLs, so `git push` goes to both: keep it that way until told otherwise.
 * Build and install after git pull, and before `git push` (see above).
+* Unless I say otherwise, a finished task ends with a commit and a `git push`, and the issue it was for is updated: closed when it's done (a `Fixes #N` line in the commit closes it on push; check it did), or a comment saying what's done and what's left.
 
 # Issues
 * Issues go on git.usecode.dev, not GitHub: `fj -H git.usecode.dev issue create -R origin "TITLE" --body-file FILE`.
