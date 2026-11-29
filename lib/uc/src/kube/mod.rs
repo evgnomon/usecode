@@ -54,17 +54,28 @@ pub fn helm(ctx: &Ctx, cluster: &Cluster) -> Cmd {
 }
 
 /// `kubectl apply` of `manifest`, a change only when kubectl changed
-/// something. Under `--check`, `kubectl diff` tells whether it would.
+/// something. `kubectl diff` tells first whether it would, and under
+/// `--check` that is all: apply alone says "configured" for every custom
+/// resource with a list the API server fills defaults into (a Gateway's
+/// listeners, a route's rules), even when nothing changes.
 pub async fn apply(ctx: &Ctx, cluster: &Cluster, manifest: &str) -> Result<Outcome> {
+    let diff = kubectl(ctx, cluster)
+        .args(["diff", "-f", "-"])
+        .stdin(manifest)
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
     if ctx.check() {
-        let diff = kubectl(ctx, cluster)
-            .args(["diff", "-f", "-"])
-            .stdin(manifest)
-            .ok_codes(&[0, 1])
-            .read_only()
-            .output()
-            .await?;
+        if diff.code > 1 {
+            bail!("kubectl diff failed: {}", diff.stderr.trim());
+        }
         return Ok(Outcome::changed(diff.code == 1));
+    }
+    // Something kubectl diff can't show (a kind it doesn't know yet) still
+    // goes to apply, which says what is wrong.
+    if diff.code == 0 {
+        return Ok(Outcome::Ok);
     }
     let out = kubectl(ctx, cluster)
         .args(["apply", "-f", "-"])

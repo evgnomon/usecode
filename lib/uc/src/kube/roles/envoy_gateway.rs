@@ -580,13 +580,36 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
     }
 
     let selector = format!("{OWNING_CLASS}={CLASS}");
-    let pods = get_json(
-        ctx,
-        cluster,
-        &["-n", NAMESPACE, "get", "pods", "-l", &selector],
-    )
-    .await?;
-    let pods = pods["items"].as_array().cloned().unwrap_or_default();
+    // The controller makes the Envoys a little after the class is accepted.
+    let mut pods = Vec::new();
+    for _ in 0..30 {
+        let got = get_json(
+            ctx,
+            cluster,
+            &["-n", NAMESPACE, "get", "pods", "-l", &selector],
+        )
+        .await?;
+        pods = got["items"].as_array().cloned().unwrap_or_default();
+        if !pods.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    }
+    if !pods.is_empty() {
+        let ready = kubectl(ctx, cluster)
+            .args(["-n", NAMESPACE, "wait", "pod", "-l", &selector])
+            .args(["--for=condition=Ready", "--timeout=300s"])
+            .any_code()
+            .read_only()
+            .output()
+            .await?;
+        if !ready.success() {
+            problems.push(format!(
+                "the Envoys are not ready: {}",
+                ready.combined().trim()
+            ));
+        }
+    }
     if pods.is_empty() {
         problems.push(format!("no Envoy runs yet (pods with {selector})"));
     }

@@ -318,10 +318,6 @@ impl Settings {
                 ]}],
                 "tls": [{"secretName": TLS_SECRET, "hosts": [host]}],
             });
-            values["extraDeploy"]
-                .as_array_mut()
-                .expect("extraDeploy is a list")
-                .push(traefik_redirect(NAMESPACE));
         } else {
             values["ingress"] = json!({"enabled": false});
         }
@@ -952,7 +948,7 @@ async fn install(
             .await?;
         let got: Value = serde_json::from_str(&got.stdout)?;
         if got == values {
-            return Ok(Outcome::Ok);
+            return traefik_middleware(ctx, cluster).await;
         }
     }
     if ctx.check() {
@@ -982,7 +978,19 @@ async fn install(
     if let Err(err) = installed {
         bail!("{err:#}\n\n{}", logs(ctx, cluster).await);
     }
+    traefik_middleware(ctx, cluster).await?;
     Ok(Outcome::Changed)
+}
+
+/// The redirect the chart's Ingress names, while Traefik runs. Not in the
+/// chart's extraDeploy: once Traefik is off its CRD is gone, and helm can't
+/// upgrade a release whose last manifest has a kind the cluster doesn't know.
+async fn traefik_middleware(ctx: &Ctx, cluster: &Cluster) -> Result<Outcome> {
+    if !cluster.traefik() {
+        return Ok(Outcome::Ok);
+    }
+    let list = json!({"apiVersion": "v1", "kind": "List", "items": [traefik_redirect(NAMESPACE)]});
+    apply(ctx, cluster, &list.to_string()).await
 }
 
 /// The bytes in a Kubernetes quantity like `10Gi`, `20G` or `512Mi`.
