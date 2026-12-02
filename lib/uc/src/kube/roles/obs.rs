@@ -1391,6 +1391,7 @@ mod tests {
             source: hcloud_csi::Source::Label,
             robot: false,
             needs_label: false,
+            needs_provider: false,
             taints: Vec::new(),
             ingress: false,
         };

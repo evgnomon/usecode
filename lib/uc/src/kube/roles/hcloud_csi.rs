@@ -5,8 +5,12 @@
 //! the official CSI driver (the `hcloud/hcloud-csi` chart).
 //!
 //! The driver only runs on nodes labeled `provider=hetzner`, so nodes from
-//! other providers can join the cluster without breaking it. Every Hetzner
-//! Cloud node takes volumes, control-plane nodes too.
+//! other providers can join the cluster without breaking it. A node without
+//! a `provider` label whose address is a server's of the Hetzner Cloud
+//! project gets the label (and its location), so a node made with
+//! `uc vm create --provider hetzner` needs nothing by hand. Every Hetzner
+//! Cloud node takes volumes, control-plane nodes too, but those in the
+//! ingress zone, where only the edge runs.
 //!
 //! A deployment only names one storage class, `hcloud-volumes`, and needs
 //! nothing else: the class keeps its volumes in the primary location, and
@@ -31,7 +35,7 @@ use crate::configure::ctx::Ctx;
 use crate::configure::engine::{Outcome, Plan, Task};
 use crate::configure::modules::copy;
 use crate::configure::vars::Vars;
-use crate::kube::cluster::{Cluster, DEFAULT_CLASS, Taint};
+use crate::kube::cluster::{Cluster, DEFAULT_CLASS, Node, Taint, ZONE_INGRESS, ZONE_LABEL};
 use crate::kube::{apply, files_dir, get_json, helm, helm_repo, kubectl, var};
 use crate::vm::{self, HetznerServer};
 use anyhow::{Result, anyhow, bail};
@@ -104,10 +108,33 @@ pub struct HNode {
     pub robot: bool,
     /// The `hetzner-location` label is missing; the API knows it.
     pub needs_label: bool,
+    /// It had no `provider` label; the API knows it as a server of the
+    /// project, so it gets `provider=hetzner`.
+    pub needs_provider: bool,
     pub taints: Vec<Taint>,
     /// In the ingress zone, where only the edge's Envoys run: no volume
     /// is ever used there.
     pub ingress: bool,
+}
+
+impl HNode {
+    /// Whether volumes can attach here and the driver's node plugin runs:
+    /// a server of the project, outside the ingress zone.
+    pub fn takes_volumes(&self) -> bool {
+        !self.robot && !self.ingress
+    }
+
+    /// The labels it still needs, as `key=value`.
+    fn missing_labels(&self) -> Vec<String> {
+        let mut labels = Vec::new();
+        if self.needs_provider {
+            labels.push(format!("{PROVIDER_KEY}={PROVIDER}"));
+        }
+        if let (true, Some(loc)) = (self.needs_label, &self.location) {
+            labels.push(format!("{LOCATION_LABEL}={loc}"));
+        }
+        labels
+    }
 }
 
 /// The location plan, worked out before any task runs.
@@ -143,33 +170,52 @@ impl Layout {
             settings,
             ..Layout::default()
         };
-        layout.others = cluster
-            .nodes
-            .iter()
-            .filter(|n| n.label(PROVIDER_KEY) != Some(PROVIDER))
-            .map(|n| n.name.clone())
-            .collect();
-        let hetzner: Vec<_> = cluster
-            .nodes
-            .iter()
-            .filter(|n| n.label(PROVIDER_KEY) == Some(PROVIDER))
-            .collect();
-
-        // The label is where a node's location lives; the API is only asked
-        // for the nodes that don't carry it yet, and they get it.
-        let dedicated = |n: &crate::kube::cluster::Node| {
+        // The labels are where a node's provider and location live; the API
+        // is only asked for the nodes that miss one, and they get it.
+        let dedicated = |n: &Node| {
             n.label(ROOT_SERVER_LABEL) == Some("true")
                 || n.label(PROVIDED_BY_LABEL) == Some("robot")
         };
-        let unlabeled = hetzner
-            .iter()
-            .any(|n| !dedicated(n) && n.label(LOCATION_LABEL).is_none());
-        let servers = if unlabeled { servers() } else { Ok(Vec::new()) };
+        let hetzner = |n: &Node| n.label(PROVIDER_KEY) == Some(PROVIDER);
+        // Nobody said where these run: they may be servers of the project.
+        let unsaid = |n: &Node| n.label(PROVIDER_KEY).is_none() && !dedicated(n);
+        let ask = cluster.nodes.iter().any(|n| {
+            unsaid(n) || (hetzner(n) && !dedicated(n) && n.label(LOCATION_LABEL).is_none())
+        });
+        let servers = if ask { servers() } else { Ok(Vec::new()) };
+        let by_address = |n: &Node| -> Option<&HetznerServer> {
+            servers
+                .as_ref()
+                .ok()?
+                .iter()
+                .find(|s| s.ipv4.as_ref().is_some_and(|ip| n.addresses.contains(ip)))
+        };
 
-        for n in hetzner {
-            let (location, source, robot) = match (n.label(LOCATION_LABEL), &servers) {
+        let mut unasked = Vec::new();
+        for n in &cluster.nodes {
+            // A node without a provider is a server of the project when one
+            // has its address. Not by name: a server of another provider
+            // can have the same name.
+            let found = match n.label(PROVIDER_KEY) {
+                Some(PROVIDER) => None,
+                None if !dedicated(n) => match by_address(n) {
+                    Some(s) => Some(s),
+                    None => {
+                        if servers.is_err() {
+                            unasked.push(n.name.as_str());
+                        }
+                        layout.others.push(n.name.clone());
+                        continue;
+                    }
+                },
+                _ => {
+                    layout.others.push(n.name.clone());
+                    continue;
+                }
+            };
+            let (location, source, robot) = match (n.label(LOCATION_LABEL), found, &servers) {
                 _ if dedicated(n) => (None, Source::Unknown, true),
-                (Some(l), _) => {
+                (Some(l), _, _) => {
                     if location(l).is_none() {
                         layout.problems.push(format!(
                             "{}: {LOCATION_LABEL}={l} is not a volume location ({}); \
@@ -182,9 +228,10 @@ impl Layout {
                     }
                     (location(l), Source::Label, false)
                 }
+                (None, Some(s), _) => (location(&s.location), Source::Api, false),
                 // Matched by name, else by address: the node may be named
                 // differently from its server.
-                (None, Ok(servers)) => match servers
+                (None, None, Ok(servers)) => match servers
                     .iter()
                     .find(|s| s.name == n.name)
                     .or_else(|| {
@@ -197,7 +244,7 @@ impl Layout {
                     Some(l) => (Some(l), Source::Api, false),
                     None => (None, Source::Unknown, true),
                 },
-                (None, Err(_)) => (None, Source::Unknown, false),
+                (None, None, Err(_)) => (None, Source::Unknown, false),
             };
             if robot {
                 layout.warnings.push(format!(
@@ -210,6 +257,7 @@ impl Layout {
                 name: n.name.clone(),
                 control_plane: n.control_plane,
                 needs_label: source == Source::Api,
+                needs_provider: found.is_some(),
                 location,
                 source,
                 robot,
@@ -232,9 +280,18 @@ impl Layout {
                 unknown.join(", ")
             ));
         }
+        if let (false, Err(why)) = (unasked.is_empty(), &servers) {
+            layout.warnings.push(format!(
+                "{} has no {PROVIDER_KEY} label and the Hetzner Cloud API can't be asked whether \
+                 it is a server of the project ({why}), so the driver stays off it. Set \
+                 HCLOUD_TOKEN, or label it yourself: kubectl label node NODE \
+                 {PROVIDER_KEY}={PROVIDER}",
+                unasked.join(", ")
+            ));
+        }
 
         for n in &layout.nodes {
-            if let (false, Some(loc)) = (n.robot, &n.location) {
+            if let (true, Some(loc)) = (n.takes_volumes(), &n.location) {
                 layout
                     .classes
                     .entry(loc.clone())
@@ -245,12 +302,14 @@ impl Layout {
 
         if layout.nodes.is_empty() {
             layout.problems.push(format!(
-                "no node is labeled {PROVIDER_KEY}={PROVIDER}, so the driver would run nowhere"
+                "no node is labeled {PROVIDER_KEY}={PROVIDER} or a server of the Hetzner Cloud \
+                 project, so the driver would run nowhere"
             ));
         } else if layout.classes.is_empty() && layout.problems.is_empty() {
-            layout
-                .problems
-                .push("no node is a Hetzner Cloud server, which volumes need".into());
+            layout.problems.push(
+                "no node outside the ingress zone is a Hetzner Cloud server, which volumes need"
+                    .into(),
+            );
         }
         for (loc, nodes) in &layout.classes {
             if nodes.len() < 2 {
@@ -321,7 +380,7 @@ impl Layout {
     /// Hetzner node; the controller only when no Hetzner node is untainted.
     fn tolerations(&self) -> (Vec<Value>, Vec<Value>) {
         let blocking = |t: &&Taint| t.effect == "NoSchedule" || t.effect == "NoExecute";
-        let nodes: Vec<&HNode> = self.nodes.iter().filter(|n| !n.robot).collect();
+        let nodes: Vec<&HNode> = self.nodes.iter().filter(|n| n.takes_volumes()).collect();
         let taints: BTreeSet<&Taint> = nodes
             .iter()
             .flat_map(|n| n.taints.iter().filter(blocking))
@@ -353,6 +412,8 @@ impl Layout {
                     {"key": ROOT_SERVER_LABEL, "operator": "NotIn", "values": ["true"]},
                     {"key": PROVIDED_BY_LABEL, "operator": "NotIn", "values": ["robot"]},
                     {"key": PROVIDER_KEY, "operator": "In", "values": [PROVIDER]},
+                    // The ingress zone runs the edge alone.
+                    {"key": ZONE_LABEL, "operator": "NotIn", "values": [ZONE_INGRESS]},
                 ]}]
             }}}
         });
@@ -414,8 +475,16 @@ impl Layout {
                 _ => "location unknown".into(),
             };
             let mut extra = Vec::new();
+            if n.needs_provider {
+                extra.push(format!(
+                    "a server of the project, gets {PROVIDER_KEY}={PROVIDER}"
+                ));
+            }
             if n.robot {
                 extra.push("not in the Hetzner Cloud project".to_string());
+            }
+            if n.ingress {
+                extra.push("ingress zone, no volumes".to_string());
             }
             if !n.taints.is_empty() {
                 let t: Vec<String> = n
@@ -569,29 +638,29 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<Arc
     );
 
     let c = cluster.clone();
-    let to_label: Vec<(String, String)> = layout
+    let to_label: Vec<(String, Vec<String>)> = layout
         .nodes
         .iter()
-        .filter(|n| n.needs_label)
-        .filter_map(|n| Some((n.name.clone(), n.location.clone()?)))
+        .map(|n| (n.name.clone(), n.missing_labels()))
+        .filter(|(_, labels)| !labels.is_empty())
         .collect();
     plan.add(
         Task::new(
-            "hcloud_csi/locations",
-            "Label nodes with their Hetzner location",
+            "hcloud_csi/labels",
+            "Label Hetzner Cloud nodes with the provider and their location",
         )
         .tags(&["storage"])
         .after(["hcloud_csi/report"])
         .when(
             !to_label.is_empty(),
-            "every node has its hetzner-location label",
+            "every Hetzner Cloud node has its provider and hetzner-location labels",
         )
         .run(move |ctx| async move {
             let mut outcome = Outcome::Ok;
-            for (node, loc) in to_label {
+            for (node, labels) in to_label {
                 let step = kubectl(&ctx, &c)
                     .args(["label", "node", &node])
-                    .arg(format!("{LOCATION_LABEL}={loc}"))
+                    .args(labels)
                     .run_step()
                     .await?;
                 outcome = outcome.and(step);
@@ -646,7 +715,7 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<Arc
         )
         .tags(&["storage"])
         .after([
-            "hcloud_csi/locations",
+            "hcloud_csi/labels",
             "hcloud_csi/token",
             "hcloud_csi/files",
             "hcloud_csi/repo",
@@ -901,7 +970,7 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, layout: &Layout) -> Result<Outcome
     let expected: BTreeSet<&str> = layout
         .nodes
         .iter()
-        .filter(|n| !n.robot)
+        .filter(|n| n.takes_volumes())
         .map(|n| n.name.as_str())
         .collect();
     let pods = get_json(
@@ -1363,6 +1432,85 @@ mod tests {
         assert!(by_name["ax"].robot, "not in the project");
     }
 
+    /// A node as `uc kube enable` joins it: no provider label.
+    fn bare(name: &str, address: &str) -> Node {
+        let mut n = node(name, false, &[]);
+        n.labels.remove(PROVIDER_KEY);
+        n.addresses = vec![address.into(), name.into()];
+        n
+    }
+
+    #[test]
+    fn servers_of_the_project_get_the_provider_label() {
+        let mut c = cluster(vec![
+            node("cp-1", true, &[(LOCATION_LABEL, "nbg1")]),
+            bare("worker-3", "5.6.7.8"),
+            // Another provider's server with the name of one of ours.
+            bare("worker-4", "10.9.8.7"),
+            node("digitalocean-1", false, &[]),
+        ]);
+        c.nodes[3]
+            .labels
+            .insert(PROVIDER_KEY.into(), "digitalocean".into());
+        let servers = vec![
+            server("worker-3", "fsn1", "5.6.7.8"),
+            server("worker-4", "fsn1", "1.1.1.1"),
+            server("digitalocean-1", "fsn1", "2.2.2.2"),
+        ];
+        let l = Layout::new(&c, Settings::default(), || Ok(servers));
+        assert!(l.problems.is_empty(), "{:?}", l.problems);
+        let w3 = l.nodes.iter().find(|n| n.name == "worker-3").unwrap();
+        assert!(w3.needs_provider && w3.needs_label);
+        assert_eq!(
+            w3.missing_labels(),
+            ["provider=hetzner", "hetzner-location=fsn1"]
+        );
+        assert_eq!(l.classes["fsn1"], ["worker-3"]);
+        assert_eq!(
+            l.others,
+            ["worker-4", "digitalocean-1"],
+            "not by name alone"
+        );
+        let cp = l.nodes.iter().find(|n| n.name == "cp-1").unwrap();
+        assert!(cp.missing_labels().is_empty());
+    }
+
+    #[test]
+    fn without_the_api_unlabeled_nodes_stay_off_with_a_warning() {
+        let c = cluster(vec![
+            node("cp-1", true, &[(LOCATION_LABEL, "nbg1")]),
+            bare("worker-3", "5.6.7.8"),
+        ]);
+        let l = Layout::new(&c, Settings::default(), no_api);
+        assert!(l.problems.is_empty(), "{:?}", l.problems);
+        assert_eq!(l.others, ["worker-3"]);
+        assert!(
+            l.warnings
+                .iter()
+                .any(|w| w.starts_with("worker-3 has no provider label"))
+        );
+    }
+
+    #[test]
+    fn the_ingress_zone_is_labeled_but_takes_no_volumes() {
+        let mut edge = bare("ingress-1", "5.6.7.8");
+        edge.labels.insert(ZONE_LABEL.into(), ZONE_INGRESS.into());
+        edge.taints.push(Taint {
+            key: "usecode.dev/zone".into(),
+            value: Some(ZONE_INGRESS.into()),
+            effect: "NoExecute".into(),
+        });
+        let c = cluster(vec![node("w-1", false, &[(LOCATION_LABEL, "fsn1")]), edge]);
+        let servers = vec![server("ingress-1", "hel1", "5.6.7.8")];
+        let l = Layout::new(&c, Settings::default(), || Ok(servers));
+        assert!(l.problems.is_empty(), "{:?}", l.problems);
+        let edge = l.nodes.iter().find(|n| n.name == "ingress-1").unwrap();
+        assert!(edge.needs_provider && !edge.takes_volumes());
+        assert_eq!(l.classes.keys().collect::<Vec<_>>(), ["fsn1"]);
+        let v = l.values();
+        assert!(v["node"].get("tolerations").is_none(), "{v}");
+    }
+
     #[test]
     fn control_plane_nodes_take_volumes() {
         let c = cluster(vec![node("cp-1", true, &[(LOCATION_LABEL, "fsn1")])]);
@@ -1400,7 +1548,7 @@ mod tests {
         assert_eq!(v["node"]["tolerations"][0]["value"], "db");
         let terms = &v["node"]["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
             ["nodeSelectorTerms"][0]["matchExpressions"];
-        assert_eq!(terms.as_array().unwrap().len(), 3);
+        assert_eq!(terms.as_array().unwrap().len(), 4);
         assert_eq!(v["storageClasses"], json!([]));
     }
 

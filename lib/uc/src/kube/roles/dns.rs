@@ -755,6 +755,7 @@ mod tests {
             source: Source::Label,
             robot: false,
             needs_label: false,
+            needs_provider: false,
             taints: Vec::new(),
             ingress: false,
         }
