@@ -53,6 +53,16 @@
 //! * `forgejo_oidc_namespace`: where the issuer reads its clients from, the
 //!   `oidc-clients` secret (default: `console`, on the same cluster).
 //! * `forgejo_name`: the site's name in titles and mails (default: `usecode`).
+//! * `forgejo_mail_from`: the mail account notifications go out from, e.g.
+//!   `git@example.com` (default: `git@<forgejo_dns_zone>`; empty turns mail
+//!   off). Forgejo logs in to it with the password from `FORGEJO_SMTP_PASSWORD`
+//!   in the environment of a run, kept in forgejo/forgejo-smtp; until that is
+//!   there, no mail goes out. Make the account with
+//!   `uc mail account add git@example.com --random`.
+//! * `forgejo_smtp_host`: the server it sends through (default: `mail_host`,
+//!   else `mail.<forgejo_dns_zone>`).
+//! * `forgejo_smtp_port`: 465 for TLS from the first byte, else STARTTLS
+//!   (default: 465).
 //!
 //! It wears usecode's colours: the console's icon is the logo and favicon
 //! (from the `forgejo-brand` ConfigMap, over Forgejo's own in
@@ -125,6 +135,11 @@ const ICON_SVG: &str = include_str!("../../../../console/public/icon.svg");
 const ICON_192: &[u8] = include_bytes!("../../../../console/public/icon-192.png");
 const ICON_512: &[u8] = include_bytes!("../../../../console/public/icon-512.png");
 const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../../../../console/public/apple-touch-icon.png");
+/// The password of the mail account notifications go out from, its key,
+/// and the environment variable a run takes it from.
+const SMTP_SECRET: &str = "forgejo-smtp";
+const SMTP_KEY: &str = "password";
+const SMTP_PASSWORD: &str = "FORGEJO_SMTP_PASSWORD";
 
 /// The ConfigMap Forgejo takes its logo and favicons from: the SVG for the
 /// header and browsers, PNGs where an SVG won't do (link previews, mails,
@@ -171,6 +186,12 @@ pub struct Settings {
     pub oidc_namespace: String,
     /// The site's name (`APP_NAME`).
     pub name: String,
+    /// The mail account notifications go out from; none turns mail off.
+    pub mail_from: Option<String>,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    /// `FORGEJO_SMTP_PASSWORD` from this run's environment.
+    pub smtp_password: Option<String>,
 }
 
 impl Settings {
@@ -222,11 +243,22 @@ impl Settings {
             version: var(vars, "forgejo_version")?.unwrap_or_else(|| CHART_VERSION.into()),
             traefik: false,
             dns_target,
-            dns_zone,
             oidc,
             oidc_namespace: var(vars, "forgejo_oidc_namespace")?
                 .unwrap_or_else(|| CONSOLE_NAMESPACE.into()),
             name: var(vars, "forgejo_name")?.unwrap_or_else(|| "usecode".into()),
+            mail_from: match var::<String>(vars, "forgejo_mail_from")? {
+                Some(from) => Some(from.trim().to_lowercase()).filter(|f| !f.is_empty()),
+                None => Some(format!("git@{dns_zone}")),
+            },
+            smtp_host: name(var(vars, "forgejo_smtp_host")?)
+                .or(name(var(vars, "mail_host")?))
+                .unwrap_or_else(|| format!("mail.{dns_zone}")),
+            smtp_port: var(vars, "forgejo_smtp_port")?.unwrap_or(465),
+            smtp_password: std::env::var(SMTP_PASSWORD)
+                .ok()
+                .filter(|p| !p.trim().is_empty()),
+            dns_zone,
         })
     }
 
@@ -234,6 +266,21 @@ impl Settings {
     pub fn callback(&self) -> String {
         let host = self.host.as_deref().unwrap_or_default();
         format!("https://{host}/user/oauth2/{OIDC_SOURCE}/callback")
+    }
+
+    /// The `[mailer]` section: off without `mail_from`.
+    pub fn mailer(&self) -> Value {
+        let Some(from) = &self.mail_from else {
+            return json!({"ENABLED": false});
+        };
+        json!({
+            "ENABLED": true,
+            "PROTOCOL": if self.smtp_port == 465 { "smtps" } else { "smtp" },
+            "SMTP_ADDR": self.smtp_host,
+            "SMTP_PORT": self.smtp_port,
+            "USER": from,
+            "FROM": format!("{} <{from}>", self.name),
+        })
     }
 
     /// Where the web UI answers on the edge.
@@ -303,6 +350,7 @@ impl Settings {
                     "openid": {"ENABLE_OPENID_SIGNIN": false, "ENABLE_OPENID_SIGNUP": false},
                     // No "Powered by Forgejo" and no version in the footer.
                     "other": {"SHOW_FOOTER_POWERED_BY": false, "SHOW_FOOTER_VERSION": false},
+                    "mailer": self.mailer(),
                 },
             },
             // The Gateway and its routes, next to the chart's own objects.
@@ -348,6 +396,16 @@ impl Settings {
             };
             values["service"] = json!({"ssh": {"type": kind, "port": port}});
         }
+        if self.mail_from.is_some() {
+            // The password from forgejo-smtp, into app.ini without being in
+            // the values; without the secret, Forgejo starts all the same.
+            values["gitea"]["additionalConfigFromEnvs"] = json!([{
+                "name": "FORGEJO__MAILER__PASSWD",
+                "valueFrom": {"secretKeyRef": {
+                    "name": SMTP_SECRET, "key": SMTP_KEY, "optional": true,
+                }},
+            }]);
+        }
         if let Some(issuer) = &self.oidc {
             let gitea = &mut values["gitea"];
             // No local admin: the site admin is an account from the issuer.
@@ -380,6 +438,9 @@ impl Settings {
                 "OPENID_CONNECT_SCOPES": "email profile",
             });
         }
+        // Mail watchers about issues, pull requests and comments.
+        values["gitea"]["config"]["service"]["ENABLE_NOTIFY_MAIL"] =
+            json!(self.mail_from.is_some());
         values
     }
 }
@@ -533,6 +594,21 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
     let (c, s) = (cluster.clone(), settings.clone());
     plan.add(
         Task::new(
+            "forgejo/smtp",
+            "Keep the password of the mail account notifications go out from in forgejo/forgejo-smtp",
+        )
+        .tags(&["git"])
+        .after(["forgejo/install"])
+        .when(
+            settings.mail_from.is_some() && settings.smtp_password.is_some(),
+            "FORGEJO_SMTP_PASSWORD is not set; the mail password stays as it is",
+        )
+        .run(move |ctx| async move { smtp(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
             "forgejo/site-admin",
             "Make forgejo_admin's account from the issuer the site admin",
         )
@@ -577,6 +653,27 @@ async fn report(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
         Some(port) => format!("git over SSH: ssh://git@{host}:{port}/<owner>/<repo>.git"),
         None => "git over SSH is off; set forgejo_ssh_port to turn it on".into(),
     });
+
+    match &s.mail_from {
+        None => ctx.note("mail is off: no notifications (set forgejo_mail_from)"),
+        Some(from) => {
+            let have = s.smtp_password.is_some()
+                || secret_field(cluster, NAMESPACE, SMTP_SECRET, SMTP_KEY)
+                    .await
+                    .is_some();
+            ctx.note(&if have {
+                format!(
+                    "mails go out from {from} through {}:{}",
+                    s.smtp_host, s.smtp_port
+                )
+            } else {
+                format!(
+                    "no mail goes out until {NAMESPACE}/{SMTP_SECRET} has the password of {from}: \
+                     run again with {SMTP_PASSWORD}"
+                )
+            });
+        }
+    }
 
     let mut problems = Vec::new();
     let class_known = cluster.storage_classes.iter().any(|c| c.name == s.class);
@@ -822,6 +919,53 @@ async fn admin(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
         .stdin(secret.to_string())
         .output()
         .await?;
+    Ok(Outcome::Changed)
+}
+
+/// Keeps the mail password of this run in forgejo/forgejo-smtp, and
+/// restarts Forgejo when it changed, so app.ini gets it.
+async fn smtp(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let Some(password) = &s.smtp_password else {
+        return Ok(Outcome::Ok);
+    };
+    if secret_field(cluster, NAMESPACE, SMTP_SECRET, SMTP_KEY)
+        .await
+        .as_ref()
+        == Some(password)
+    {
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let secret = json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": SMTP_SECRET, "namespace": NAMESPACE},
+        "stringData": {SMTP_KEY: password},
+    });
+    // `create` or `replace`, never `apply`, which would keep a copy of the
+    // password in the last-applied annotation.
+    let found = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "secret", SMTP_SECRET, "-o", "name"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    let verb = if found.success() { "replace" } else { "create" };
+    kubectl(ctx, cluster)
+        .args([verb, "-f", "-"])
+        .stdin(secret.to_string())
+        .output()
+        .await?;
+    kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "rollout", "restart", "deployment", RELEASE])
+        .output()
+        .await?;
+    ctx.log(&format!(
+        "{NAMESPACE}/{SMTP_SECRET} has the password of {}; Forgejo restarts with it",
+        s.mail_from.as_deref().unwrap_or_default()
+    ));
     Ok(Outcome::Changed)
 }
 
@@ -1373,7 +1517,45 @@ mod tests {
             oidc: None,
             oidc_namespace: "console".into(),
             name: "usecode".into(),
+            mail_from: Some("git@example.com".into()),
+            smtp_host: "mail.example.com".into(),
+            smtp_port: 465,
+            smtp_password: None,
         }
+    }
+
+    #[test]
+    fn mails_notifications() {
+        let v = settings(None).values();
+        let mailer = &v["gitea"]["config"]["mailer"];
+        assert_eq!(mailer["ENABLED"], true);
+        assert_eq!(mailer["PROTOCOL"], "smtps");
+        assert_eq!(mailer["SMTP_ADDR"], "mail.example.com");
+        assert_eq!(mailer["USER"], "git@example.com");
+        assert_eq!(mailer["FROM"], "usecode <git@example.com>");
+        assert_eq!(mailer["PASSWD"], Value::Null);
+        assert_eq!(v["gitea"]["config"]["service"]["ENABLE_NOTIFY_MAIL"], true);
+        let env = &v["gitea"]["additionalConfigFromEnvs"][0];
+        assert_eq!(env["name"], "FORGEJO__MAILER__PASSWD");
+        assert_eq!(env["valueFrom"]["secretKeyRef"]["name"], SMTP_SECRET);
+
+        let s = Settings {
+            oidc: Some("https://api.example.com".into()),
+            smtp_port: 587,
+            ..settings(None)
+        };
+        let v = s.values();
+        assert_eq!(v["gitea"]["config"]["mailer"]["PROTOCOL"], "smtp");
+        assert_eq!(v["gitea"]["config"]["service"]["ENABLE_NOTIFY_MAIL"], true);
+
+        let off = Settings {
+            mail_from: None,
+            ..settings(None)
+        };
+        let v = off.values();
+        assert_eq!(v["gitea"]["config"]["mailer"]["ENABLED"], false);
+        assert_eq!(v["gitea"]["config"]["service"]["ENABLE_NOTIFY_MAIL"], false);
+        assert_eq!(v["gitea"]["additionalConfigFromEnvs"], Value::Null);
     }
 
     #[test]
