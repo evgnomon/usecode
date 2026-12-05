@@ -88,6 +88,13 @@ pub struct Settings {
     /// lets in (etcd, kubelet and pod traffic between nodes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<String>,
+    /// Which of [`Settings::peers`] are controllers (empty when no other
+    /// node is): they alone reach etcd. With it, the firewall lets the
+    /// nodes in by port ([`inbound_rules`]); left out (`None`, a node `uc
+    /// kube` set up before it kept the roles; `uc kube lock` fills it in),
+    /// every peer gets in on every port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controllers: Option<Vec<String>>,
     /// Who else may reach the API on a controller, besides the other
     /// nodes ([`Settings::peers`]): addresses or CIDRs, e.g. a bastion's.
     /// Left out (`None`), the API is open to anyone; empty, only the
@@ -387,7 +394,7 @@ impl Settings {
         if !self.server.is_empty() && !self.server.starts_with("https://") {
             bail!("server {:?} must be an https:// URL", self.server);
         }
-        for peer in &self.peers {
+        for peer in self.peers.iter().chain(self.controllers.iter().flatten()) {
             if peer.parse::<IpAddr>().is_err() && parse_cidr(peer).is_err() {
                 bail!("peer {peer:?} is not an IP address");
             }
@@ -513,9 +520,30 @@ pub fn k3s_config(settings: &Settings, cfg: &Config) -> Result<String> {
     ))
 }
 
+/// etcd's client and peer ports, which only the controllers reach.
+pub const ETCD_PORTS: &str = "2379:2380";
+
+/// The kubelet's port. The controllers reach it, and so does whatever
+/// scrapes it (obs's VictoriaMetrics, on a worker), from its node's
+/// address.
+pub const KUBELET_PORT: u16 = 10250;
+
+/// What flannel carries pod traffic between the nodes on: VXLAN, and its
+/// WireGuard backend for IPv4 and IPv6.
+pub const FLANNEL_UDP: [&str; 3] = ["8472", "51820", "51821"];
+
+/// What else every node serves the others on its own address: obs's
+/// node-exporter, on the host network, scraped from the node
+/// VictoriaMetrics runs on.
+pub const NODE_TCP: [&str; 1] = ["9100"];
+
 /// What the host firewall has to let in for a node, as rules for the
 /// given family (`ipv4` true for iptables, false for ip6tables): the API
-/// (on a controller), pods talking to their host, and the other nodes.
+/// (on a controller), pods talking to their host, and the other nodes,
+/// each on what it needs. Every node reaches the others' kubelets and
+/// flannel, and the API on a controller; only a controller reaches etcd
+/// (ADR-0001, "Nodes"). Without [`Settings::controllers`] the roles
+/// aren't known, and every node gets in on every port.
 pub fn inbound_rules(settings: &Settings, ipv4: bool) -> Vec<Vec<String>> {
     if !settings.enabled {
         return Vec::new();
@@ -538,8 +566,28 @@ pub fn inbound_rules(settings: &Settings, ipv4: bool) -> Vec<Vec<String>> {
     for iface in POD_INTERFACES {
         rules.push(words(&["-i", iface, "-j", "ACCEPT"]));
     }
+    let kubelet = KUBELET_PORT.to_string();
     for peer in settings.peers.iter().filter(|p| in_family(p, ipv4)) {
-        rules.push(words(&["-s", peer, "-j", "ACCEPT"]));
+        let Some(controllers) = &settings.controllers else {
+            rules.push(words(&["-s", peer, "-j", "ACCEPT"]));
+            continue;
+        };
+        let tcp = |port: &str| words(&["-s", peer, "-p", "tcp", "--dport", port, "-j", "ACCEPT"]);
+        if !settings.agent {
+            rules.push(tcp(&api));
+            if controllers.contains(peer) {
+                rules.push(tcp(ETCD_PORTS));
+            }
+        }
+        rules.push(tcp(&kubelet));
+        for port in NODE_TCP {
+            rules.push(tcp(port));
+        }
+        for port in FLANNEL_UDP {
+            rules.push(words(&[
+                "-s", peer, "-p", "udp", "--dport", port, "-j", "ACCEPT",
+            ]));
+        }
     }
     rules
 }
@@ -761,6 +809,71 @@ mod tests {
 
         settings.api_from = Some(vec!["nope".into()]);
         assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn with_the_roles_known_only_controllers_reach_etcd_and_workers_the_api() {
+        let rules = |s: &Settings| -> Vec<String> {
+            inbound_rules(s, true).iter().map(|r| r.join(" ")).collect()
+        };
+        // cp-1, with cp-2 (a controller) and worker-1 as peers.
+        let controller = Settings {
+            enabled: true,
+            peers: vec!["203.0.113.2".into(), "203.0.113.9".into()],
+            controllers: Some(vec!["203.0.113.2".into()]),
+            api_from: Some(vec!["198.51.100.1".into()]),
+            ..Settings::default()
+        };
+        let cp = rules(&controller);
+        for want in [
+            "-s 203.0.113.2 -p tcp --dport 2379:2380 -j ACCEPT",
+            "-s 203.0.113.2 -p tcp --dport 6443 -j ACCEPT",
+            "-s 203.0.113.9 -p tcp --dport 6443 -j ACCEPT",
+            "-s 203.0.113.9 -p tcp --dport 10250 -j ACCEPT",
+            "-s 203.0.113.9 -p udp --dport 51820 -j ACCEPT",
+            "-s 203.0.113.9 -p udp --dport 8472 -j ACCEPT",
+            "-s 198.51.100.1 -p tcp --dport 6443 -j ACCEPT",
+        ] {
+            assert!(cp.contains(&want.to_string()), "{want} missing in {cp:?}");
+        }
+        // The worker reaches neither etcd nor anything but its ports.
+        assert!(
+            !cp.iter()
+                .any(|r| r.contains("203.0.113.9") && r.contains("2379"))
+        );
+        assert!(
+            !cp.iter().any(|r| r.starts_with("-s 203.0.113.9 -j")),
+            "{cp:?}"
+        );
+        // Nor does the bastion reach the kubelet or etcd.
+        assert_eq!(cp.iter().filter(|r| r.contains("198.51.100.1")).count(), 1);
+
+        // The worker serves no API and no etcd, to anyone.
+        let worker = Settings {
+            enabled: true,
+            agent: true,
+            server: "https://203.0.113.1:6443".into(),
+            token: "t".into(),
+            peers: vec!["203.0.113.1".into()],
+            controllers: Some(vec!["203.0.113.1".into()]),
+            ..Settings::default()
+        };
+        let w = rules(&worker);
+        assert!(w.contains(&"-s 203.0.113.1 -p tcp --dport 10250 -j ACCEPT".to_string()));
+        assert!(
+            !w.iter().any(|r| r.contains("6443") || r.contains("2379")),
+            "{w:?}"
+        );
+
+        // A single controller knows its workers aren't controllers.
+        let single = Settings {
+            enabled: true,
+            peers: vec!["203.0.113.9".into()],
+            controllers: Some(Vec::new()),
+            ..Settings::default()
+        };
+        assert!(!rules(&single).iter().any(|r| r.contains("2379")));
+        assert_eq!(Settings::parse(&single.encode().unwrap()).unwrap(), single);
     }
 
     #[test]

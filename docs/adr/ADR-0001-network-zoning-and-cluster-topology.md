@@ -320,9 +320,39 @@ What that sets up:
 - Workers join with a one-hour bootstrap token (`k3s token create --ttl 1h`),
   never the server token; one that has it from before gets a bootstrap token
   the next time it's enabled.
-- `bastion` is a mesh host with a gateway (`usecode_gateway`) and the
-  daemon's keys-only ssh module; `uc kube lock` closes 6443 to everyone but
-  the nodes and the bastion.
+- `bastion` is a mesh host with a gateway (`usecode_gateway`, e.g.
+  `tcp:6443:kube-controllers` and `tcp:22:kube-nodes`) and the daemon's
+  keys-only ssh module. Mesh members steer just those ports into the
+  tunnel, and the bastion passes them on with its own address, so
+  that's the address the nodes see.
+- No internet access to the control plane. A new cluster's API is locked
+  from the first boot: `uc kube enable --control` gives every controller
+  `api_from` = the bastions that pass 6443 on (none means the nodes only),
+  and controllers that join later take the founder's. `uc kube lock`
+  does the same for a cluster founded before, or after a new bastion
+  (`--from` adds more sources; `uc kube unlock` opens it again).
+- The host firewall lets the nodes in by role: every node takes the
+  others on the kubelet (10250), node-exporter (9100, for obs) and
+  flannel (UDP 8472, 51820, 51821); a controller takes them on 6443 too,
+  and etcd (2379-2380) from the other controllers only. The nodes' kube
+  settings say which peers are controllers (`controllers` in
+  `/etc/uc/kube.toml`); `uc kube enable`, `replace` and `remove` keep it,
+  and `uc kube lock` learns it from the cluster for nodes set up before.
+  A node that doesn't know the roles yet still lets the others in on
+  every port. `uc net firewall status` shows each node's ports.
+- kubectl goes through the bastion, never straight to a controller:
+  `uc kube connect` (and `enable --control`) only writes a kubeconfig
+  when a bastion passes 6443 on to the controller and this machine is in
+  the mesh, so its traffic to 6443 rides the tunnel.
+- The bastion takes WireGuard only from its allow-list:
+  `uc net firewall wg-from bastion home.example.net 198.51.100.0/24`.
+  Addresses, CIDRs and DNS names (a home router's DDNS name); the daemon
+  looks the names up again every minute, keeps a name's last addresses
+  while it doesn't resolve, and lets the mesh's members with an endpoint
+  in either way. `ssh-from` takes DNS names the same way.
+- The console and the usecode API mount no Kubernetes token, and reach
+  the hosts only through the daemons' outbound relay (each controller
+  dials the API; nothing listens on the hosts for it).
 
 Not done by usecode (yet), and left to the managed services or to you:
 
@@ -332,9 +362,14 @@ Not done by usecode (yet), and left to the managed services or to you:
   resolvers' addresses for PowerDNS (it sees the Envoys').
 - gVisor, Falco/Tetragon and the mesh.
 - Default-deny network policies for your own namespaces, and for `obs`.
-- Firewall rules narrower than "the cluster's nodes reach each other": etcd
-  (2379-2380) is not yet closed to the workers at the host firewall.
-- Re-resolving DDNS names for the bastion's WireGuard allowlist.
+- The kubelet from the controllers (and the node obs scrapes from) only:
+  today every node reaches every other node's 10250 and 9100 (#39).
+- SSH on the bastion's WireGuard interface only, OIDC for kubectl,
+  short-lived SSH certificates, a limit on what the bastion reaches out
+  to, and a written break-glass path (#9).
+- A check that proves the API is closed from outside, in
+  `uc kube sync -C` (#38), and an egress policy that keeps the console's
+  pods off 6443 (#41).
 - Hardening an existing cluster in place: k3s needs `secrets-encryption` the
   same on every controller, so found a new cluster and move over (and the
   same the other way round: a hardened cluster stays hardened).

@@ -44,12 +44,22 @@ the host and the daemon there reloads.
   unallow HOST RULE...        remove exceptions (matched as written)
   ssh-port HOST PORT          keep this port open for SSH (default: what
                               sshd reports, or 22)
-  ssh-from HOST SOURCE...     only let these reach SSH: addresses, CIDRs or
-                              host names (their public address), e.g. a
+  ssh-from HOST SOURCE...     only let these reach SSH: addresses, CIDRs,
+                              host names (their public address) or DNS
+                              names (looked up again every minute), e.g. a
                               bastion and your own; the list replaces the
                               last one. The mesh and the other Kubernetes
                               nodes get in either way
   ssh-from HOST --anyone      let anyone reach SSH again (the default)
+  wg-from HOST SOURCE...      only let these reach the WireGuard mesh's
+                              port: the bastion's allow-list. Addresses,
+                              CIDRs, host names or DNS names, e.g. your
+                              home router's DDNS name, which the daemon on
+                              HOST looks up again every minute, so a new
+                              address at home gets in within one. The
+                              list replaces the last one; the mesh's
+                              members with an endpoint get in either way
+  wg-from HOST --anyone       let anyone reach it again (the default)
   enable HOST                 turn the default-deny policy on
   disable HOST                turn it off (open the host)
 
@@ -81,7 +91,8 @@ fn run(args: &[String]) -> Result<()> {
             println!("{USAGE}");
             Ok(())
         }
-        "status" | "allow" | "unallow" | "ssh-port" | "ssh-from" | "enable" | "disable"
+        "status" | "allow" | "unallow" | "ssh-port" | "ssh-from" | "wg-from" | "enable"
+        | "disable"
             if wants_help(rest) =>
         {
             let section = usage_of(USAGE, &format!("  {cmd} "));
@@ -94,6 +105,7 @@ fn run(args: &[String]) -> Result<()> {
         "unallow" => edit_list(rest, false),
         "ssh-port" => ssh_port(rest),
         "ssh-from" => ssh_from(rest),
+        "wg-from" => wg_from(rest),
         "enable" => set_enabled(rest, true),
         "disable" => set_enabled(rest, false),
         other => bail!("{USAGE}\n\nunknown command {other:?}"),
@@ -261,6 +273,12 @@ fn gather(target: &Target, name: &str, names: &HashMap<String, String>) -> Resul
     let mut names = names.clone();
     if let Some(cfg) = &mesh {
         names.extend(mesh_names(cfg));
+    }
+    // The DNS names among the sources, by what they resolve to here.
+    for dns in settings.names(&Config::default()) {
+        for addr in firewall::resolve(&dns) {
+            names.entry(addr).or_insert_with(|| dns.clone());
+        }
     }
     let host = report::Host {
         name: name.to_string(),
@@ -447,9 +465,40 @@ fn ssh_from(args: &[String]) -> Result<()> {
     })
 }
 
-/// A source as a host sees it: an address or CIDR as given, or a host's
+const WG_FROM_USAGE: &str = "usage: uc net firewall wg-from HOST (SOURCE... | --anyone)";
+
+/// Who may reach the WireGuard mesh's port on a host (a bastion): the
+/// sources given, DNS names kept as names for the daemon to resolve
+/// again every minute, or anyone again.
+fn wg_from(args: &[String]) -> Result<()> {
+    let (name, rest) = split(args, WG_FROM_USAGE)?;
+    let anyone = rest.iter().any(|a| a == "--anyone");
+    let given: Vec<&String> = rest.iter().filter(|a| *a != "--anyone").collect();
+    let sources = match (anyone, given.is_empty()) {
+        (true, true) => None,
+        (false, false) => {
+            let mut sources = Vec::new();
+            for from in given {
+                let source = source_address(from)?;
+                if !sources.contains(&source) {
+                    sources.push(source);
+                }
+            }
+            Some(sources)
+        }
+        _ => bail!("{WG_FROM_USAGE}"),
+    };
+    update(name, |settings| {
+        settings.wg_from = sources;
+        Ok(())
+    })
+}
+
+/// A source as a host sees it: an address or CIDR as given; a host's
 /// public address - from the inventory, else what ssh resolves it to -
-/// never its mesh address.
+/// never its mesh address; or a DNS name of its own (a home router's
+/// DDNS name), kept as the name, which the daemon resolves again every
+/// minute.
 fn source_address(from: &str) -> Result<String> {
     use std::net::{IpAddr, ToSocketAddrs};
     if from.parse::<IpAddr>().is_ok() || uc_daemon::net::parse_cidr(from).is_ok() {
@@ -460,9 +509,19 @@ fn source_address(from: &str) -> Result<String> {
         .and_then(|dir| Inventory::load(&dir).ok())
         .and_then(|inv| inv.host(from).map(|h| h.ansible_host.clone()))
         .filter(|h| !h.is_empty());
-    let public = inventory_host
-        .or_else(|| ssh_hostname(from))
-        .unwrap_or_else(|| from.to_string());
+    let alias = ssh_hostname(from).filter(|h| h != from);
+    if inventory_host.is_none() && alias.is_none() && firewall::is_name(from) {
+        let now = firewall::resolve(from);
+        if now.is_empty() {
+            bail!("{from} doesn't resolve to an address; is the name right?");
+        }
+        println!(
+            "{from} is {} now; the daemon looks it up again every minute",
+            now.join(", ")
+        );
+        return Ok(from.to_string());
+    }
+    let public = inventory_host.or(alias).unwrap_or_else(|| from.to_string());
     if public.parse::<IpAddr>().is_ok() {
         return Ok(public);
     }

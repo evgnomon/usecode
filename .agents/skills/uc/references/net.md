@@ -42,12 +42,19 @@ uc net firewall allow web1 tcp:443 tcp:80
 uc net firewall allow web1 udp:8000-8100:10.0.0.0/8
 uc net firewall unallow web1 tcp:80          # matched as written
 uc net firewall ssh-port web1 2222           # keep this port open for SSH
+uc net firewall ssh-from web1 bastion home.example.net   # SSH from these only
+uc net firewall wg-from bastion home.example.net 198.51.100.0/24  # the bastion's allow-list
+uc net firewall wg-from bastion --anyone     # open WireGuard again
 uc net firewall enable web1                  # turn default-deny on
 uc net firewall disable web1                 # open the host
 ```
 
-Before `enable` on a remote host, check with `status` that the SSH port is
-right, or you lock yourself out: `ask: true`.
+`ssh-from` and `wg-from` take addresses, CIDRs, inventory hosts and DNS
+names (a home router's DDNS name): the daemon looks names up again every
+minute. The mesh's members with an endpoint always reach WireGuard.
+
+Before `enable`, `ssh-from` or `wg-from` on a remote host, check with
+`status` that you'd still get in, or you lock yourself out: `ask: true`.
 
 ## uc net ipsec
 

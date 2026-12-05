@@ -40,7 +40,15 @@ uc kube replace old-1 new-1 [--via cp-1] [--no-drain]  # swap a host, same role,
 uc kube remove w-2 [--via cp-1] [--no-drain]           # out of the cluster for good
 uc kube disable w-2                     # stop k3s, keep its data
 uc kube disable w-2 --purge             # uninstall k3s and delete its data
+uc kube lock cp-1 cp-2 cp-3 [--from SRC]  # API for the nodes and the bastion only; nodes by role
 ```
+
+A new cluster's API is locked from the start: only the nodes and the
+bastions (mesh hosts whose `usecode_gateway` has `tcp:6443`) reach 6443,
+and etcd takes the controllers only. `connect` needs this machine in the
+mesh and a bastion passing 6443 on, so kubectl never goes straight to a
+controller. `lock` is for a cluster founded before that, or after a new
+bastion; it also teaches every node which peers are controllers.
 
 `remove`, `replace` and `disable --purge` change the cluster for good:
 `ask: true`. Use `--via CONTROLLER` when the host can't be reached any more.

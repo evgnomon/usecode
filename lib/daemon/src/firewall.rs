@@ -76,12 +76,21 @@ pub struct Settings {
     /// and falls back to 22.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_port: Option<u16>,
-    /// Who may reach SSH: addresses or CIDRs, e.g. a bastion's and your
-    /// own. Left out (`None`), anyone may; the mesh and, on a Kubernetes
-    /// node, the other nodes get in either way. Set with `uc net firewall
+    /// Who may reach SSH: addresses, CIDRs or DNS names (see
+    /// [`Settings::wg_from`]), e.g. a bastion's and your own. Left out
+    /// (`None`), anyone may; the mesh and, on a Kubernetes node, the
+    /// other nodes get in either way. Set with `uc net firewall
     /// ssh-from`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_from: Option<Vec<String>>,
+    /// Who may reach the WireGuard mesh's port: addresses, CIDRs or DNS
+    /// names - a home router's DDNS name, say - which the daemon resolves
+    /// again every minute, so a home whose address changes keeps getting
+    /// in. Left out (`None`), anyone may; the mesh's members with an
+    /// endpoint get in either way. On a bastion this is the allow-list of
+    /// the engineers' homes. Set with `uc net firewall wg-from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wg_from: Option<Vec<String>>,
     /// The bastions that pass SSH on to this host, by the address their
     /// traffic leaves with. Not set by hand: `uc net mesh apply` works it
     /// out from the bastions' `usecode_gateway` in the inventory. While
@@ -107,6 +116,7 @@ impl Default for Settings {
             enabled: true,
             ssh_port: None,
             ssh_from: None,
+            wg_from: None,
             ssh_via: Vec::new(),
             allow: Vec::new(),
         }
@@ -152,9 +162,11 @@ impl Settings {
         for rule in &self.allow {
             parse_allow(rule)?;
         }
-        for source in self.ssh_from.iter().flatten() {
-            if source_family(source).is_none() {
-                bail!("ssh_from {source:?} is not an IP address or CIDR");
+        for (what, sources) in [("ssh_from", &self.ssh_from), ("wg_from", &self.wg_from)] {
+            for source in sources.iter().flatten() {
+                if source_family(source).is_none() && !is_name(source) {
+                    bail!("{what} {source:?} is not an IP address, CIDR or DNS name");
+                }
             }
         }
         for source in &self.ssh_via {
@@ -173,6 +185,104 @@ impl Settings {
         }
         self.ssh_from.as_deref()
     }
+
+    /// The DNS names among the sources, which the daemon resolves; with
+    /// `cfg`, also the names in the endpoints of the mesh's members,
+    /// which [`Settings::concrete`] lets reach the WireGuard port.
+    pub fn names(&self, cfg: &Config) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .ssh_from
+            .iter()
+            .chain(&self.wg_from)
+            .flatten()
+            .cloned()
+            .chain(member_endpoints(self, cfg))
+            .filter(|s| source_family(s).is_none() && is_name(s))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The settings as rules can use them: every DNS name among the
+    /// sources replaced with the addresses `lookup` gives for it (none
+    /// when it has none), and while the WireGuard port is limited
+    /// ([`Settings::wg_from`]), the mesh's members with an endpoint added
+    /// to it, so the mesh itself keeps working.
+    pub fn concrete(&self, cfg: &Config, lookup: impl Fn(&str) -> Vec<String>) -> Settings {
+        let resolve = |sources: &[String]| {
+            let mut out: Vec<String> = Vec::new();
+            for source in sources {
+                let addrs = if source_family(source).is_some() {
+                    vec![source.clone()]
+                } else {
+                    lookup(source)
+                };
+                for a in addrs {
+                    if !out.contains(&a) {
+                        out.push(a);
+                    }
+                }
+            }
+            out
+        };
+        let mut wg_from = self.wg_from.clone();
+        if let Some(list) = &mut wg_from {
+            list.extend(member_endpoints(self, cfg));
+        }
+        Settings {
+            ssh_from: self.ssh_from.as_deref().map(resolve),
+            wg_from: wg_from.as_deref().map(resolve),
+            ..self.clone()
+        }
+    }
+}
+
+/// The hosts in the endpoints of the mesh's members, while the WireGuard
+/// port is limited: they dial in from there.
+fn member_endpoints(settings: &Settings, cfg: &Config) -> Vec<String> {
+    if settings.wg_from.is_none() {
+        return Vec::new();
+    }
+    cfg.peers
+        .iter()
+        .filter_map(|p| crate::net::split_host_port(&p.endpoint).ok())
+        .map(|(host, _)| host)
+        .collect()
+}
+
+/// Whether `s` reads as a DNS name: dot-separated labels of letters,
+/// digits and hyphens, with at least one dot and one letter, so it is
+/// told apart from an address.
+pub fn is_name(s: &str) -> bool {
+    let s = s.strip_suffix('.').unwrap_or(s);
+    s.len() <= 253
+        && s.contains('.')
+        && s.bytes().any(|b| b.is_ascii_alphabetic())
+        && s.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+/// The addresses a DNS name has now, IPv4 and IPv6, through the host's
+/// resolver; none when it can't be resolved.
+pub fn resolve(name: &str) -> Vec<String> {
+    use std::net::ToSocketAddrs;
+    let mut out: Vec<String> = Vec::new();
+    for addr in (name, 0).to_socket_addrs().into_iter().flatten() {
+        let ip = addr.ip().to_string();
+        if !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    out.sort();
+    out
 }
 
 /// One parsed entry of [`Settings::allow`].
@@ -308,7 +418,20 @@ pub fn inbound_rules(
         // just because the firewall only knows about SSH.
         if cfg.interface.listen_port > 0 {
             let port = cfg.interface.listen_port.to_string();
-            rules.push(rule(&["-p", "udp", "--dport", &port, "-j", "ACCEPT"]));
+            match &settings.wg_from {
+                None => rules.push(rule(&["-p", "udp", "--dport", &port, "-j", "ACCEPT"])),
+                // Names were resolved by the caller (Settings::concrete);
+                // one left as a name has no address and lets nobody in.
+                Some(sources) => {
+                    for source in sources {
+                        if source_family(source) == Some(family) {
+                            rules.push(rule(&[
+                                "-s", source, "-p", "udp", "--dport", &port, "-j", "ACCEPT",
+                            ]));
+                        }
+                    }
+                }
+            }
         }
         rules.push(rule(&["-i", cfg.interface.name.as_str(), "-j", "ACCEPT"]));
     }
@@ -759,5 +882,97 @@ mod tests {
         assert!(back.enabled);
         assert_eq!(back.ssh_port, Some(2657));
         assert_eq!(back.allow, vec!["tcp:443".to_string()]);
+    }
+
+    #[test]
+    fn dns_names_are_told_from_addresses() {
+        for name in ["home.example.com", "xkeaf58.glddns.com", "a-b.example.org."] {
+            assert!(is_name(name), "{name}");
+        }
+        for not in [
+            "",
+            "home",
+            "10.0.0.1",
+            "-a.example.com",
+            "a..b",
+            "a_b.example.com",
+        ] {
+            assert!(!is_name(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn wg_from_limits_the_mesh_port_to_its_sources_and_the_members() {
+        let mut cfg = mesh_config();
+        cfg.peers.push(crate::config::Peer {
+            name: "cp-1".into(),
+            endpoint: "203.0.113.7:51820".into(),
+            ..Default::default()
+        });
+        cfg.peers.push(crate::config::Peer {
+            name: "laptop".into(),
+            ..Default::default()
+        });
+        let settings = Settings {
+            wg_from: Some(vec![
+                "home.example.com".into(),
+                "198.51.100.0/24".into(),
+                "gone.example.com".into(),
+            ]),
+            ..Settings::default()
+        };
+        settings.validate().unwrap();
+        assert_eq!(
+            settings.names(&cfg),
+            ["gone.example.com", "home.example.com"]
+        );
+        let concrete = settings.concrete(&cfg, |name| match name {
+            "home.example.com" => vec!["192.0.2.10".into(), "2001:db8::10".into()],
+            _ => Vec::new(),
+        });
+        let v4 = joined(
+            &inbound_rules(Family::V4, &concrete, 22, &cfg, &kube::Settings::default()).unwrap(),
+        );
+        let wg: Vec<&String> = v4.iter().filter(|r| r.contains("--dport 51820")).collect();
+        assert_eq!(
+            wg,
+            [
+                "-s 192.0.2.10 -p udp --dport 51820 -j ACCEPT",
+                "-s 198.51.100.0/24 -p udp --dport 51820 -j ACCEPT",
+                "-s 203.0.113.7 -p udp --dport 51820 -j ACCEPT",
+            ],
+            "{v4:?}"
+        );
+        // The tunnel itself stays open: the members are in already.
+        assert!(v4.iter().any(|r| r == "-i wg-uc -j ACCEPT"));
+        let v6 = joined(
+            &inbound_rules(Family::V6, &concrete, 22, &cfg, &kube::Settings::default()).unwrap(),
+        );
+        let wg: Vec<&String> = v6.iter().filter(|r| r.contains("--dport 51820")).collect();
+        assert_eq!(wg, ["-s 2001:db8::10 -p udp --dport 51820 -j ACCEPT"]);
+
+        // Without wg_from, anyone, and the members aren't added.
+        let open = Settings::default().concrete(&cfg, |_| Vec::new());
+        assert_eq!(open.wg_from, None);
+        let v4 = joined(
+            &inbound_rules(Family::V4, &open, 22, &cfg, &kube::Settings::default()).unwrap(),
+        );
+        assert!(v4.contains(&"-p udp --dport 51820 -j ACCEPT".to_string()));
+    }
+
+    #[test]
+    fn ssh_from_takes_names_too() {
+        let settings = Settings {
+            ssh_from: Some(vec!["home.example.com".into(), "198.51.100.9".into()]),
+            ..Settings::default()
+        };
+        settings.validate().unwrap();
+        let concrete = settings.concrete(&Config::default(), |_| vec!["192.0.2.10".into()]);
+        assert_eq!(concrete.ssh_from.unwrap(), ["192.0.2.10", "198.51.100.9"]);
+        let bad = Settings {
+            wg_from: Some(vec!["not an address".into()]),
+            ..Settings::default()
+        };
+        assert!(bad.validate().is_err());
     }
 }

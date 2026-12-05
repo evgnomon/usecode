@@ -293,6 +293,8 @@ impl Settings {
                     "metadata": {"labels": {"app": DB}},
                     "spec": {
                         "affinity": workers(true),
+                        // No Kubernetes API token: nothing here talks to it.
+                        "automountServiceAccountToken": false,
                         // As postgres from the start, not root handing over to
                         // it; the group makes a fresh volume writable for it.
                         "securityContext": restricted_pod(DB_UID),
@@ -374,6 +376,9 @@ impl Settings {
                     },
                     "spec": {
                         "affinity": workers(false),
+                        // No Kubernetes API token: the console reaches the
+                        // hosts through the API and the daemons' relay only.
+                        "automountServiceAccountToken": false,
                         "securityContext": restricted_pod(UID),
                         // One per node where there are enough of them.
                         "topologySpreadConstraints": [{
@@ -522,6 +527,9 @@ impl Settings {
                             "labelSelector": {"matchLabels": {"app": API}},
                         }],
                         "securityContext": restricted_pod(API_UID),
+                        // No Kubernetes API token: the hosts come to the API
+                        // (the daemons' outbound relay), never the other way.
+                        "automountServiceAccountToken": false,
                         // Optional: no site logs in with usecode.dev until one adds itself.
                         "volumes": [{"name": OIDC_CLIENTS, "secret": {"secretName": OIDC_CLIENTS, "optional": true}}],
                         "containers": [{
@@ -1404,6 +1412,15 @@ mod tests {
         }
         let db = &item(&m, "Deployment", DB)["spec"]["template"]["spec"];
         assert_eq!(db["securityContext"]["runAsUser"], DB_UID);
+    }
+
+    #[test]
+    fn holds_no_kubernetes_api_token() {
+        let s = settings();
+        let m = s.manifest(&s.size, None, None);
+        for (name, pod) in crate::kube::pod_specs(&m) {
+            assert_eq!(pod["automountServiceAccountToken"], false, "{name}");
+        }
     }
 
     #[test]

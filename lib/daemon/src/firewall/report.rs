@@ -148,6 +148,34 @@ fn port(proto: &str, port: &str) -> String {
     format!("{proto} {}", port.replace(':', "-"))
 }
 
+/// Why another Kubernetes node gets in.
+const NODE: &str = "Kubernetes node";
+
+/// The address of `source` without its `/32` or `/128`, when it is one of
+/// the other Kubernetes nodes.
+fn kube_peer<'a>(host: &Host, source: &'a str) -> Option<&'a str> {
+    let bare = source
+        .strip_suffix("/32")
+        .or_else(|| source.strip_suffix("/128"))
+        .unwrap_or(source);
+    host.kube_peers
+        .iter()
+        .any(|p| p == source || p == bare)
+        .then_some(bare)
+}
+
+/// Add `add` (`"tcp 10250"`) to a node's ports (`"tcp 6443"`), as
+/// `"tcp 6443, 10250"`.
+fn merge_port(have: &mut String, add: &str) {
+    let (proto, num) = add.split_once(' ').unwrap_or(("", add));
+    let last = have.rsplit("; ").next().and_then(|s| s.split_once(' '));
+    if last.is_some_and(|(p, _)| p == proto) {
+        have.push_str(&format!(", {num}"));
+    } else {
+        have.push_str(&format!("; {add}"));
+    }
+}
+
 fn classify(host: &Host, rule: &LiveRule) -> Kind {
     let r = rule;
     let bare = |r: &LiveRule| r.source.is_none() && r.iface.is_none() && r.ctstate.is_none();
@@ -196,20 +224,13 @@ fn classify(host: &Host, rule: &LiveRule) -> Kind {
         && r.proto.is_none()
         && r.dport.is_none()
     {
-        let bare = source
-            .strip_suffix("/32")
-            .or_else(|| source.strip_suffix("/128"));
-        if host
-            .kube_peers
-            .iter()
-            .any(|p| p == source || Some(p.as_str()) == bare)
-        {
+        if let Some(peer) = kube_peer(host, source) {
             return Kind::Row {
                 port: "any".into(),
                 from: address(host, source),
-                why: "Kubernetes node".into(),
+                why: NODE.into(),
                 iface: false,
-                peer: host.names.get(bare.unwrap_or(source)).cloned(),
+                peer: host.names.get(peer).cloned(),
             };
         }
         return Kind::Other;
@@ -240,6 +261,19 @@ fn classify(host: &Host, rule: &LiveRule) -> Kind {
     if allowed {
         return row(port(proto, dport), from, "allowed by you", false);
     }
+    // Another node, on one of the ports it needs (the roles are known:
+    // `kube::inbound_rules`). [`view`] puts a node's ports on one line.
+    if let Some(source) = &r.source
+        && let Some(peer) = kube_peer(host, source)
+    {
+        return Kind::Row {
+            port: port(proto, dport),
+            from: address(host, source),
+            why: NODE.into(),
+            iface: false,
+            peer: host.names.get(peer).cloned(),
+        };
+    }
     // From anyone, or only from the sources `uc kube lock` gave it.
     if proto == "tcp" && host.kube_api && *dport == kube::API_PORT.to_string() {
         return row(port(proto, dport), from, "Kubernetes API", false);
@@ -248,8 +282,8 @@ fn classify(host: &Host, rule: &LiveRule) -> Kind {
     if proto == "tcp" && *dport == host.ssh_port.to_string() {
         return row(port(proto, dport), from, "SSH", false);
     }
-    if r.source.is_none()
-        && proto == "udp"
+    // From anyone, or only from the sources `wg-from` gave it.
+    if proto == "udp"
         && host
             .mesh
             .as_ref()
@@ -350,6 +384,17 @@ pub fn view(host: &Host, live: &[Live]) -> View {
                     iface,
                     peer,
                 } => {
+                    // A node's ports, one rule each, go on one line.
+                    if why == NODE
+                        && port != "any"
+                        && let Some(row) = rows.iter_mut().find(|row| {
+                            row.why == NODE && row.from == [from.clone()] && row.port != "any"
+                        })
+                    {
+                        merge_port(&mut row.port, &port);
+                        row.families.insert(fname);
+                        continue;
+                    }
                     let found = rows.iter_mut().find(|row| {
                         row.port == port && row.why == why && (iface || row.from == [from.clone()])
                     });
@@ -398,6 +443,14 @@ pub fn view(host: &Host, live: &[Live]) -> View {
     } else {
         State::On
     };
+    // A node's ports are too many for the port column: they go with why.
+    for row in rows
+        .iter_mut()
+        .filter(|row| row.why == NODE && row.port != "any")
+    {
+        row.why = format!("{NODE}: {}", row.port);
+        row.port = "k8s".into();
+    }
     // What anyone may reach first, then the rest.
     rows.sort_by_key(|row| row.from != ["anyone"]);
     View {
@@ -795,6 +848,51 @@ mod tests {
             ..host()
         };
         assert!(render(&off, &live("", "")).starts_with("cp-1: firewall off."));
+    }
+
+    #[test]
+    fn a_nodes_ports_by_role_go_on_one_line() {
+        let v4 = "-N UC_FIREWALL
+-A UC_FIREWALL -i lo -j ACCEPT
+-A UC_FIREWALL -s 81.27.109.188/32 -p tcp -m tcp --dport 6443 -j ACCEPT
+-A UC_FIREWALL -s 2.31.7.49/32 -p tcp -m tcp --dport 6443 -j ACCEPT
+-A UC_FIREWALL -s 2.31.7.49/32 -p tcp -m tcp --dport 2379:2380 -j ACCEPT
+-A UC_FIREWALL -s 2.31.7.49/32 -p tcp -m tcp --dport 10250 -j ACCEPT
+-A UC_FIREWALL -s 2.31.7.49/32 -p udp -m udp --dport 8472 -j ACCEPT
+-A UC_FIREWALL -s 2.31.7.49/32 -p udp -m udp --dport 51820 -j ACCEPT
+-A UC_FIREWALL -s 78.67.202.18/32 -p udp -m udp --dport 51820 -j ACCEPT
+-A UC_FIREWALL -j DROP
+";
+        let host = Host {
+            allow: Vec::new(),
+            mesh: Some(("wg-usecode".into(), 51820)),
+            names: HashMap::from([
+                ("2.31.7.49".to_string(), "cp-2".to_string()),
+                ("81.27.109.188".to_string(), "bastion".to_string()),
+                ("78.67.202.18".to_string(), "home.example.com".to_string()),
+            ]),
+            ..host()
+        };
+        let text = render(&host, &live(v4, ""));
+        assert!(
+            text.contains(
+                "  k8s        cp-2 (2.31.7.49)                 \
+                 Kubernetes node: tcp 6443, 2379-2380, 10250; udp 8472, 51820 (IPv4 only)\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.lines()
+                .any(|l| l.contains("bastion (81.27.109.188)") && l.contains("Kubernetes API")),
+            "{text}"
+        );
+        assert!(
+            text.lines()
+                .any(|l| l.contains("home.example.com (78.67.202.18)")
+                    && l.contains("WireGuard mesh")),
+            "{text}"
+        );
+        assert!(!text.contains("UC_FIREWALL -s"), "{text}");
     }
 
     /// A node of a three-node cluster: two controllers and a worker.

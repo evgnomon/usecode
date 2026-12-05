@@ -68,10 +68,16 @@ starts it, and keeps it running.
                               no Traefik (Envoy Gateway instead, from
                               uc kube sync), controllers for
                               system pods only, the ingress zone guarded.
-                              A cluster keeps what it was founded with
+                              A cluster keeps what it was founded with.
+                              Either way its API is locked from the
+                              first boot: the nodes and the bastion only
+                              (see lock)
       --no-connect            don't touch your kubeconfig
   connect HOST                add HOST's cluster to your kubeconfig and
-                              switch kubectl to it
+                              switch kubectl to it. kubectl goes through
+                              the bastion, never straight to HOST: this
+                              machine has to be in the mesh, and a
+                              bastion has to pass 6443 on to HOST
       --name NAME             the context's name (default: HOST)
       --server ADDRESS        the address kubectl uses (default: the one
                               ssh reaches HOST by)
@@ -99,13 +105,15 @@ starts it, and keeps it running.
                               stays listed until you kubectl delete node
   lock CONTROLLER [CONTROLLER...]
                               close the Kubernetes API (6443) to the
-                              internet: only the nodes and the --from
-                              sources reach it. Reach it yourself through
-                              a bastion (`uc net mesh` with
-                              usecode_gateway). Give every source each
-                              time; the list replaces the last one
-      --from SOURCE           an address, CIDR or host name (its public
-                              address); repeatable
+                              internet: only the nodes, the bastions that
+                              pass it on (a mesh host whose
+                              usecode_gateway has tcp:6443) and the
+                              --from sources reach it. A new cluster is
+                              locked from the start; this is for one
+                              founded before, or after a new bastion.
+                              The list replaces the last one
+      --from SOURCE           also an address, CIDR or host name (its
+                              public address); repeatable
   unlock CONTROLLER [CONTROLLER...]
                               open the API to anyone again
   traefik off CONTROLLER [CONTROLLER...]
@@ -349,6 +357,23 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
     // ones follow the founder.
     let no_traefik = founded && nodes[0].settings.no_traefik;
 
+    // A new cluster's API is closed to the internet from the first boot:
+    // the nodes and the bastions reach it, nobody else (ADR-0001). New
+    // controllers of a cluster follow the founder.
+    let api_from = if founded {
+        nodes[0].settings.api_from.clone()
+    } else {
+        let mut bastions = Vec::new();
+        for node in &nodes {
+            for addr in api_bastions(&node.public)? {
+                if !bastions.contains(&addr) {
+                    bastions.push(addr);
+                }
+            }
+        }
+        Some(bastions)
+    };
+
     let ha = nodes.len() > 1;
     // The token every controller shares: the one the founder already has
     // (it may have run alone until now), or a new one.
@@ -376,6 +401,9 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         s.zone.clear();
         s.hardened = hardened;
         s.no_traefik = no_traefik && !hardened;
+        if s.api_from.is_none() {
+            s.api_from = api_from.clone();
+        }
         if let Some(v) = flag(flags, "--version") {
             s.version = v.to_string();
         }
@@ -393,6 +421,7 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
             // Keep the peers it has (its workers) and add the others.
             add_peers(s, &cluster_addrs, &node.cluster);
         }
+        add_controllers(s, &cluster_addrs, &node.cluster);
         // A single host keeps whatever cluster it was part of: enabling it
         // again after a disable shouldn't make it leave its control plane.
         s.validate()?;
@@ -428,11 +457,31 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         );
     }
 
+    match &nodes[0].settings.api_from {
+        None => println!(
+            "\nThe API is open to the internet (the cluster was founded so); \
+             `uc kube lock {}` closes it to all but the nodes and the bastion.",
+            names.join(" ")
+        ),
+        Some(b) if b.is_empty() => println!("\nThe API takes the nodes only: {NO_BASTION}."),
+        Some(b) => println!(
+            "\nThe API takes the nodes and the bastion ({}) only.",
+            b.join(", ")
+        ),
+    }
+
     if flag(flags, "--no-connect").is_some() {
         println!("\nWhen it's up: uc kube connect {}", nodes[0].name);
         return Ok(());
     }
     let first = &nodes[0];
+    if let Err(e) = through_bastion(&first.public) {
+        println!(
+            "\nNot connecting kubectl: {e}\n\nWhen there's a way: uc kube connect {}",
+            first.name
+        );
+        return Ok(());
+    }
     connect(&first.target, &first.name, &first.name, &first.public)
 }
 
@@ -556,6 +605,13 @@ fn enable_workers(names: &[&str], ctrl_name: &str, flags: &[(&str, &str)]) -> Re
             token,
             version: version.to_string(),
             peers: s.peers.clone(),
+            // The controller and the controllers it knows; unknown while
+            // the controller doesn't know them either (`uc kube lock`).
+            controllers: ctrl_settings.controllers.as_ref().map(|c| {
+                let mut all = vec![ctrl_cluster.clone()];
+                all.extend(c.iter().filter(|a| **a != w.cluster).cloned());
+                all
+            }),
             hardened: ctrl_settings.hardened,
             // A worker stays in its zone unless told another one.
             zone: if zone.is_empty() && s.agent {
@@ -665,6 +721,19 @@ fn add_peers(settings: &mut Settings, addrs: &[String], own: &str) {
     }
 }
 
+/// Add `addrs`, controllers' addresses, to the controllers `settings`
+/// knows of, all but the node's own address `own`. A node that knows its
+/// controllers lets the others in by role (only the controllers reach
+/// etcd); an empty list still says no other node is one.
+fn add_controllers(settings: &mut Settings, addrs: &[String], own: &str) {
+    let list = settings.controllers.get_or_insert_with(Vec::new);
+    for a in addrs {
+        if a != own && a.parse::<IpAddr>().is_ok() && !list.contains(a) {
+            list.push(a.clone());
+        }
+    }
+}
+
 /// The inventory host the cluster reaches at `addr`, if there is one.
 /// The controller itself is known by the name it was given.
 fn host_at(addr: &str, ctrl_name: &str, ctrl_cluster: &str) -> Option<String> {
@@ -708,6 +777,7 @@ fn connect_cmd(args: &[String]) -> Result<()> {
             "{name} is not a Kubernetes controller; `uc kube enable {name} --control` makes it one"
         );
     }
+    through_bastion(&address)?;
     if !settings.tls_san.contains(&address) {
         settings.tls_san.push(address.clone());
         deliver(&target, name, &settings)?;
@@ -1010,16 +1080,58 @@ fn lock(args: &[String], open: bool) -> Result<()> {
             }
         );
     }
+    // The bastions are always let in: they're the way to the API.
     let mut sources = Vec::new();
+    if !open {
+        for name in &names {
+            for addr in api_bastions(&public_address(name)?)? {
+                if !sources.contains(&addr) {
+                    sources.push(addr);
+                }
+            }
+        }
+        if sources.is_empty() {
+            eprintln!("note: {NO_BASTION}");
+        }
+    }
     for (_, from) in flags.iter().filter(|(f, _)| *f == "--from") {
         let addr = source_address(from)?;
         if !sources.contains(&addr) {
             sources.push(addr);
         }
     }
-    if open && !sources.is_empty() {
+    if open && flag(&flags, "--from").is_some() {
         bail!("unlock opens the API to anyone; --from is for lock");
     }
+
+    // Which nodes are controllers, so every node lets the others in by
+    // role: etcd for the controllers only (ADR-0001, "Nodes").
+    let control = match kube_nodes(&Target::reach(names[0])?) {
+        Ok(nodes) => nodes
+            .into_iter()
+            .filter(|n| n.control)
+            .flat_map(|n| n.addresses)
+            .collect(),
+        Err(e) => {
+            eprintln!(
+                "note: can't list the nodes on {} ({e}); the nodes keep letting each other in \
+                 on every port",
+                names[0]
+            );
+            Vec::new()
+        }
+    };
+    let roles = |s: &mut Settings| {
+        if !control.is_empty() {
+            s.controllers = Some(
+                s.peers
+                    .iter()
+                    .filter(|p| control.contains(p))
+                    .cloned()
+                    .collect(),
+            );
+        }
+    };
 
     for name in &names {
         let target = Target::reach(name)?;
@@ -1028,6 +1140,7 @@ fn lock(args: &[String], open: bool) -> Result<()> {
             bail!("{name} is not a Kubernetes controller; only controllers serve the API");
         }
         settings.api_from = if open { None } else { Some(sources.clone()) };
+        roles(&mut settings);
         settings.validate()?;
         deliver(&target, name, &settings)?;
         match &settings.api_from {
@@ -1035,6 +1148,85 @@ fn lock(args: &[String], open: bool) -> Result<()> {
             Some(s) if s.is_empty() => println!("{name}: Kubernetes API for the nodes only"),
             Some(s) => println!("{name}: Kubernetes API for the nodes and {}", s.join(", ")),
         }
+    }
+
+    // The rest of the cluster - its workers, and controllers not named -
+    // learns the roles too.
+    if control.is_empty() {
+        return Ok(());
+    }
+    let others: Vec<String> = inventory::find()
+        .ok()
+        .and_then(|dir| Inventory::load(&dir).ok())
+        .map(|inv| inv.hosts)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| !h.kube.is_empty() && !names.contains(&h.name.as_str()))
+        .map(|h| h.name)
+        .collect();
+    for name in &others {
+        let target = match Target::reach(name) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("note: {name}: {e}; it keeps letting the nodes in on every port");
+                continue;
+            }
+        };
+        let mut settings = read_settings(&target)?;
+        // Of this cluster: it knows one of its controllers.
+        if !settings.enabled || !settings.peers.iter().any(|p| control.contains(p)) {
+            continue;
+        }
+        let before = settings.clone();
+        roles(&mut settings);
+        if settings == before {
+            continue;
+        }
+        deliver(&target, name, &settings)?;
+        println!("{name}: lets the other nodes in by role");
+    }
+    Ok(())
+}
+
+/// The bastions that pass the API of the controller at `public` on, by
+/// the address their traffic arrives with (ADR-0001's `mgmt` zone): the
+/// one way to the API from outside the cluster. Empty without an
+/// inventory or a bastion.
+fn api_bastions(public: &str) -> Result<Vec<String>> {
+    let Some(inv) = inventory::find()
+        .ok()
+        .and_then(|dir| Inventory::load(&dir).ok())
+    else {
+        return Ok(Vec::new());
+    };
+    inv.bastions_to(public, kube::API_PORT)
+}
+
+/// How to get a bastion, for when there is none.
+const NO_BASTION: &str = "no bastion passes the Kubernetes API on, so only the nodes reach it. \
+     Make one: a mesh host whose host_vars say\n\n  usecode_gateway:\n    - \
+     tcp:6443:kube-controllers\n    - tcp:22:kube-nodes\n\nthen `uc net mesh apply` and \
+     `uc kube lock` the controllers again";
+
+/// Make sure kubectl here reaches the API at `address` through a bastion,
+/// never straight: a bastion passes 6443 on to it, and this machine is in
+/// the mesh, so its daemon steers the traffic into the tunnel.
+fn through_bastion(address: &str) -> Result<()> {
+    if api_bastions(address)?.is_empty() {
+        bail!("{address}: {NO_BASTION}");
+    }
+    let iface = inventory::find()
+        .ok()
+        .and_then(|dir| Inventory::load(&dir).ok())
+        .map(|inv| inv.settings.interface)
+        .filter(|i| !i.is_empty())
+        .unwrap_or_else(|| "wg-usecode".into());
+    if !std::path::Path::new("/sys/class/net").join(&iface).exists() {
+        bail!(
+            "this machine isn't in the mesh (no {iface}), so kubectl would go straight to \
+             {address}, which only takes the nodes and the bastion. Join it: `uc net mesh add \
+             <this host>` and `uc net mesh apply`"
+        );
     }
     Ok(())
 }
@@ -1342,6 +1534,16 @@ fn replace(args: &[String]) -> Result<()> {
         ..Settings::default()
     };
     add_peers(&mut new.settings, &everyone, &new.cluster);
+    // The new node knows the controllers when the one it joins through
+    // does.
+    if via.settings.controllers.is_some() {
+        let controllers: Vec<String> = rest
+            .iter()
+            .filter(|n| n.settings.enabled && !n.settings.agent)
+            .map(|n| n.cluster.clone())
+            .collect();
+        add_controllers(&mut new.settings, &controllers, &new.cluster);
+    }
     new.settings.validate()?;
     let via_name = via.name.clone();
 
@@ -1353,6 +1555,13 @@ fn replace(args: &[String]) -> Result<()> {
             std::slice::from_ref(&new.cluster),
             &node.cluster,
         );
+        if control && node.settings.controllers.is_some() {
+            add_controllers(
+                &mut node.settings,
+                std::slice::from_ref(&new.cluster),
+                &node.cluster,
+            );
+        }
         redeliver(node, &before)?;
     }
     deliver(&new.target, &new.name, &new.settings)?;
@@ -1893,6 +2102,9 @@ fn rename_entries(config: &mut Value, from: &str, to: &str) {
 fn repoint(members: &mut [(String, Settings)], gone: &str) {
     for (_, s) in members.iter_mut() {
         s.peers.retain(|p| p != gone);
+        if let Some(c) = &mut s.controllers {
+            c.retain(|p| p != gone);
+        }
     }
     let control = |s: &Settings| s.enabled && !s.agent;
     let Some(founder) = members
@@ -1946,6 +2158,7 @@ fn redeliver(node: &Node, before: &Settings) -> Result<()> {
     // Peers and API sources only change the firewall, not k3s.
     let without_peers = |s: &Settings| Settings {
         peers: Vec::new(),
+        controllers: None,
         api_from: None,
         ..s.clone()
     };

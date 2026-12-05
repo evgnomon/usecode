@@ -21,6 +21,11 @@
 //! ([`crate::firewall::Settings::ssh_via`]) when its gateway passes SSH
 //! on to the host.
 //!
+//! Sources may be DNS names (a home router's DDNS name): every tick the
+//! module resolves them again, and when what they point at moved, the
+//! rules follow within a minute. A name that doesn't resolve for a while
+//! keeps the addresses it had, so a DNS hiccup doesn't lock anyone out.
+//!
 //! The module also makes sure nothing else on the host will flush the
 //! rules out from under it: because iptables here is the nftables
 //! backend, an enabled `nftables.service` (which loads a config that
@@ -28,6 +33,7 @@
 //! disabled. The daemon is the firewall's owner now, and reapplies on
 //! every boot.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::process::Command;
 use std::time::SystemTime;
@@ -43,6 +49,9 @@ pub struct Firewall {
     /// The settings and config as they were when the firewall last
     /// converged; `None` while it hasn't, so every tick tries again.
     converged: Option<Stamp>,
+    /// The addresses each DNS name among the sources had when it last
+    /// resolved.
+    resolved: BTreeMap<String, Vec<String>>,
 }
 
 impl Module for Firewall {
@@ -51,13 +60,15 @@ impl Module for Firewall {
     }
 
     fn reconcile(&mut self, force: bool) -> Result<()> {
-        let stamp = Stamp::now();
+        let settings = Settings::load(fw::SETTINGS_PATH)?;
+        let cfg = Config::load(config::DEFAULT_PATH)?;
+        self.resolve(&settings.names(&cfg));
+        let stamp = Stamp::now(self.resolved.clone());
         if !force && self.converged.as_ref() == Some(&stamp) {
             return Ok(());
         }
         self.converged = None;
 
-        let settings = Settings::load(fw::SETTINGS_PATH)?;
         if !settings.enabled {
             fw::flush()?;
             self.converged = Some(stamp);
@@ -69,10 +80,12 @@ impl Module for Firewall {
 
         fw::prepare()?;
         yield_conflicting_managers()?;
-        let cfg = Config::load(config::DEFAULT_PATH)?;
         let ssh = fw::ssh_port(&settings);
         let kube = kube::Settings::load(kube::SETTINGS_PATH)?;
-        fw::apply(&settings, ssh, &cfg, &kube)?;
+        let concrete = settings.concrete(&cfg, |name| {
+            self.resolved.get(name).cloned().unwrap_or_default()
+        });
+        fw::apply(&concrete, ssh, &cfg, &kube)?;
 
         self.converged = Some(stamp);
         let from = match settings.ssh_sources() {
@@ -83,8 +96,14 @@ impl Module for Firewall {
             Some([]) => "the mesh and the nodes only".to_string(),
             Some(sources) => sources.join(", "),
         };
+        let wg = match (&settings.wg_from, cfg.mesh_enabled()) {
+            (Some(sources), true) => {
+                format!(", wireguard from {}", described(sources, &self.resolved))
+            }
+            _ => String::new(),
+        };
         eprintln!(
-            "firewall: default-deny inbound (ipv4+ipv6), ssh {ssh} from {from}, {} extra rule(s)",
+            "firewall: default-deny inbound (ipv4+ipv6), ssh {ssh} from {from}{wg}, {} extra rule(s)",
             settings.allow.len()
         );
         Ok(())
@@ -96,6 +115,54 @@ impl Module for Firewall {
         // you out of a host whose daemon will not come back.
         fw::flush()
     }
+}
+
+impl Firewall {
+    /// Look `names` up again, keeping the last answer of one that has
+    /// none now, and forgetting names no longer asked for.
+    fn resolve(&mut self, names: &[String]) {
+        self.resolved.retain(|name, _| names.contains(name));
+        for name in names {
+            let now = fw::resolve(name);
+            match (now.is_empty(), self.resolved.get(name)) {
+                (true, Some(last)) => {
+                    eprintln!(
+                        "firewall: {name} doesn't resolve now; keeping {}",
+                        last.join(", ")
+                    );
+                }
+                (true, None) => {
+                    eprintln!("firewall: {name} doesn't resolve; it lets nobody in yet")
+                }
+                (false, Some(last)) if *last == now => {}
+                (false, last) => {
+                    if let Some(last) = last {
+                        eprintln!(
+                            "firewall: {name} moved from {} to {}",
+                            last.join(", "),
+                            now.join(", ")
+                        );
+                    }
+                    self.resolved.insert(name.clone(), now);
+                }
+            }
+        }
+    }
+}
+
+/// Sources as the journal tells them: a name with the addresses it has.
+fn described(sources: &[String], resolved: &BTreeMap<String, Vec<String>>) -> String {
+    if sources.is_empty() {
+        return "the mesh's members only".into();
+    }
+    sources
+        .iter()
+        .map(|s| match resolved.get(s) {
+            Some(addrs) => format!("{s} ({})", addrs.join(", ")),
+            None => s.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Units that would load a ruleset of their own and wipe this module's
@@ -123,18 +190,22 @@ fn enabled(unit: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// When the files the firewall depends on last changed.
+/// When the files the firewall depends on last changed, and what the
+/// names among its sources resolved to.
 #[derive(PartialEq, Eq)]
-struct Stamp([Option<SystemTime>; 3]);
+struct Stamp([Option<SystemTime>; 3], BTreeMap<String, Vec<String>>);
 
 impl Stamp {
-    fn now() -> Stamp {
+    fn now(resolved: BTreeMap<String, Vec<String>>) -> Stamp {
         let mtime = |p: &str| fs::metadata(p).and_then(|m| m.modified()).ok();
-        Stamp([
-            mtime(fw::SETTINGS_PATH),
-            mtime(config::DEFAULT_PATH),
-            mtime(kube::SETTINGS_PATH),
-        ])
+        Stamp(
+            [
+                mtime(fw::SETTINGS_PATH),
+                mtime(config::DEFAULT_PATH),
+                mtime(kube::SETTINGS_PATH),
+            ],
+            resolved,
+        )
     }
 }
 

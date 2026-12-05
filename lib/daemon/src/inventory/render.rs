@@ -318,6 +318,44 @@ impl Inventory {
     }
 }
 
+impl Inventory {
+    /// The bastions that pass tcp `port` on to the Kubernetes controller
+    /// at `public`, by the address their traffic leaves with: a gateway
+    /// to that address (or a CIDR holding it), to `kube-controllers` or to
+    /// `kube-nodes`. Reads the gateways as written, so it works before
+    /// [`Inventory::expand_gateways`] and before `uc kube` has marked the
+    /// host a controller. Empty when there is no such bastion.
+    pub fn bastions_to(&self, public: &str, port: u16) -> Result<Vec<String>> {
+        let ip: Option<Ipv4Addr> = public.parse().ok();
+        let mut out = Vec::new();
+        for h in self.members() {
+            let passes = h.gateway.iter().any(|spec| {
+                let parts: Vec<&str> = spec.splitn(3, ':').collect();
+                let [proto, ports, dest] = parts.as_slice() else {
+                    return false;
+                };
+                let to_it = match *dest {
+                    KUBE_NODES | KUBE_CONTROLLERS => true,
+                    cidr => ip.is_some_and(|ip| {
+                        crate::net::Prefix::parse(cidr)
+                            .or_else(|_| crate::net::Prefix::parse(&format!("{cidr}/32")))
+                            .is_ok_and(|p| p.contains(ip))
+                    }),
+                };
+                *proto == "tcp" && port_covers(&ports.replace('-', ":"), port) && to_it
+            });
+            if !passes {
+                continue;
+            }
+            let addr = bastion_address(h)?;
+            if !out.contains(&addr) {
+                out.push(addr);
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// Whether an iptables port spec (`"22"` or `"20:30"`) covers `port`.
 fn port_covers(spec: &str, port: u16) -> bool {
     let (first, last) = spec.split_once(':').unwrap_or((spec, spec));
@@ -476,6 +514,33 @@ mod tests {
         assert!(inv.ssh_bastions(ip("203.0.113.6"), 22).unwrap().is_empty());
         assert!(inv.behind_a_bastion(ip("203.0.113.6")).unwrap());
         assert!(!inv.behind_a_bastion(ip("203.0.113.7")).unwrap());
+    }
+
+    #[test]
+    fn the_api_goes_through_the_bastions_that_pass_it_on() {
+        let by_address = "usecode_endpoint: 198.51.100.1:51820\nusecode_gateway:\n  - \
+                          tcp:6443:203.0.113.5\n  - tcp:22:203.0.113.0/24\n";
+        let by_role = "usecode_endpoint: 198.51.100.2:51820\nusecode_gateway:\n  - \
+                       tcp:6000-7000:kube-controllers\n";
+        let vars = BTreeMap::from([
+            ("bastion", member("10.10.0.1", by_address)),
+            ("bastion-2", member("10.10.0.3", by_role)),
+            ("laptop", member("10.10.0.2", "")),
+        ]);
+        let (_tmp, inv) = new_inventory(SETTINGS, &vars);
+        assert_eq!(
+            inv.bastions_to("203.0.113.5", 6443).unwrap(),
+            ["198.51.100.1", "198.51.100.2"]
+        );
+        assert_eq!(
+            inv.bastions_to("203.0.113.6", 6443).unwrap(),
+            ["198.51.100.2"]
+        );
+        assert_eq!(
+            inv.bastions_to("203.0.113.6", 22).unwrap(),
+            ["198.51.100.1"]
+        );
+        assert!(inv.bastions_to("203.0.113.6", 10250).unwrap().is_empty());
     }
 
     #[test]
