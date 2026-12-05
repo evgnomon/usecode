@@ -441,6 +441,8 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         );
     }
 
+    tell_the_rest(&nodes, &cluster_addrs)?;
+
     let roles: Vec<(&str, &str)> = nodes
         .iter()
         .map(|n| (n.name.as_str(), KUBE_CONTROLLER))
@@ -483,6 +485,65 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         return Ok(());
     }
     connect(&first.target, &first.name, &first.name, &first.public)
+}
+
+/// Hand the rest of the cluster - the nodes the controllers know as peers
+/// but weren't named, its workers - the control plane `controllers`, the
+/// way `enable --to` hands every node a new worker. Off the mesh, a
+/// worker's firewall goes by address, so a new controller wouldn't get in
+/// (kubelet, flannel, node-exporter) until `uc kube lock` ran again.
+fn tell_the_rest(nodes: &[Node], controllers: &[String]) -> Result<()> {
+    let mut rest: Vec<&String> = Vec::new();
+    for node in nodes {
+        for p in &node.settings.peers {
+            if !controllers.contains(p) && !rest.contains(&p) {
+                rest.push(p);
+            }
+        }
+    }
+    let mut missed = Vec::new();
+    for addr in rest {
+        let Some(name) = inventory_name_at(addr) else {
+            missed.push(addr.clone());
+            continue;
+        };
+        let target = match Target::reach(&name) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("note: {name}: {e}; it may not let the new controller(s) in yet");
+                continue;
+            }
+        };
+        let mut settings = read_settings(&target)?;
+        if !settings.enabled {
+            continue;
+        }
+        if learn_controllers(&mut settings, controllers, addr) {
+            deliver(&target, &name, &settings)?;
+            println!("{name}: lets the new controller(s) in");
+        }
+    }
+    if !missed.is_empty() {
+        eprintln!(
+            "note: no inventory host has the address {}; if it's off the mesh, its \
+             firewall may not let the new controller(s) in yet",
+            missed.join(", ")
+        );
+    }
+    Ok(())
+}
+
+/// Add the control plane `controllers` to the peers of a node at `own`,
+/// and to the controllers it knows of when it knows them (left unknown,
+/// every peer gets in on every port; naming only the new ones would shut
+/// the others out of etcd). Whether anything changed.
+fn learn_controllers(settings: &mut Settings, controllers: &[String], own: &str) -> bool {
+    let before = settings.clone();
+    add_peers(settings, controllers, own);
+    if settings.controllers.is_some() {
+        add_controllers(settings, controllers, own);
+    }
+    *settings != before
 }
 
 /// Whether a new cluster is founded without hardening: `--no-harden`,
@@ -2529,6 +2590,39 @@ users:
             .collect();
         add_peers(&mut s, &addrs, "10.10.0.9");
         assert_eq!(s.peers, vec!["10.10.0.5", "10.10.0.2"]);
+    }
+
+    #[test]
+    fn a_worker_learns_a_new_controller() {
+        let plane: Vec<String> = ["10.10.0.2", "10.10.0.3", "10.10.0.4"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // It knew the first two, by role.
+        let mut w = Settings {
+            enabled: true,
+            agent: true,
+            peers: vec!["10.10.0.2".into(), "10.10.0.3".into()],
+            controllers: Some(vec!["10.10.0.2".into(), "10.10.0.3".into()]),
+            ..Settings::default()
+        };
+        assert!(learn_controllers(&mut w, &plane, "10.10.0.9"));
+        assert_eq!(w.peers, plane);
+        assert_eq!(w.controllers.as_deref(), Some(&plane[..]));
+        // Told again, nothing changes (nothing is delivered).
+        assert!(!learn_controllers(&mut w, &plane, "10.10.0.9"));
+
+        // One that doesn't know the roles yet stays that way: every peer
+        // gets in on every port, the new controller too.
+        let mut old = Settings {
+            enabled: true,
+            agent: true,
+            peers: vec!["10.10.0.2".into()],
+            ..Settings::default()
+        };
+        assert!(learn_controllers(&mut old, &plane, "10.10.0.9"));
+        assert_eq!(old.peers, plane);
+        assert!(old.controllers.is_none());
     }
 
     fn controller(server: &str, cluster_init: bool, peers: &[&str]) -> Settings {
