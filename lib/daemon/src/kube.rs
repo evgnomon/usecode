@@ -53,6 +53,24 @@ pub const TOKEN_PATH: &str = "/var/lib/rancher/k3s/server/token";
 /// The Kubernetes API port.
 pub const API_PORT: u16 = 6443;
 
+/// The annotation a controller's daemon puts on its node: whether its API
+/// takes the internet ([`API_OPEN`]) or only the nodes and the bastion
+/// ([`API_LOCKED`]). `uc kube sync -C` reads it, since from a mesh member
+/// 6443 goes through the bastion and a probe proves nothing.
+pub const API_FROM_ANNOTATION: &str = "usecode.dev/api-from";
+pub const API_OPEN: &str = "open";
+pub const API_LOCKED: &str = "locked";
+
+/// What [`API_FROM_ANNOTATION`] says of a host with these settings: the
+/// API is locked only while the host firewall is on and has a list.
+pub fn api_state(settings: &Settings, firewall_on: bool) -> &'static str {
+    if firewall_on && settings.api_from.is_some() {
+        API_LOCKED
+    } else {
+        API_OPEN
+    }
+}
+
 /// The interfaces pods reach the host through (the CNI bridge and
 /// flannel's tunnels), which the firewall has to let in.
 pub const POD_INTERFACES: [&str; 3] = ["cni0", "flannel.1", "flannel-wg"];
@@ -809,6 +827,19 @@ mod tests {
 
         settings.api_from = Some(vec!["nope".into()]);
         assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn the_api_is_locked_only_with_a_list_and_the_firewall_on() {
+        let mut settings = Settings {
+            enabled: true,
+            api_from: Some(Vec::new()),
+            ..Settings::default()
+        };
+        assert_eq!(api_state(&settings, true), API_LOCKED);
+        assert_eq!(api_state(&settings, false), API_OPEN);
+        settings.api_from = None;
+        assert_eq!(api_state(&settings, true), API_OPEN);
     }
 
     #[test]

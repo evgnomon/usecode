@@ -83,6 +83,11 @@ pub struct Kube {
     /// The settings and mesh config as they were when the module last
     /// converged; `None` while it hasn't, so every tick tries again.
     converged: Option<Stamp>,
+    /// What a controller's node is still to say of its API
+    /// ([`kube::API_FROM_ANNOTATION`]), until k3s answers and it does.
+    to_note: Option<&'static str>,
+    /// Whether waiting for k3s to note it was logged already.
+    waiting: bool,
 }
 
 impl Module for Kube {
@@ -92,18 +97,40 @@ impl Module for Kube {
 
     fn reconcile(&mut self, force: bool) -> Result<()> {
         let stamp = Stamp::now();
-        if !force && self.converged.as_ref() == Some(&stamp) {
-            return Ok(());
-        }
-        self.converged = None;
+        if force || self.converged.as_ref() != Some(&stamp) {
+            self.converged = None;
+            self.to_note = None;
 
-        let settings = Settings::load(kube::SETTINGS_PATH)?;
-        if settings.enabled {
-            run(&settings)?;
-        } else {
-            off(&settings, force)?;
+            let settings = Settings::load(kube::SETTINGS_PATH)?;
+            if settings.enabled {
+                run(&settings)?;
+                if !settings.agent {
+                    // A firewall that is off, or can't be read, locks
+                    // nothing: say open rather than claim what isn't so.
+                    let firewall_on =
+                        crate::firewall::Settings::load(crate::firewall::SETTINGS_PATH)
+                            .is_ok_and(|f| f.enabled);
+                    self.to_note = Some(kube::api_state(&settings, firewall_on));
+                    self.waiting = false;
+                }
+            } else {
+                off(&settings, force)?;
+            }
+            self.converged = Some(stamp);
         }
-        self.converged = Some(stamp);
+        if let Some(state) = self.to_note {
+            match note_api(state) {
+                Ok(node) => {
+                    eprintln!("kube: node {node} says its API is {state}");
+                    self.to_note = None;
+                }
+                Err(e) if !self.waiting => {
+                    eprintln!("kube: noting the API as {state} once k3s answers ({e})");
+                    self.waiting = true;
+                }
+                Err(_) => {}
+            }
+        }
         Ok(())
     }
 
@@ -202,6 +229,28 @@ fn harden(settings: &Settings) -> Result<bool> {
         0o600,
     )?;
     Ok(restart)
+}
+
+/// Put on this controller's node whether its API is locked (`state`,
+/// [`kube::API_FROM_ANNOTATION`]); its name, as k3s names it, on success.
+fn note_api(state: &str) -> Result<String> {
+    let node = fs::read_to_string("/proc/sys/kernel/hostname")
+        .ctx("read the hostname")?
+        .trim()
+        .to_lowercase();
+    let out = Command::new(K3S_BIN)
+        .args(["kubectl", "annotate", "--overwrite", "node", &node])
+        .arg(format!("{}={state}", kube::API_FROM_ANNOTATION))
+        .stdin(Stdio::null())
+        .output()
+        .ctx("run k3s kubectl")?;
+    if !out.status.success() {
+        bail!(
+            "k3s kubectl annotate node {node}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(node)
 }
 
 /// How the node fits in its cluster, for the log.
@@ -338,15 +387,20 @@ fn systemctl_ok(args: &[&str]) -> bool {
 
 /// When the files the module depends on last changed, plus whether k3s
 /// is running - so a k3s someone stopped by hand is started again on the
-/// next tick.
+/// next tick. The firewall's settings decide whether the API is locked,
+/// which the node says.
 #[derive(PartialEq, Eq)]
-struct Stamp([Option<SystemTime>; 2], bool);
+struct Stamp([Option<SystemTime>; 3], bool);
 
 impl Stamp {
     fn now() -> Stamp {
         let mtime = |p: &str| fs::metadata(p).and_then(|m| m.modified()).ok();
         Stamp(
-            [mtime(kube::SETTINGS_PATH), mtime(config::DEFAULT_PATH)],
+            [
+                mtime(kube::SETTINGS_PATH),
+                mtime(config::DEFAULT_PATH),
+                mtime(crate::firewall::SETTINGS_PATH),
+            ],
             SERVER.active() || AGENT.active(),
         )
     }

@@ -93,6 +93,8 @@ Examples:
   uc kube sync -C                    show the plan and what would change
   uc kube sync                       configure the current context
   uc kube sync --context prod -t hcloud_csi
+  uc kube sync -C -t control_plane   prove nobody on the internet reaches the
+                                     API, the kubelets or etcd
   uc kube sync -t forgejo -e forgejo_host=git.example.com
                                      try a setting once before keeping it
 

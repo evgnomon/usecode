@@ -6,6 +6,7 @@
 //! `<role>/<step>`, so `-t hcloud_csi` selects a role.
 
 pub mod console;
+pub mod control_plane;
 pub mod dns;
 pub mod envoy_gateway;
 pub mod forgejo;

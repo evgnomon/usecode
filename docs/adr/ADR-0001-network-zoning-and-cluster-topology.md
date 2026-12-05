@@ -353,6 +353,14 @@ What that sets up:
 - The console and the usecode API mount no Kubernetes token, and reach
   the hosts only through the daemons' outbound relay (each controller
   dials the API; nothing listens on the hosts for it).
+- `uc kube sync -C` proves it (`-t control_plane`): each controller's
+  daemon notes on its node whether its API is locked
+  (`usecode.dev/api-from: locked|open`; locked takes `api_from` and the
+  host firewall on), and the check probes every node's public addresses
+  (its own, or its Hetzner server's) on 10250 and 2379-2380 from the
+  machine it runs on. It fails on an open or unknown API, or a port that
+  answers. 6443 isn't probed: from a mesh member it goes through the
+  bastion, which is let in.
 
 Not done by usecode (yet), and left to the managed services or to you:
 
@@ -367,9 +375,7 @@ Not done by usecode (yet), and left to the managed services or to you:
 - SSH on the bastion's WireGuard interface only, OIDC for kubectl,
   short-lived SSH certificates, a limit on what the bastion reaches out
   to, and a written break-glass path (#9).
-- A check that proves the API is closed from outside, in
-  `uc kube sync -C` (#38), and an egress policy that keeps the console's
-  pods off 6443 (#41).
+- An egress policy that keeps the console's pods off 6443 (#41).
 - Hardening an existing cluster in place: k3s needs `secrets-encryption` the
   same on every controller, so found a new cluster and move over (and the
   same the other way round: a hardened cluster stays hardened).

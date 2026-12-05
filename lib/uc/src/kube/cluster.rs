@@ -32,6 +32,12 @@ pub const ZONE_TAINT_KEY: &str = "usecode.dev/zone";
 /// The IngressClass k3s's own Traefik serves.
 pub const TRAEFIK_CLASS: &str = "traefik";
 
+/// The annotation a controller's usecode daemon puts on its node: `open`
+/// while its API (6443) takes the internet, `locked` while it takes the
+/// nodes and the bastion only (`uc kube lock`).
+pub const API_FROM_ANNOTATION: &str = "usecode.dev/api-from";
+pub const API_LOCKED: &str = "locked";
+
 #[derive(Debug, Clone, Default)]
 pub struct Cluster {
     /// The kubeconfig context every kubectl and helm call is pinned to, so
@@ -51,6 +57,7 @@ pub struct Node {
     pub name: String,
     pub control_plane: bool,
     pub labels: BTreeMap<String, String>,
+    pub annotations: BTreeMap<String, String>,
     pub taints: Vec<Taint>,
     /// Its internal and external IPs, as the kubelet reports them.
     pub addresses: Vec<String>,
@@ -218,6 +225,7 @@ pub fn parse_nodes(json: &str) -> Result<Vec<Node>> {
             control_plane: n.metadata.labels.contains_key(CONTROL_PLANE),
             name: n.metadata.name,
             labels: n.metadata.labels,
+            annotations: n.metadata.annotations,
             taints: n.spec.taints,
             pod_cidrs: n.spec.pod_cidrs,
             addresses: n.status.addresses.into_iter().map(|a| a.address).collect(),

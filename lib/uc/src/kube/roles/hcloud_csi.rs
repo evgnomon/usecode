@@ -557,7 +557,7 @@ fn or_none(items: &[String]) -> String {
 
 /// The project's servers, with the token `uc vm` uses, else the one the
 /// cluster already keeps in kube-system/hcloud.
-fn hetzner_servers(cluster: &Cluster) -> Result<Vec<HetznerServer>, String> {
+pub(crate) fn hetzner_servers(cluster: &Cluster) -> Result<Vec<HetznerServer>, String> {
     let token = match vm::hetzner_token() {
         Ok(token) => token,
         Err(err) => cluster_token(cluster).ok_or_else(|| format!("{err:#}"))?,
@@ -1330,9 +1330,7 @@ mod tests {
             name: name.into(),
             control_plane: cp,
             labels: l,
-            taints: Vec::new(),
-            addresses: Vec::new(),
-            pod_cidrs: Vec::new(),
+            ..Node::default()
         }
     }
 

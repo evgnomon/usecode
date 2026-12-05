@@ -40,6 +40,7 @@ pub fn plan(cluster: &Arc<Cluster>, vars: &Vars) -> Result<Plan> {
     roles::mail::tasks(&mut plan, cluster, vars)?;
     roles::dns::tasks(&mut plan, cluster, vars, &layout)?;
     roles::obs::tasks(&mut plan, cluster, vars, &layout)?;
+    roles::control_plane::tasks(&mut plan, cluster);
     Ok(plan)
 }
 
