@@ -376,6 +376,11 @@ fn inventory_names() -> HashMap<String, String> {
 /// The `HostName` ssh_config gives `host`, as `ssh -G` works it out
 /// (without connecting).
 fn ssh_hostname(host: &str) -> Option<String> {
+    ssh_option(host, "hostname")
+}
+
+/// The value ssh's config gives `key` (lowercase) for `host`, if any.
+fn ssh_option(host: &str, key: &str) -> Option<String> {
     let out = Command::new("ssh")
         .args(["-G", host])
         .stdin(Stdio::null())
@@ -384,8 +389,8 @@ fn ssh_hostname(host: &str) -> Option<String> {
         .ok()?;
     String::from_utf8_lossy(&out.stdout)
         .lines()
-        .find_map(|line| line.strip_prefix("hostname "))
-        .map(|addr| addr.trim().to_string())
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix(' '))
+        .map(|value| value.trim().to_string())
 }
 
 fn edit_list(args: &[String], add: bool) -> Result<()> {
@@ -509,9 +514,15 @@ fn over_the_mesh(name: &str) -> Result<String> {
         "" => name.to_string(),
         user => format!("{user}@{name}"),
     };
+    // Its host key is known by the name it's reached by now: check the
+    // key under the tunnel against that one, so it's the same host.
+    let known = ssh_option(name, "hostkeyalias")
+        .or_else(|| ssh_hostname(name))
+        .unwrap_or_else(|| name.to_string());
     let ok = Command::new("ssh")
         .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
         .args(["-o", &format!("HostName={addr}")])
+        .args(["-o", &format!("HostKeyAlias={known}")])
         .args([&dest, "true"])
         .stdin(Stdio::null())
         .status()
@@ -520,7 +531,8 @@ fn over_the_mesh(name: &str) -> Result<String> {
         bail!(
             "can't reach {name}'s SSH over the tunnel ({addr}) from here, so SSH from the \
              mesh only would lock you out: is this machine in the mesh? `uc net mesh add \
-             <this host>`, `uc net mesh apply`, then try `ssh -o HostName={addr} {dest}`"
+             <this host>`, `uc net mesh apply`, then try `ssh -o HostName={addr} -o \
+             HostKeyAlias={known} {dest}`"
         );
     }
     println!("{name}: SSH answers over the tunnel at {addr}");
@@ -561,8 +573,9 @@ fn point_alias(name: &str, addr: &str) {
 }
 
 /// `body`, an ssh config file with `Host name`, with its HostName
-/// pointed at `addr` and the address it had kept in a comment. `None`
-/// when the file isn't `name`'s.
+/// pointed at `addr` and the address it had kept in a comment, and as
+/// the name its host key is known by (unless it has one). `None` when
+/// the file isn't `name`'s.
 fn alias_at(body: &str, name: &str, addr: &str) -> Option<String> {
     let mut words = body
         .lines()
@@ -573,6 +586,11 @@ fn alias_at(body: &str, name: &str, addr: &str) -> Option<String> {
     if !words.any(|w| w == name) {
         return None;
     }
+    let aliased = body.lines().any(|l| {
+        l.trim_start()
+            .to_ascii_lowercase()
+            .starts_with("hostkeyalias")
+    });
     let mut out = String::new();
     for line in body.lines() {
         let trimmed = line.trim_start();
@@ -586,6 +604,9 @@ fn alias_at(body: &str, name: &str, addr: &str) -> Option<String> {
                      {indent}# its public address, for break-glass: {old}\n\
                      {indent}HostName {addr}\n"
                 ));
+                if !aliased {
+                    out.push_str(&format!("{indent}HostKeyAlias {old}\n"));
+                }
             }
             _ => {
                 out.push_str(line);
@@ -693,12 +714,17 @@ fn reach(name: &str) -> Result<Target> {
 }
 
 /// The host's current settings; an empty or missing file is the default
-/// (default-deny, SSH only).
+/// (default-deny, SSH only). Read as root: /etc/uc isn't the ssh user's to
+/// read, and a file it can't read must not pass for a missing one - the
+/// change would start from the default and drop every other setting.
 fn read_settings(target: &Target) -> Result<Settings> {
-    let body = target.output(&format!(
-        "cat {} 2>/dev/null || true",
-        firewall::SETTINGS_PATH
-    ))?;
+    let body = target
+        .output_as_root(&[
+            "sh".into(),
+            "-c".into(),
+            format!("cat {} 2>/dev/null || true", firewall::SETTINGS_PATH),
+        ])
+        .ctx("read the firewall settings (root, through sudo -n)")?;
     if body.trim().is_empty() {
         return Ok(Settings::default());
     }
@@ -750,6 +776,7 @@ mod tests {
         assert!(new.contains("    HostName 10.10.0.1\n"), "{new}");
         assert!(new.contains("break-glass: 81.27.109.188"), "{new}");
         assert!(new.contains("    User vm\n"), "{new}");
+        assert!(new.contains("    HostKeyAlias 81.27.109.188\n"), "{new}");
         assert!(!new.contains("HostName 81.27.109.188"), "{new}");
         // Again, nothing changes.
         assert_eq!(alias_at(&new, "bastion", "10.10.0.1").unwrap(), new);

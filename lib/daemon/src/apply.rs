@@ -161,12 +161,17 @@ fn ssh_through_bastion(inv: &Inventory, host: &Host) -> Result<()> {
     Ok(())
 }
 
-/// A host's firewall settings; none written yet is the default.
+/// A host's firewall settings; none written yet is the default. Read as
+/// root: /etc/uc isn't the ssh user's to read, and a file it can't read
+/// must not pass for a missing one, or every other setting is dropped.
 fn read_firewall(target: &Target) -> Result<Settings> {
-    let body = target.output(&format!(
-        "cat {} 2>/dev/null || true",
-        firewall::SETTINGS_PATH
-    ))?;
+    let body = target
+        .output_as_root(&[
+            "sh".into(),
+            "-c".into(),
+            format!("cat {} 2>/dev/null || true", firewall::SETTINGS_PATH),
+        ])
+        .ctx("read the firewall settings (root, through sudo -n)")?;
     if body.trim().is_empty() {
         return Ok(Settings::default());
     }

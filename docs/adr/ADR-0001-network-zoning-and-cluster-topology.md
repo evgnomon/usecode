@@ -350,6 +350,12 @@ What that sets up:
   looks the names up again every minute, keeps a name's last addresses
   while it doesn't resolve, and lets the mesh's members with an endpoint
   in either way. `ssh-from` takes DNS names the same way.
+- The bastion's SSH takes the mesh only:
+  `uc net firewall ssh-from bastion --mesh` closes 22 on its public
+  address, once this machine reaches its SSH over the tunnel, and points
+  the `bastion` ssh alias at its mesh address (the public one is kept in
+  a comment, with the host key under it, for break-glass: give that
+  address to a new host).
 - The console and the usecode API mount no Kubernetes token, and reach
   the hosts only through the daemons' outbound relay (each controller
   dials the API; nothing listens on the hosts for it).
@@ -372,9 +378,9 @@ Not done by usecode (yet), and left to the managed services or to you:
 - Default-deny network policies for your own namespaces, and for `obs`.
 - The kubelet from the controllers (and the node obs scrapes from) only:
   today every node reaches every other node's 10250 and 9100 (#39).
-- SSH on the bastion's WireGuard interface only, OIDC for kubectl,
-  short-lived SSH certificates, a limit on what the bastion reaches out
-  to, and a written break-glass path (#9).
+- sshd itself bound to the bastion's mesh address (the firewall alone
+  keeps 22 off its public address today), OIDC for kubectl, short-lived
+  SSH certificates, and a limit on what the bastion reaches out to.
 - An egress policy that keeps the console's pods off 6443 (#41).
 - Hardening an existing cluster in place: k3s needs `secrets-encryption` the
   same on every controller, so found a new cluster and move over (and the
