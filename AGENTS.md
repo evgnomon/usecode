@@ -48,5 +48,8 @@ General rules for working in the usecode project.
 * Keep issues small enough to close in one session, so they close often. When an issue (or what's left of it) won't be done in this session, split it: put each part that's left in an issue of its own.
   * Each new issue starts with a link back to where it came from ("Part 2 of #3"), names related issues (#N), and carries over the context it needs.
 
+# Answering me
+* When I ask what's open, at risk or left to do, list only what is: a gap, an exposure, something that needs me. Leave out what already works as designed, and reassurance like "if X happens, Y handles it". If nothing is open, say so in one line.
+
 # Working directory
 * Note the directory you received the prompt in. When the task is done, `cd` back to it, so the user isn't left in the last directory you switched to.
