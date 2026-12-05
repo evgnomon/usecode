@@ -10,6 +10,10 @@
 //! needs, persists IP forwarding if it forwards ports, and brings the
 //! tunnel and the forwards up. It converges again whenever either file
 //! changes, and keeps retrying while something it needs is missing.
+//!
+//! When the daemon stops it takes the tunnel down, unless the firewall
+//! settings keep their rules on stop (a bastion): then the tunnel stays
+//! up with them, so SSH over the mesh still gets in.
 
 use std::fs;
 use std::time::SystemTime;
@@ -20,6 +24,7 @@ use crate::app::{self, Progress};
 use crate::config::{self, Config};
 use crate::daemon::{Module, host};
 use crate::error::{Context, Result};
+use crate::firewall as fw;
 use crate::keys;
 
 /// Where IPv4 forwarding is persisted for a host that forwards ports.
@@ -30,6 +35,9 @@ pub struct Mesh {
     /// The config and key as they were when the mesh last converged;
     /// `None` while it hasn't, so every tick tries again.
     converged: Option<Stamp>,
+    /// Whether the firewall settings kept the rules, and so the tunnel,
+    /// on stop when last read.
+    keep: bool,
 }
 
 impl Module for Mesh {
@@ -38,6 +46,7 @@ impl Module for Mesh {
     }
 
     fn reconcile(&mut self, force: bool) -> Result<()> {
+        self.keep = fw::Settings::keep_on_stop_at(fw::SETTINGS_PATH, self.keep);
         let stamp = Stamp::now();
         if !force && self.converged.as_ref() == Some(&stamp) {
             return Ok(());
@@ -61,6 +70,12 @@ impl Module for Mesh {
     }
 
     fn stop(&mut self) -> Result<()> {
+        // With the firewall kept (a bastion), the tunnel stays too: it is
+        // the way in once SSH takes the mesh only.
+        if fw::Settings::keep_on_stop_at(fw::SETTINGS_PATH, self.keep) {
+            eprintln!("mesh: tunnel kept up (the firewall's keep_on_stop)");
+            return Ok(());
+        }
         app::down(&Config::load(config::DEFAULT_PATH)?)
     }
 }

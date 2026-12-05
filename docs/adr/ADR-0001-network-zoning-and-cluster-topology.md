@@ -356,6 +356,14 @@ What that sets up:
   the `bastion` ssh alias at its mesh address (the public one is kept in
   a comment, with the host key under it, for break-glass: give that
   address to a new host).
+- The bastion keeps its firewall when its daemon stops:
+  `uc net firewall keep-on-stop bastion`. A crash or the restart of
+  `uc daemon install` leaves 22 and 51820 closed to everyone off the
+  allow-list, and the tunnel up, so SSH over the mesh still works.
+  Other hosts open up when their daemon stops, so a dead daemon can't
+  lock anyone out. After a reboot the rules are back on the daemon's
+  first pass; in the seconds before, nothing listens on 51820 and SSH
+  takes keys only.
 - The console and the usecode API mount no Kubernetes token, and reach
   the hosts only through the daemons' outbound relay (each controller
   dials the API; nothing listens on the hosts for it).

@@ -104,10 +104,22 @@ pub struct Settings {
     /// IPv6 source only the IPv6 one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow: Vec<String>,
+    /// Leave the rules in place when the daemon stops, and the mesh's
+    /// tunnel up with them, instead of opening the host. Off by default,
+    /// so a host whose daemon won't come back can't lock anyone out; on
+    /// for a bastion, whose break-glass is moving its address to a new
+    /// host, not getting into the old one. Set with `uc net firewall
+    /// keep-on-stop`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub keep_on_stop: bool,
 }
 
 fn yes() -> bool {
     true
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl Default for Settings {
@@ -119,6 +131,7 @@ impl Default for Settings {
             wg_from: None,
             ssh_via: Vec::new(),
             allow: Vec::new(),
+            keep_on_stop: false,
         }
     }
 }
@@ -175,6 +188,19 @@ impl Settings {
             }
         }
         Ok(())
+    }
+
+    /// Whether the daemon leaves the rules (and the tunnel) in place when
+    /// it stops: [`Settings::keep_on_stop`], while the policy is on.
+    pub fn kept_on_stop(&self) -> bool {
+        self.enabled && self.keep_on_stop
+    }
+
+    /// Whether the settings at `path` keep the rules when the daemon
+    /// stops; `last`, what they said when last read, if they can't be
+    /// read now.
+    pub fn keep_on_stop_at(path: &str, last: bool) -> bool {
+        Settings::load(path).map_or(last, |s| s.kept_on_stop())
     }
 
     /// Who may reach SSH: `None` for anyone, else only these sources.
@@ -958,6 +984,34 @@ mod tests {
             &inbound_rules(Family::V4, &open, 22, &cfg, &kube::Settings::default()).unwrap(),
         );
         assert!(v4.contains(&"-p udp --dport 51820 -j ACCEPT".to_string()));
+    }
+
+    #[test]
+    fn keep_on_stop_is_off_by_default_and_written_only_when_on() {
+        let default = Settings::default();
+        assert!(!default.kept_on_stop());
+        assert!(!default.encode().unwrap().contains("keep_on_stop"));
+        let kept = Settings {
+            keep_on_stop: true,
+            ..Settings::default()
+        };
+        let body = kept.encode().unwrap();
+        assert!(body.contains("keep_on_stop = true"), "{body}");
+        assert!(Settings::parse(&body).unwrap().kept_on_stop());
+        // An open host has nothing to keep.
+        let off = Settings {
+            enabled: false,
+            ..kept
+        };
+        assert!(!off.kept_on_stop());
+        // A file that can't be read (here a directory) leaves what it
+        // said last; a missing one is the default, which doesn't keep.
+        assert!(Settings::keep_on_stop_at("/", true));
+        assert!(!Settings::keep_on_stop_at("/", false));
+        assert!(!Settings::keep_on_stop_at(
+            "/nonexistent/firewall.toml",
+            true
+        ));
     }
 
     #[test]

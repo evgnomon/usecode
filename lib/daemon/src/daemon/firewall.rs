@@ -32,6 +32,22 @@
 //! usually starts with `flush ruleset`) would wipe them, so it is
 //! disabled. The daemon is the firewall's owner now, and reapplies on
 //! every boot.
+//!
+//! When the daemon stops, the module takes its chain away, so a host
+//! whose daemon won't come back can't lock anyone out - unless the
+//! settings keep it ([`crate::firewall::Settings::keep_on_stop`], for a
+//! bastion): then the rules stay in force, as iptables state, through a
+//! crash or the restart of `uc daemon install`, and the daemon rebuilds
+//! them when it starts again. The mesh module keeps the tunnel up with
+//! them, so SSH over the mesh still works.
+//!
+//! A reboot clears iptables, so until the daemon's first pass after one
+//! the host has no rules. That window is left open on purpose: it is the
+//! seconds between the network coming up and the daemon starting, nothing
+//! listens on the WireGuard port before the daemon brings the tunnel up,
+//! and SSH takes keys only (the ssh module's drop-in is on disk). Closing
+//! it would mean starting the daemon before the network, where the mesh
+//! and the DNS names among the sources can't converge.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -52,6 +68,8 @@ pub struct Firewall {
     /// The addresses each DNS name among the sources had when it last
     /// resolved.
     resolved: BTreeMap<String, Vec<String>>,
+    /// Whether the settings kept the rules on stop when last read.
+    keep: bool,
 }
 
 impl Module for Firewall {
@@ -61,6 +79,7 @@ impl Module for Firewall {
 
     fn reconcile(&mut self, force: bool) -> Result<()> {
         let settings = Settings::load(fw::SETTINGS_PATH)?;
+        self.keep = settings.kept_on_stop();
         let cfg = Config::load(config::DEFAULT_PATH)?;
         self.resolve(&settings.names(&cfg));
         let stamp = Stamp::now(self.resolved.clone());
@@ -102,17 +121,29 @@ impl Module for Firewall {
             }
             _ => String::new(),
         };
+        let kept = if settings.keep_on_stop {
+            ", kept when the daemon stops"
+        } else {
+            ""
+        };
         eprintln!(
-            "firewall: default-deny inbound (ipv4+ipv6), ssh {ssh} from {from}{wg}, {} extra rule(s)",
+            "firewall: default-deny inbound (ipv4+ipv6), ssh {ssh} from {from}{wg}, {} extra rule(s){kept}",
             settings.allow.len()
         );
         Ok(())
     }
 
     fn stop(&mut self) -> Result<()> {
-        // Leave the host reachable if the daemon goes away: the daemon is
-        // what keeps the rules current, and a stale default-deny can lock
-        // you out of a host whose daemon will not come back.
+        // A bastion keeps its rules: opening it to anyone while the daemon
+        // is away is the wrong way round there.
+        if Settings::keep_on_stop_at(fw::SETTINGS_PATH, self.keep) {
+            eprintln!("firewall: rules kept in force (keep_on_stop)");
+            return Ok(());
+        }
+        // Else leave the host reachable if the daemon goes away: the
+        // daemon is what keeps the rules current, and a stale
+        // default-deny can lock you out of a host whose daemon will not
+        // come back.
         fw::flush()
     }
 }

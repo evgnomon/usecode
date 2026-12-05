@@ -73,6 +73,8 @@ pub fn parse_chain(out: &str) -> Vec<LiveRule> {
 pub struct Host {
     pub name: String,
     pub enabled: bool,
+    /// Whether the daemon leaves the rules in place when it stops.
+    pub keep_on_stop: bool,
     pub ssh_port: u16,
     /// The `allow` entries of the settings.
     pub allow: Vec<String>,
@@ -318,6 +320,8 @@ pub struct View {
     other: Vec<(String, &'static str)>,
     problems: Vec<String>,
     has_allow: bool,
+    /// The rules stay in force when the daemon stops.
+    kept: bool,
 }
 
 impl View {
@@ -331,6 +335,7 @@ impl View {
             other: Vec::new(),
             problems: Vec::new(),
             has_allow: false,
+            kept: false,
         }
     }
 
@@ -461,6 +466,7 @@ pub fn view(host: &Host, live: &[Live]) -> View {
         other,
         problems,
         has_allow: !host.allow.is_empty(),
+        kept: host.enabled && host.keep_on_stop,
     }
 }
 
@@ -547,6 +553,12 @@ pub fn render(host: &Host, live: &[Live]) -> String {
             "  Your own rules: none yet (e.g. uc net firewall allow {name} tcp:443).\n"
         ));
     }
+    if v.kept {
+        out.push_str(
+            "  Kept when the daemon stops: these rules stay in force while it is away \
+             (keep-on-stop).\n",
+        );
+    }
     out.push_str(&other_rules(&v, "  "));
     for problem in &v.problems {
         out.push_str(&format!("  ! {problem}\n"));
@@ -609,6 +621,18 @@ pub fn render_cluster(views: &[View]) -> String {
             "Firewall on but no rules in force yet at {}: every port is open \
              (is the daemon running? uc daemon reload HOST).\n",
             names(&pending)
+        ));
+    }
+    let kept: Vec<&str> = views
+        .iter()
+        .filter(|v| v.kept && v.state == State::On)
+        .map(|v| v.name.as_str())
+        .collect();
+    if !kept.is_empty() {
+        out.push_str(&format!(
+            "Rules kept when the daemon stops at {} (keep-on-stop); elsewhere every port opens \
+             while it is away.\n",
+            names(&kept)
         ));
     }
     for v in views {
@@ -780,6 +804,7 @@ mod tests {
             kube_peers: vec!["2.31.7.49".into(), "37.27.150.180".into()],
             mesh: None,
             names: HashMap::from([("2.31.7.49".to_string(), "cp-2".to_string())]),
+            ..Host::default()
         }
     }
 
@@ -893,6 +918,24 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("UC_FIREWALL -s"), "{text}");
+    }
+
+    #[test]
+    fn rules_kept_on_stop_are_said_so() {
+        let kept = Host {
+            keep_on_stop: true,
+            ..host()
+        };
+        let text = render(&kept, &live(V4, V6));
+        assert!(text.contains("Kept when the daemon stops"), "{text}");
+        assert!(!render(&host(), &live(V4, V6)).contains("Kept when"));
+        let mut bastion = view(&kept, &live(V4, V6));
+        bastion.name = "bastion".into();
+        let cluster = render_cluster(&[bastion, view(&host(), &live(V4, V6))]);
+        assert!(
+            cluster.contains("Rules kept when the daemon stops at bastion (keep-on-stop)"),
+            "{cluster}"
+        );
     }
 
     /// A node of a three-node cluster: two controllers and a worker.

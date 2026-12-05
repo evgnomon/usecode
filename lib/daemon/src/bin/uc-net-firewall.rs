@@ -66,6 +66,13 @@ the host and the daemon there reloads.
                               list replaces the last one; the mesh's
                               members with an endpoint get in either way
   wg-from HOST --anyone       let anyone reach it again (the default)
+  keep-on-stop HOST           keep the rules in force, and the mesh's
+                              tunnel up, when the daemon stops (a crash,
+                              a restart), instead of opening every port:
+                              for a bastion, whose break-glass is moving
+                              its address to a new host
+  keep-on-stop HOST --off     open the host when the daemon stops again
+                              (the default)
   enable HOST                 turn the default-deny policy on
   disable HOST                turn it off (open the host)
 
@@ -97,8 +104,8 @@ fn run(args: &[String]) -> Result<()> {
             println!("{USAGE}");
             Ok(())
         }
-        "status" | "allow" | "unallow" | "ssh-port" | "ssh-from" | "wg-from" | "enable"
-        | "disable"
+        "status" | "allow" | "unallow" | "ssh-port" | "ssh-from" | "wg-from" | "keep-on-stop"
+        | "enable" | "disable"
             if wants_help(rest) =>
         {
             let section = usage_of(USAGE, &format!("  {cmd} "));
@@ -112,6 +119,7 @@ fn run(args: &[String]) -> Result<()> {
         "ssh-port" => ssh_port(rest),
         "ssh-from" => ssh_from(rest),
         "wg-from" => wg_from(rest),
+        "keep-on-stop" => keep_on_stop(rest),
         "enable" => set_enabled(rest, true),
         "disable" => set_enabled(rest, false),
         other => bail!("{USAGE}\n\nunknown command {other:?}"),
@@ -289,6 +297,7 @@ fn gather(target: &Target, name: &str, names: &HashMap<String, String>) -> Resul
     let host = report::Host {
         name: name.to_string(),
         enabled: settings.enabled,
+        keep_on_stop: settings.keep_on_stop,
         ssh_port,
         allow: settings.allow.clone(),
         kube_api: kube.enabled && !kube.agent,
@@ -683,6 +692,31 @@ fn source_address(from: &str) -> Result<String> {
         .and_then(|mut addrs| addrs.find(|a| a.is_ipv4()))
         .map(|a| a.ip().to_string())
         .ok_or_else(|| err!("can't resolve {public} ({from}) to an address"))
+}
+
+const KEEP_ON_STOP_USAGE: &str = "usage: uc net firewall keep-on-stop HOST [--off]";
+
+/// Whether the host keeps its rules (and tunnel) when its daemon stops.
+fn keep_on_stop(args: &[String]) -> Result<()> {
+    let (name, rest) = split(args, KEEP_ON_STOP_USAGE)?;
+    let keep = match rest {
+        [] => true,
+        [off] if off == "--off" => false,
+        _ => bail!("{KEEP_ON_STOP_USAGE}"),
+    };
+    update(name, |settings| {
+        settings.keep_on_stop = keep;
+        Ok(())
+    })?;
+    if keep {
+        println!(
+            "{name}: the rules stay in force when the daemon stops; after a reboot they are back \
+             once it starts"
+        );
+    } else {
+        println!("{name}: every port opens when the daemon stops");
+    }
+    Ok(())
 }
 
 fn set_enabled(args: &[String], enabled: bool) -> Result<()> {

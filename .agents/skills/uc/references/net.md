@@ -45,6 +45,8 @@ uc net firewall ssh-port web1 2222           # keep this port open for SSH
 uc net firewall ssh-from web1 bastion home.example.net   # SSH from these only
 uc net firewall wg-from bastion home.example.net 198.51.100.0/24  # the bastion's allow-list
 uc net firewall wg-from bastion --anyone     # open WireGuard again
+uc net firewall keep-on-stop bastion         # rules stay when the daemon stops
+uc net firewall keep-on-stop bastion --off   # open the host when it stops (default)
 uc net firewall enable web1                  # turn default-deny on
 uc net firewall disable web1                 # open the host
 ```
@@ -52,6 +54,11 @@ uc net firewall disable web1                 # open the host
 `ssh-from` and `wg-from` take addresses, CIDRs, inventory hosts and DNS
 names (a home router's DDNS name): the daemon looks names up again every
 minute. The mesh's members with an endpoint always reach WireGuard.
+
+When the daemon stops, a host's rules go and every port opens, so a dead
+daemon can't lock anyone out. `keep-on-stop` (for a bastion) keeps them,
+and the mesh's tunnel with them; `status` says so. After a reboot the
+rules are back once the daemon starts.
 
 Before `enable`, `ssh-from` or `wg-from` on a remote host, check with
 `status` that you'd still get in, or you lock yourself out: `ask: true`.

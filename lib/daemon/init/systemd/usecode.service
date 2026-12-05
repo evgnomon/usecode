@@ -31,7 +31,9 @@ Group=root
 
 Restart=always
 RestartSec=5
-# Stopping takes each module down, e.g. the tunnel and its forwards.
+# Stopping takes each module down, e.g. the tunnel and its forwards -
+# unless the firewall keeps its rules on stop (a bastion), which keeps
+# the tunnel up too.
 TimeoutStopSec=30
 
 [Install]
