@@ -50,6 +50,12 @@ the host and the daemon there reloads.
                               bastion and your own; the list replaces the
                               last one. The mesh and the other Kubernetes
                               nodes get in either way
+  ssh-from HOST --mesh        SSH from the mesh only (and, on a Kubernetes
+                              node, the other nodes): closed on the public
+                              address, as a bastion wants it (ADR-0001).
+                              Only once this machine reaches HOST's SSH
+                              over the tunnel; HOST's ssh alias then points
+                              at its mesh address
   ssh-from HOST --anyone      let anyone reach SSH again (the default)
   wg-from HOST SOURCE...      only let these reach the WireGuard mesh's
                               port: the bastion's allow-list. Addresses,
@@ -430,17 +436,28 @@ fn ssh_port(args: &[String]) -> Result<()> {
     })
 }
 
-const SSH_FROM_USAGE: &str = "usage: uc net firewall ssh-from HOST (SOURCE... | --anyone)";
+const SSH_FROM_USAGE: &str = "usage: uc net firewall ssh-from HOST (SOURCE... | --mesh | --anyone)";
 
 /// Who may reach SSH on a host: the sources given (addresses, CIDRs or
-/// host names, taken by their public address), or anyone again.
+/// host names, taken by their public address), the mesh only, or anyone
+/// again.
 fn ssh_from(args: &[String]) -> Result<()> {
     let (name, rest) = split(args, SSH_FROM_USAGE)?;
     let anyone = rest.iter().any(|a| a == "--anyone");
-    let given: Vec<&String> = rest.iter().filter(|a| *a != "--anyone").collect();
-    let sources = match (anyone, given.is_empty()) {
-        (true, true) => None,
-        (false, false) => {
+    let mesh = rest.iter().any(|a| a == "--mesh");
+    let given: Vec<&String> = rest
+        .iter()
+        .filter(|a| *a != "--anyone" && *a != "--mesh")
+        .collect();
+    if let Some(flag) = given.iter().find(|a| a.starts_with("--")) {
+        bail!("{SSH_FROM_USAGE}\n\nunknown option {flag:?}");
+    }
+    let sources = match (anyone, mesh, given.is_empty()) {
+        (true, false, true) => None,
+        // The mesh's interface takes everything, so no source is the
+        // mesh only (and the nodes, by their own rules).
+        (false, true, true) => Some(Vec::new()),
+        (false, false, false) => {
             let mut sources = Vec::new();
             for from in given {
                 let addr = source_address(from)?;
@@ -452,6 +469,11 @@ fn ssh_from(args: &[String]) -> Result<()> {
         }
         _ => bail!("{SSH_FROM_USAGE}"),
     };
+    let tunnel = if mesh {
+        Some(over_the_mesh(name)?)
+    } else {
+        None
+    };
     update(name, |settings| {
         settings.ssh_from = sources;
         if !settings.ssh_via.is_empty() {
@@ -462,7 +484,116 @@ fn ssh_from(args: &[String]) -> Result<()> {
             );
         }
         Ok(())
-    })
+    })?;
+    if let Some(addr) = tunnel {
+        point_alias(name, &addr);
+    }
+    Ok(())
+}
+
+/// The mesh address SSH on `name` is reached by once it takes the mesh
+/// only - after making sure it is: `name` is in the mesh, and this
+/// machine gets into its SSH over the tunnel now. Anything less would
+/// lock everyone out.
+fn over_the_mesh(name: &str) -> Result<String> {
+    let host = uc_daemon::remote::inventory_host(name)
+        .filter(|h| h.mesh_enabled && !h.address.is_empty())
+        .ok_or_else(|| {
+            err!(
+                "{name} isn't in the mesh (no usecode_mesh_enabled and usecode_address in \
+                 the inventory), so SSH from the mesh only would let nobody in"
+            )
+        })?;
+    let addr = host.address.clone();
+    let dest = match host.ansible_user.as_str() {
+        "" => name.to_string(),
+        user => format!("{user}@{name}"),
+    };
+    let ok = Command::new("ssh")
+        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
+        .args(["-o", &format!("HostName={addr}")])
+        .args([&dest, "true"])
+        .stdin(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        bail!(
+            "can't reach {name}'s SSH over the tunnel ({addr}) from here, so SSH from the \
+             mesh only would lock you out: is this machine in the mesh? `uc net mesh add \
+             <this host>`, `uc net mesh apply`, then try `ssh -o HostName={addr} {dest}`"
+        );
+    }
+    println!("{name}: SSH answers over the tunnel at {addr}");
+    Ok(addr)
+}
+
+/// Point the ssh alias `uc vm` wrote for `name` at its mesh address
+/// `addr`, keeping its public one in a comment for break-glass; or say
+/// what to change when there is none to edit.
+fn point_alias(name: &str, addr: &str) {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let files = [
+        format!("{home}/.ssh/config.d/{name}.conf"),
+        format!("/etc/ssh/ssh_config.d/{name}.conf"),
+    ];
+    for file in &files {
+        let Ok(body) = fs::read_to_string(file) else {
+            continue;
+        };
+        let Some(new) = alias_at(&body, name, addr) else {
+            continue;
+        };
+        if new == body {
+            return;
+        }
+        match fs::write(file, new) {
+            Ok(()) => println!("{name}: ssh {name} goes over the tunnel now ({file})"),
+            Err(e) => eprintln!("note: can't write {file} ({e}); set HostName {addr} there"),
+        }
+        return;
+    }
+    if ssh_hostname(name).as_deref() != Some(addr) {
+        eprintln!(
+            "note: {name}'s SSH takes the mesh only now: reach it at {addr} (HostName {addr} \
+             in its ssh alias, or ansible_host: {addr} in its host_vars)"
+        );
+    }
+}
+
+/// `body`, an ssh config file with `Host name`, with its HostName
+/// pointed at `addr` and the address it had kept in a comment. `None`
+/// when the file isn't `name`'s.
+fn alias_at(body: &str, name: &str, addr: &str) -> Option<String> {
+    let mut words = body
+        .lines()
+        .map(str::trim)
+        .find(|l| l.to_ascii_lowercase().starts_with("host "))?
+        .split_whitespace()
+        .skip(1);
+    if !words.any(|w| w == name) {
+        return None;
+    }
+    let mut out = String::new();
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        let mut parts = trimmed.split_whitespace();
+        let key = parts.next().unwrap_or_default();
+        match parts.next() {
+            Some(old) if key.eq_ignore_ascii_case("hostname") && old != addr => {
+                let indent = &line[..line.len() - trimmed.len()];
+                out.push_str(&format!(
+                    "{indent}# SSH takes the mesh only (uc net firewall ssh-from {name} --mesh);\n\
+                     {indent}# its public address, for break-glass: {old}\n\
+                     {indent}HostName {addr}\n"
+                ));
+            }
+            _ => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    Some(out)
 }
 
 const WG_FROM_USAGE: &str = "usage: uc net firewall wg-from HOST (SOURCE... | --anyone)";
@@ -606,4 +737,23 @@ fn deliver(target: &Target, name: &str, settings: &Settings) -> Result<()> {
         });
     target.remove_all(&dir);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_alias_is_pointed_at_the_mesh_keeping_the_public_address() {
+        let body = "Host bastion\n    HostName 81.27.109.188\n    User vm\n    Port 22\n";
+        let new = alias_at(body, "bastion", "10.10.0.1").unwrap();
+        assert!(new.contains("    HostName 10.10.0.1\n"), "{new}");
+        assert!(new.contains("break-glass: 81.27.109.188"), "{new}");
+        assert!(new.contains("    User vm\n"), "{new}");
+        assert!(!new.contains("HostName 81.27.109.188"), "{new}");
+        // Again, nothing changes.
+        assert_eq!(alias_at(&new, "bastion", "10.10.0.1").unwrap(), new);
+        // Another host's file is left alone.
+        assert!(alias_at(body, "cp-1", "10.10.0.2").is_none());
+    }
 }
