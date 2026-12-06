@@ -370,3 +370,46 @@ fn the_kube_role_is_kept_in_host_vars_and_taken_out_again() {
     let text = fs::read_to_string(inv.host_vars_path("cp-1")).unwrap();
     assert_eq!(text, "---\n# hand comment\nansible_user: root\n");
 }
+
+#[test]
+fn the_firewall_is_kept_in_host_vars_without_ssh_via() {
+    let vars = BTreeMap::from([(
+        "bastion",
+        "---\n# hand comment\nansible_user: vm\n\nusecode_kube: worker\n".to_string(),
+    )]);
+    let (_tmp, mut inv) = new_inventory("usecode_network: 10.10.0.0/24\n", &vars);
+
+    let mut settings = FirewallSettings {
+        wg_from: Some(vec!["home.example.com".into()]),
+        ssh_via: vec!["203.0.113.1".into()],
+        ..FirewallSettings::default()
+    };
+    assert!(inv.set_firewall("bastion", &settings).unwrap());
+    assert!(!inv.set_firewall("bastion", &settings).unwrap());
+    let back = Inventory::load(&inv.dir).unwrap();
+    let kept = back.host("bastion").unwrap().firewall.clone().unwrap();
+    assert_eq!(kept.wg_from, Some(vec!["home.example.com".to_string()]));
+    assert!(kept.ssh_via.is_empty());
+    assert_eq!(back.host("bastion").unwrap().kube, KUBE_WORKER);
+
+    settings.wg_from = Some(vec!["other.example.com".into()]);
+    settings.allow = vec!["tcp:443".into()];
+    assert!(inv.set_firewall("bastion", &settings).unwrap());
+    let text = fs::read_to_string(inv.host_vars_path("bastion")).unwrap();
+    assert_eq!(text.matches("usecode_firewall:").count(), 1, "{text}");
+    assert!(!text.contains("home.example.com"), "{text}");
+    assert!(
+        text.starts_with("---\n# hand comment\nansible_user: vm\n\nusecode_kube: worker\n"),
+        "{text}"
+    );
+
+    // The kube role is set after it, and neither eats the other.
+    assert!(inv.set_kube("bastion", KUBE_CONTROLLER).unwrap());
+    let back = Inventory::load(&inv.dir).unwrap();
+    let host = back.host("bastion").unwrap();
+    assert_eq!(host.kube, KUBE_CONTROLLER);
+    assert_eq!(
+        host.firewall.as_ref().unwrap().allow,
+        vec!["tcp:443".to_string()]
+    );
+}

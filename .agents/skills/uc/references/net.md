@@ -34,7 +34,11 @@ Config is `/etc/uc/config.toml` (0600, root); keys are under
 ## uc net firewall
 
 Default-deny inbound, IPv4 and IPv6, everything but SSH closed unless allowed.
-Changes go to `/etc/uc/firewall.toml` on the host and the daemon reloads.
+Changes are kept in the inventory first (`usecode_firewall` in
+`~/.config/usecode/inventory/host_vars/HOST.yml`), then go to
+`/etc/uc/firewall.toml` on the host and the daemon reloads. Look there for a
+host's firewall config (DDNS names in `wg_from`/`ssh_from` included), not
+only on the host.
 
 ```bash
 uc net firewall status web1
@@ -49,6 +53,8 @@ uc net firewall keep-on-stop bastion         # rules stay when the daemon stops
 uc net firewall keep-on-stop bastion --off   # open the host when it stops (default)
 uc net firewall enable web1                  # turn default-deny on
 uc net firewall disable web1                 # open the host
+uc net firewall save [web1...]               # keep what the hosts have now in the inventory
+uc net firewall apply [web1...]              # deliver the kept settings again
 ```
 
 `ssh-from` and `wg-from` take addresses, CIDRs, inventory hosts and DNS

@@ -34,6 +34,7 @@ General rules for working in the usecode project.
 
 # The user's config
 * The user config is `~/.config/usecode` (the same directory as `~/src/github.com/<user>/config`).
+* Settings a command makes for a host or service (firewall allow-lists and their DDNS names, mesh, DNS, kube values, ...) are stored in the user config first (for a host, its `inventory/host_vars/<host>.yml`) and delivered from there. A host or a provider never holds the only copy: a new setting comes with the stored place it lives, and a way to deliver it again (`apply`) and to take in what a host has now (`save`).
 
 # Git
 * Use `git commit -s` to sign your commits.

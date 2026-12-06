@@ -162,7 +162,22 @@ pub struct Host {
         skip_serializing_if = "String::is_empty"
     )]
     pub kube: String,
+
+    /// The host's firewall settings, as `uc net firewall` last set them:
+    /// the copy kept here, from which the host's /etc/uc/firewall.toml is
+    /// delivered (`uc net firewall apply`). Sources such as a home
+    /// router's DDNS name live here, not only on the host. `ssh_via` is
+    /// never stored: `uc net mesh apply` works it out on the host.
+    #[serde(
+        rename = "usecode_firewall",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub firewall: Option<FirewallSettings>,
 }
+
+/// [`Host::firewall`]'s type.
+pub use crate::firewall::Settings as FirewallSettings;
 
 /// [`Host::kube`] for a Kubernetes controller.
 pub const KUBE_CONTROLLER: &str = "controller";
@@ -347,6 +362,11 @@ impl Inventory {
                 path.display()
             );
         }
+        if let Some(settings) = &host.firewall {
+            settings
+                .validate()
+                .with_ctx(|| format!("{}: usecode_firewall", path.display()))?;
+        }
         Ok(host)
     }
 
@@ -371,6 +391,53 @@ impl Inventory {
             .with_ctx(|| format!("write {}", path.display()))?;
         host.kube = role.to_string();
         Ok(true)
+    }
+
+    /// Keep `name`'s firewall settings ([`Host::firewall`]) in its
+    /// host_vars file, without `ssh_via`, which `uc net mesh apply` works
+    /// out on the host. Only that key's lines change. Returns whether
+    /// anything changed.
+    pub fn set_firewall(&mut self, name: &str, settings: &FirewallSettings) -> Result<bool> {
+        let path = self.host_vars_path(name);
+        let Some(host) = self.hosts.iter_mut().find(|h| h.name == name) else {
+            bail!("{name} is not in the inventory");
+        };
+        let mut keep = settings.clone();
+        keep.ssh_via.clear();
+        keep.validate()?;
+        let same = host
+            .firewall
+            .as_ref()
+            .map(|old| {
+                let mut old = old.clone();
+                old.ssh_via.clear();
+                serde_yaml::to_string(&old).ok() == serde_yaml::to_string(&keep).ok()
+            })
+            .unwrap_or(false);
+        if same {
+            return Ok(false);
+        }
+        #[derive(Serialize)]
+        struct Block<'a> {
+            usecode_firewall: &'a FirewallSettings,
+        }
+        let block = serde_yaml::to_string(&Block {
+            usecode_firewall: &keep,
+        })
+        .with_ctx(|| format!("encode the firewall settings of {name}"))?;
+        let text = fs::read_to_string(&path).with_ctx(|| format!("read {}", path.display()))?;
+        fs::write(
+            &path,
+            with_key(&text, "usecode_firewall", FIREWALL_NOTE, &block),
+        )
+        .with_ctx(|| format!("write {}", path.display()))?;
+        host.firewall = Some(keep);
+        Ok(true)
+    }
+
+    /// Where `name`'s settings are kept, for telling the user.
+    pub fn host_vars_file(&self, name: &str) -> PathBuf {
+        self.host_vars_path(name)
     }
 
     /// Record a host with the daemon only - no address, no key, the
@@ -674,16 +741,48 @@ const KUBE_NOTE: &str = "# Its part in Kubernetes, kept by `uc kube`: a bastion'
 /// A host_vars file's text with `usecode_kube` set to `role`, or taken
 /// out when `role` is empty. Every other line stays as it was.
 fn with_kube(text: &str, role: &str) -> String {
-    let mut out: String = text
-        .lines()
-        .filter(|l| !l.starts_with("usecode_kube:") && !KUBE_NOTE.lines().any(|n| n == *l))
-        .map(|l| format!("{l}\n"))
-        .collect();
+    let block = match role {
+        "" => String::new(),
+        role => format!("usecode_kube: {role}\n"),
+    };
+    with_key(text, "usecode_kube", KUBE_NOTE, &block)
+}
+
+/// The comment `uc net firewall` puts above [`Host::firewall`].
+const FIREWALL_NOTE: &str = "# Its firewall, kept by `uc net firewall` and delivered from here to\n\
+# /etc/uc/firewall.toml on the host (`uc net firewall apply`).\n";
+
+/// A host_vars file's text with the top-level `key` (its line, the
+/// indented lines under it and `note`) taken out, and `block` - the key
+/// as YAML - appended below `note`; only taken out when `block` is
+/// empty. Every other line stays as it was.
+fn with_key(text: &str, key: &str, note: &str, block: &str) -> String {
+    let head = format!("{key}:");
+    let mut out = String::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with(&head) {
+            inside = true;
+            continue;
+        }
+        if inside && line.starts_with([' ', '\t']) {
+            continue;
+        }
+        inside = false;
+        if note.lines().any(|n| n == line) {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
     while out.ends_with("\n\n") {
         out.pop();
     }
-    if !role.is_empty() {
-        out.push_str(&format!("\n{KUBE_NOTE}usecode_kube: {role}\n"));
+    if !block.is_empty() {
+        out.push_str(&format!("\n{note}{block}"));
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
     }
     out
 }

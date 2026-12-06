@@ -4,10 +4,11 @@
 //! `uc net firewall`: sets a host's inbound firewall policy from the
 //! control node. See [`uc_daemon::firewall`] for the policy itself.
 //!
-//! Every change is worked out against the host's current
-//! /etc/uc/firewall.toml, delivered back as a [`Bundle`] the daemon there
-//! joins (so it writes the file itself and reloads), and never touches a
-//! rule the daemon does not own.
+//! Every change is worked out against the settings kept in the inventory
+//! (`usecode_firewall` in the host's host_vars; the host's current
+//! /etc/uc/firewall.toml the first time), kept there, and delivered as a
+//! [`Bundle`] the daemon on the host joins (so it writes the file itself
+//! and reloads). It never touches a rule the daemon does not own.
 
 use std::collections::HashMap;
 use std::fs;
@@ -28,8 +29,10 @@ use uc_daemon::{bail, err};
 const USAGE: &str = "usage: uc net firewall COMMAND HOST [ARGS...]
 
 Default-deny inbound firewall on a host, IPv4 and IPv6: everything but SSH
-is closed unless allowed. Changes are written to /etc/uc/firewall.toml on
-the host and the daemon there reloads.
+is closed unless allowed. Changes are kept in the inventory first
+(usecode_firewall in host_vars/HOST.yml of ~/.config/usecode/inventory),
+then written to /etc/uc/firewall.toml on the host and the daemon there
+reloads, so the host never holds the only copy.
 
   status [HOST...] [--raw]    what the live rules let in, from where and why;
                               without HOST, for every host of the inventory,
@@ -75,6 +78,13 @@ the host and the daemon there reloads.
                               (the default)
   enable HOST                 turn the default-deny policy on
   disable HOST                turn it off (open the host)
+  save [HOST...]              keep what the hosts have now in the
+                              inventory (settings made by hand, or before
+                              the inventory kept them); without HOST,
+                              every host of the inventory
+  apply [HOST...]             deliver the settings kept in the inventory
+                              to the hosts again; without HOST, every
+                              host that has some kept
 
 HOST is an inventory name or any ssh destination ([USER@]HOST or an alias
 from ~/.ssh/config).";
@@ -105,7 +115,7 @@ fn run(args: &[String]) -> Result<()> {
             Ok(())
         }
         "status" | "allow" | "unallow" | "ssh-port" | "ssh-from" | "wg-from" | "keep-on-stop"
-        | "enable" | "disable"
+        | "enable" | "disable" | "save" | "apply"
             if wants_help(rest) =>
         {
             let section = usage_of(USAGE, &format!("  {cmd} "));
@@ -122,6 +132,8 @@ fn run(args: &[String]) -> Result<()> {
         "keep-on-stop" => keep_on_stop(rest),
         "enable" => set_enabled(rest, true),
         "disable" => set_enabled(rest, false),
+        "save" => save(rest),
+        "apply" => apply(rest),
         other => bail!("{USAGE}\n\nunknown command {other:?}"),
     }
 }
@@ -731,15 +743,140 @@ fn set_enabled(args: &[String], enabled: bool) -> Result<()> {
     })
 }
 
-/// Read-modify-write the host's settings, then have the daemon pick them
-/// up. The host is how `uc daemon reload` reaches one: through the
-/// inventory if it is there, as an ssh destination if not.
+/// Change a host's settings: starting from the copy kept in the
+/// inventory (`usecode_firewall` in its host_vars), else from what the
+/// host has now, keep the result there first and then have the daemon
+/// pick it up. The host never holds the only copy. The host is how `uc
+/// daemon reload` reaches one: through the inventory if it is there, as
+/// an ssh destination if not.
 fn update(name: &str, f: impl FnOnce(&mut Settings) -> Result<()>) -> Result<()> {
     let target = reach(name)?;
-    let mut settings = read_settings(&target)?;
+    let current = read_settings(&target)?;
+    let mut inv = stored_inventory(name)?;
+    let mut settings = match inv
+        .as_ref()
+        .and_then(|inv| inv.host(name)?.firewall.clone())
+    {
+        Some(mut stored) => {
+            stored.ssh_via = current.ssh_via.clone();
+            stored
+        }
+        None => current,
+    };
     f(&mut settings)?;
-    deliver(&target, name, &settings)?;
+    match inv.as_mut() {
+        Some(inv) => {
+            inv.set_firewall(name, &settings)?;
+            println!("{name}: kept in {}", inv.host_vars_file(name).display());
+        }
+        None => eprintln!(
+            "note: {name} is not in the inventory, so its settings are only on the host; \
+             `uc daemon install {name}` adds it, then `uc net firewall save {name}`"
+        ),
+    }
+    deliver(&target, name, &settings).map_err(|e| {
+        err!("{e}\n\nthe settings are kept; `uc net firewall apply {name}` delivers them again")
+    })?;
     println!("{name}: firewall settings updated");
+    Ok(())
+}
+
+/// The inventory, when `name` is one of its hosts.
+fn stored_inventory(name: &str) -> Result<Option<Inventory>> {
+    let Ok(dir) = inventory::find() else {
+        return Ok(None);
+    };
+    let inv = Inventory::load(&dir)?;
+    Ok(inv.host(name).is_some().then_some(inv))
+}
+
+/// The hosts named, or every host of the inventory.
+fn hosts_or_all(args: &[String], usage: &str) -> Result<(Inventory, Vec<String>)> {
+    if let Some(flag) = args.iter().find(|a| a.starts_with('-')) {
+        bail!("{usage}\n\nunknown option {flag:?}");
+    }
+    let dir = inventory::find()?;
+    let inv = Inventory::load(&dir)?;
+    let names = match args {
+        [] => inv.hosts.iter().map(|h| h.name.clone()).collect(),
+        named => {
+            for name in named {
+                if inv.host(name).is_none() {
+                    bail!("{name} is not in the inventory; `uc daemon install {name}` adds it");
+                }
+            }
+            named.to_vec()
+        }
+    };
+    Ok((inv, names))
+}
+
+const SAVE_USAGE: &str = "usage: uc net firewall save [HOST...]";
+
+/// Keep what the hosts have now in the inventory: for settings made
+/// before the inventory kept them, or by hand on a host.
+fn save(args: &[String]) -> Result<()> {
+    let (mut inv, names) = hosts_or_all(args, SAVE_USAGE)?;
+    let mut failed = 0;
+    for name in &names {
+        let current = match reach(name).and_then(|target| read_settings(&target)) {
+            Ok(current) => current,
+            Err(e) => {
+                eprintln!("{name}: {e}");
+                failed += 1;
+                continue;
+            }
+        };
+        match inv.set_firewall(name, &current)? {
+            true => println!("{name}: kept in {}", inv.host_vars_file(name).display()),
+            false => println!("{name}: already kept as it is"),
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} of {} hosts not saved", names.len());
+    }
+    Ok(())
+}
+
+const APPLY_USAGE: &str = "usage: uc net firewall apply [HOST...]";
+
+/// Deliver the settings kept in the inventory to the hosts, keeping the
+/// `ssh_via` `uc net mesh apply` set on each.
+fn apply(args: &[String]) -> Result<()> {
+    let (inv, names) = hosts_or_all(args, APPLY_USAGE)?;
+    let named = !args.is_empty();
+    let mut failed = 0;
+    for name in &names {
+        let Some(stored) = inv.host(name).and_then(|h| h.firewall.clone()) else {
+            if named {
+                eprintln!(
+                    "{name}: no firewall kept in the inventory; `uc net firewall save {name}` \
+                     keeps what it has now"
+                );
+                failed += 1;
+            }
+            continue;
+        };
+        let result = reach(name).and_then(|target| {
+            let current = read_settings(&target)?;
+            let mut settings = stored;
+            settings.ssh_via = current.ssh_via.clone();
+            if settings.encode()? == current.encode()? {
+                println!("{name}: already as kept");
+                return Ok(());
+            }
+            deliver(&target, name, &settings)?;
+            println!("{name}: firewall settings applied");
+            Ok(())
+        });
+        if let Err(e) = result {
+            eprintln!("{name}: {e}");
+            failed += 1;
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} of {} hosts not applied", names.len());
+    }
     Ok(())
 }
 

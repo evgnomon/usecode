@@ -81,8 +81,13 @@ uc net firewall allow edge tcp:443:2001:db8::/32   # IPv6 source
 uc net firewall ssh-port edge 2657          # sshd isn't on 22
 ```
 
-Each of those writes `/etc/uc/firewall.toml` on the host and reloads the
-daemon there, which reapplies the chain. The module never touches a rule
+Each of those keeps the settings in your inventory first (`usecode_firewall`
+in `~/.config/usecode/inventory/host_vars/edge.yml`), then writes
+`/etc/uc/firewall.toml` on the host and reloads the daemon there, which
+reapplies the chain. So your allow-lists, DDNS names included, live in
+your config next to everything else, and a rebuilt host gets them back with
+`uc net firewall apply edge`. Settings made before the inventory kept them
+are taken in with `uc net firewall save`. The module never touches a rule
 it doesn't own, so anything else on the host keeps its own firewall
 rules. Because the daemon is the rules' owner now, it also turns off an
 enabled `nftables.service` (whose config usually `flush ruleset`s
