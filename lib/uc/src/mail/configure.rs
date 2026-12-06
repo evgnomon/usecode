@@ -262,6 +262,46 @@ impl Existing {
     }
 }
 
+/// The Stalwart settings whose defaults tell port 25 by `local_port`.
+const BY_PORT: [&str; 4] = [
+    "x:MtaStageEhlo",
+    "x:MtaStageAuth",
+    "x:MtaStageData",
+    "x:SenderAuth",
+];
+
+/// The fields of `object` whose expressions test `local_port` against 25,
+/// tested against the listener `smtp` instead, as a patch.
+fn by_listener(object: &Value, smtp: &str) -> Value {
+    let rewrite = |s: &str| {
+        s.replace("local_port == 25", &format!("listener == '{smtp}'"))
+            .replace("local_port != 25", &format!("listener != '{smtp}'"))
+    };
+    let mut patch = serde_json::Map::new();
+    for (field, expr) in object.as_object().into_iter().flatten() {
+        if expr.get("else").is_none() {
+            continue;
+        }
+        let mut new = expr.clone();
+        if let Some(e) = new["else"].as_str() {
+            new["else"] = json!(rewrite(e));
+        }
+        if let Some(rules) = new["match"].as_object_mut() {
+            for rule in rules.values_mut() {
+                for part in ["if", "then"] {
+                    if let Some(s) = rule[part].as_str() {
+                        rule[part] = json!(rewrite(s));
+                    }
+                }
+            }
+        }
+        if new != *expr {
+            patch.insert(field.clone(), new);
+        }
+    }
+    Value::Object(patch)
+}
+
 fn host_name(name: &str) -> String {
     name.trim().trim_end_matches('.').to_ascii_lowercase()
 }
@@ -800,6 +840,37 @@ pub async fn run(opts: Options) -> Result<bool> {
             patch: json!({"overrideProxyTrustedNetworks": trusted}),
             restart: true,
         });
+    }
+    // Stalwart tells mail from other servers from submissions by
+    // `local_port == 25`. Behind a proxy the port is the proxy's (the
+    // Envoys listen on 10025), so port 25 would want a login from every
+    // server delivering mail. Its listener's name holds either way.
+    if let Some(smtp) = listeners
+        .iter()
+        .find(|l| mail_port(l) == Some(25))
+        .and_then(|l| l["name"].as_str())
+    {
+        for kind in BY_PORT {
+            let now = stalwart.singleton(kind).await?;
+            let patch = by_listener(&now, smtp);
+            if patch.as_object().is_some_and(|p| !p.is_empty()) {
+                let fields: Vec<&str> = patch
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|p| p.keys().map(String::as_str))
+                    .collect();
+                changes.push(Change::Stalwart {
+                    what: format!(
+                        "{kind}: {} by the listener '{smtp}', not port 25",
+                        fields.join(", ")
+                    ),
+                    kind,
+                    id: "singleton".into(),
+                    patch,
+                    restart: true,
+                });
+            }
+        }
     }
 
     // DNS, zone by zone.
@@ -1352,6 +1423,33 @@ mod tests {
 
     fn lines(changes: &[Change]) -> Vec<String> {
         changes.iter().map(|c| c.line("mail.example.com")).collect()
+    }
+
+    #[test]
+    fn port_25_rules_go_by_the_listener() {
+        let auth = json!({
+            "id": "singleton",
+            "maxFailures": {"match": {}, "else": "3"},
+            "saslMechanisms": {"match": {
+                "0": {"if": "local_port != 25 && is_tls", "then": "[plain, login]"},
+            }, "else": "false"},
+            "require": {"match": {}, "else": "local_port != 25"},
+        });
+        assert_eq!(
+            by_listener(&auth, "smtp"),
+            json!({
+                "saslMechanisms": {"match": {
+                    "0": {"if": "listener != 'smtp' && is_tls", "then": "[plain, login]"},
+                }, "else": "false"},
+                "require": {"match": {}, "else": "listener != 'smtp'"},
+            })
+        );
+        // Done once, there is nothing left to change.
+        let mut done = auth.clone();
+        for (k, v) in by_listener(&auth, "smtp").as_object().unwrap() {
+            done[k] = v.clone();
+        }
+        assert_eq!(by_listener(&done, "smtp"), json!({}));
     }
 
     #[test]
