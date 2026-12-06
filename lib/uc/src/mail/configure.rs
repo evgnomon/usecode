@@ -19,7 +19,9 @@
 //!   certificate from `/tls` instead. It also gets a submission listener on
 //!   587, which the mail apps that don't do 465 use. Once the mail ports
 //!   are on the edge, its mail listeners take the PROXY protocol from the
-//!   Envoys' pod networks, so it sees who connected.
+//!   Envoys' pod networks, so it sees who connected. It resolves through
+//!   the unbound the mail role runs next to it, which asks the DNS
+//!   blocklists (Spamhaus, ...) itself: they refuse public resolvers.
 //!
 //! On the edge the mail name points at the nodes the edge answers on (the
 //! ingress nodes), while reverse DNS and SPF stay with the workers Stalwart
@@ -36,7 +38,8 @@ use crate::kube::remote::{kubectl, kubectl_json};
 use crate::kube::roles::envoy_gateway;
 use crate::kube::roles::hcloud_csi::{LOCATION_LABEL, PROVIDER, PROVIDER_KEY, cluster_token};
 use crate::kube::roles::mail::{
-    MAIL_SERVICE, NAME, NAMESPACE, TLS_SECRET, listener_networks, mail_port, proxy_networks,
+    MAIL_SERVICE, NAME, NAMESPACE, RESOLVER_PORT, TLS_SECRET, dns_resolver, has_resolver,
+    listener_networks, mail_port, proxy_networks, uses_resolver,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -841,6 +844,33 @@ pub async fn run(opts: Options) -> Result<bool> {
             restart: true,
         });
     }
+    // The spam filter's blocklists refuse public resolvers; the sidecar
+    // asks them itself. Not before the pod has it, or nothing resolves.
+    let resolver = stalwart.singleton("x:DnsResolver").await?;
+    if !uses_resolver(&resolver) {
+        let deployment =
+            kubectl_json(context, &["-n", NAMESPACE, "get", "deployment", NAME]).await?;
+        if has_resolver(&deployment) {
+            changes.push(Change::Stalwart {
+                what: format!(
+                    "resolve through its own unbound (127.0.0.1:{RESOLVER_PORT}), not {}, so \
+                     Spamhaus and other blocklists answer its spam filter",
+                    resolver["@type"].as_str().unwrap_or("another resolver")
+                ),
+                kind: "x:DnsResolver",
+                id: "singleton".into(),
+                patch: dns_resolver(),
+                restart: true,
+            });
+        } else {
+            notes.push(
+                "Stalwart's pod has no resolver of its own yet, so its spam filter gets \
+                 nothing from Spamhaus and other blocklists: run `uc kube sync` for the mail \
+                 role, then this again"
+                    .into(),
+            );
+        }
+    }
     // Stalwart tells mail from other servers from submissions by
     // `local_port == 25`. Behind a proxy the port is the proxy's (the
     // Envoys listen on 10025), so port 25 would want a login from every
@@ -1201,8 +1231,8 @@ pub async fn run(opts: Options) -> Result<bool> {
     }
     drop(stalwart);
     if restart {
-        // Stalwart reads its listeners and certificate when it starts.
-        println!("restarting Stalwart for its new listener and certificate");
+        // Stalwart reads its listeners, certificate and resolver when it starts.
+        println!("restarting Stalwart for its new settings");
         kubectl(
             context,
             &[

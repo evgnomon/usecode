@@ -31,10 +31,16 @@
 //! Traefik is off moves them. The same certificate is mounted at `/tls`
 //! for those ports, and a renewed one restarts Stalwart on the next run.
 //!
+//! Stalwart resolves through its own unbound, a sidecar in its pod on
+//! 127.0.0.1:5335: DNS blocklists like Spamhaus refuse queries that come
+//! through public resolvers, which is where the cluster's DNS forwards to,
+//! so the spam filter would get nothing from them.
+//!
 //! Stalwart keeps its settings in its own store, so the role puts the server
 //! there, its setup wizard makes the domains and accounts, and
 //! [`uc mail configure`](crate::mail::configure) does the rest: DNS, reverse
-//! DNS and giving the mail ports the certificate.
+//! DNS, giving the mail ports the certificate and pointing Stalwart's
+//! resolver at the sidecar.
 //!
 //! [Stalwart]: https://stalw.art
 //!
@@ -103,6 +109,77 @@ pub const MAIL_PORTS: [(&str, u16); 5] = [
 const HOSTNAME: &str = "kubernetes.io/hostname";
 /// The pod annotation that restarts Stalwart when its certificate is renewed.
 const TLS_ANNOTATION: &str = "usecode.dev/tls-not-after";
+/// Stalwart's own recursive resolver, a sidecar in its pod: DNS blocklists
+/// (Spamhaus, ...) refuse queries that come through public resolvers, so
+/// the spam filter asks the blocklists itself, through it.
+pub const RESOLVER: &str = "resolver";
+const RESOLVER_IMAGE: &str = "klutchell/unbound:1.26.2";
+/// Where the resolver answers, inside the pod; above 1024, as it isn't root.
+pub const RESOLVER_PORT: u16 = 5335;
+/// The image's unbound user, which owns its root hints and trust anchor.
+const RESOLVER_UID: u32 = 101;
+const RESOLVER_GID: u32 = 102;
+/// The pod annotation that restarts Stalwart when the resolver's config changes.
+const RESOLVER_ANNOTATION: &str = "usecode.dev/resolver-conf";
+/// unbound's config: validating, recursive, caching, on the pod's loopback only.
+const RESOLVER_CONF: &str = "\
+server:
+    do-daemonize: no
+    username: \"\"
+    chroot: \"\"
+    directory: \"/var/unbound\"
+    logfile: \"\"
+    pidfile: \"\"
+    verbosity: 1
+    interface: 127.0.0.1
+    port: 5335
+    access-control: 127.0.0.0/8 allow
+    do-ip4: yes
+    do-ip6: no
+    do-udp: yes
+    do-tcp: yes
+    root-hints: /var/unbound/root.hints
+    auto-trust-anchor-file: /var/unbound/root.key
+    harden-glue: yes
+    harden-dnssec-stripped: yes
+    edns-buffer-size: 1232
+    prefetch: yes
+    num-threads: 1
+    so-sndbuf: 0
+    msg-cache-size: 16m
+    rrset-cache-size: 32m
+";
+
+/// Stalwart's `x:DnsResolver` that asks the [`RESOLVER`] sidecar, over UDP
+/// and TCP: DANE wants a name server it can reach over TCP.
+pub fn dns_resolver() -> Value {
+    let server = |protocol: &str| {
+        json!({"address": "127.0.0.1", "port": RESOLVER_PORT, "protocol": protocol})
+    };
+    // Stalwart's lists are maps keyed by their index.
+    json!({"@type": "Custom", "servers": {"0": server("udp"), "1": server("tcp")}})
+}
+
+/// Whether Stalwart's `x:DnsResolver` asks the [`RESOLVER`] sidecar.
+pub fn uses_resolver(current: &Value) -> bool {
+    let servers: Vec<&Value> = match &current["servers"] {
+        Value::Array(a) => a.iter().collect(),
+        Value::Object(m) => m.values().collect(),
+        _ => Vec::new(),
+    };
+    current["@type"] == "Custom"
+        && !servers.is_empty()
+        && servers
+            .iter()
+            .all(|s| s["address"] == "127.0.0.1" && s["port"] == RESOLVER_PORT)
+}
+
+/// Whether the deployment `deployment` runs the [`RESOLVER`] sidecar.
+pub fn has_resolver(deployment: &Value) -> bool {
+    deployment["spec"]["template"]["spec"]["initContainers"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(|c| c["name"] == RESOLVER))
+}
 
 /// What the user decided, from the variables.
 #[derive(Debug, Clone, Default)]
@@ -199,7 +276,8 @@ impl Settings {
                 .iter()
                 .map(|(name, port)| json!({"name": name, "containerPort": port})),
         );
-        let annotations = tls.map_or_else(|| json!({}), |t| json!({TLS_ANNOTATION: t}));
+        let mut annotations = tls.map_or_else(|| json!({}), |t| json!({TLS_ANNOTATION: t}));
+        annotations[RESOLVER_ANNOTATION] = json!(resolver_hash());
         let mut placement = vec![
             json!({"key": CONTROL_PLANE, "operator": "DoesNotExist"}),
             json!({"key": PROVIDER_KEY, "operator": "In", "values": [PROVIDER]}),
@@ -235,6 +313,37 @@ impl Settings {
                             "nodeSelectorTerms": [{"matchExpressions": placement}]
                         }}},
                         "securityContext": restricted_pod(UID),
+                        // A native sidecar: it starts, and answers, before
+                        // Stalwart does, which checks its resolver at start.
+                        "initContainers": [{
+                            "name": RESOLVER,
+                            "image": RESOLVER_IMAGE,
+                            "restartPolicy": "Always",
+                            "args": ["-c", "/etc/unbound/pod/unbound.conf"],
+                            "securityContext": {
+                                "allowPrivilegeEscalation": false,
+                                "capabilities": {"drop": ["ALL"]},
+                                "runAsUser": RESOLVER_UID,
+                                "runAsGroup": RESOLVER_GID,
+                            },
+                            // From inside the pod: it answers on the pod's
+                            // loopback only, which the kubelet doesn't reach.
+                            // localhost is unbound's own, so no recursion.
+                            "startupProbe": {
+                                "exec": {"command": [
+                                    "drill", "-p", RESOLVER_PORT.to_string(), "@127.0.0.1", "localhost",
+                                ]},
+                                "periodSeconds": 2,
+                                "failureThreshold": 30,
+                            },
+                            "volumeMounts": [
+                                {"name": RESOLVER, "mountPath": "/etc/unbound/pod", "readOnly": true},
+                            ],
+                            "resources": {
+                                "requests": {"cpu": "10m", "memory": "32Mi"},
+                                "limits": {"memory": "256Mi"},
+                            },
+                        }],
                         "containers": [{
                             "name": NAME,
                             "image": format!("{IMAGE}:{}", self.version),
@@ -263,6 +372,7 @@ impl Settings {
                             {"name": "data", "persistentVolumeClaim": {"claimName": CLAIM}},
                             // cert-manager makes it once the name resolves.
                             {"name": "tls", "secret": {"secretName": TLS_SECRET, "optional": true}},
+                            {"name": RESOLVER, "configMap": {"name": RESOLVER}},
                         ],
                     },
                 },
@@ -288,7 +398,13 @@ impl Settings {
                 )).collect::<Vec<_>>(),
             },
         });
-        let mut items = vec![claim, deployment, web];
+        let resolver = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": meta(RESOLVER),
+            "data": {"unbound.conf": RESOLVER_CONF},
+        });
+        let mut items = vec![claim, resolver, deployment, web];
         if self.edge {
             items.push(mail);
             items.extend(self.passthrough().objects());
@@ -302,6 +418,15 @@ impl Settings {
         items.extend(self.site().objects());
         json!({"apiVersion": "v1", "kind": "List", "items": items})
     }
+}
+
+/// A short hash of [`RESOLVER_CONF`], so a change to it restarts the pod.
+fn resolver_hash() -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(RESOLVER_CONF.as_bytes())[..6]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The networks Stalwart's mail listeners take the PROXY protocol from:
@@ -831,6 +956,9 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
     if s.edge && rollout.success() {
         problems.extend(proxy_trusted(ctx, cluster).await);
     }
+    if rollout.success() {
+        resolver_used(ctx, cluster).await;
+    }
 
     if !problems.is_empty() {
         bail!("{}\n\n{}", problems.join("\n"), logs(ctx, cluster).await);
@@ -922,6 +1050,29 @@ async fn dns_follows(
     }
     ctx.log(&format!("{host} points where the mail ports answer"));
     Ok(None)
+}
+
+/// Tells when Stalwart asks another resolver than its [`RESOLVER`] sidecar,
+/// so the blocklists refuse its spam filter.
+async fn resolver_used(ctx: &Ctx, cluster: &Cluster) {
+    let current = match Stalwart::admin(&cluster.context).await {
+        Ok(stalwart) => stalwart.singleton("x:DnsResolver").await,
+        Err(err) => Err(err),
+    };
+    match current {
+        Ok(r) if uses_resolver(&r) => ctx.log(&format!(
+            "Stalwart resolves through its own unbound (127.0.0.1:{RESOLVER_PORT})"
+        )),
+        Ok(r) => ctx.note(&format!(
+            "warning: Stalwart resolves through {}, not its own unbound, so Spamhaus and \
+             other blocklists refuse its spam filter: run `uc mail configure`",
+            r["@type"].as_str().unwrap_or("another resolver")
+        )),
+        Err(err) => ctx.note(&format!(
+            "can't ask Stalwart which resolver it uses ({err:#}); `uc mail configure` \
+             sees to it"
+        )),
+    }
 }
 
 /// What keeps Stalwart's mail listeners from taking the Envoys' PROXY
@@ -1196,10 +1347,56 @@ mod tests {
                 ["annotations"]
                 .clone()
         };
-        assert_eq!(annotations(None), json!({}));
+        assert!(annotations(None).get(TLS_ANNOTATION).is_none());
         assert_eq!(
             annotations(Some("2027-01-01T00:00:00Z"))[TLS_ANNOTATION],
             "2027-01-01T00:00:00Z"
         );
+    }
+
+    #[test]
+    fn resolves_through_its_own_unbound() {
+        let m = settings().manifest("10Gi", None);
+        let deployment = item(&m, "Deployment");
+        assert!(has_resolver(deployment));
+        let spec = &deployment["spec"]["template"]["spec"];
+        let sidecar = &spec["initContainers"][0];
+        assert_eq!(sidecar["restartPolicy"], "Always");
+        let probe = sidecar["startupProbe"]["exec"]["command"].as_array().unwrap();
+        assert!(probe.contains(&json!(RESOLVER_PORT.to_string())));
+        assert!(
+            spec["volumes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["configMap"]["name"] == RESOLVER)
+        );
+        let conf = item(&m, "ConfigMap")["data"]["unbound.conf"]
+            .as_str()
+            .unwrap();
+        assert!(conf.contains(&format!("port: {RESOLVER_PORT}\n")));
+        assert!(conf.contains("interface: 127.0.0.1\n"));
+        assert_eq!(
+            deployment["spec"]["template"]["metadata"]["annotations"][RESOLVER_ANNOTATION],
+            resolver_hash()
+        );
+        assert_eq!(
+            crate::kube::restricted_violations(spec),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn tells_whether_stalwart_asks_the_sidecar() {
+        assert!(uses_resolver(&dns_resolver()));
+        let servers = dns_resolver()["servers"].clone();
+        let as_list = json!({"@type": "Custom", "servers": [servers["0"], servers["1"]]});
+        assert!(uses_resolver(&as_list));
+        assert!(!uses_resolver(&json!({"@type": "System", "id": "singleton"})));
+        assert!(!uses_resolver(&json!({"@type": "Custom", "servers": [
+            {"address": "8.8.8.8", "port": 53, "protocol": "udp"}
+        ]})));
+        // DANE needs one it reaches over TCP.
+        assert!(servers.as_object().unwrap().values().any(|s| s["protocol"] == "tcp"));
     }
 }
