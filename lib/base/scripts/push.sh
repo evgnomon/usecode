@@ -8,12 +8,13 @@
 #
 #   push.sh <local image> <tag> [registry host]
 #
-# Without a registry host it's the one the registry's Ingress answers on.
+# Without a registry host it's registry_host from the user config, the one
+# `uc ws up` pulls from (`uc ws registry`).
 set -euo pipefail
 
 image=$1
 tag=$2
-registry=${3:-$(kubectl -n registry get ingress registry -o jsonpath='{.spec.rules[0].host}')}
+registry=${3:-$(uc ws registry)}
 secret() {
   kubectl -n registry get secret registry-auth -o "jsonpath={.data.$1}" | base64 -d
 }

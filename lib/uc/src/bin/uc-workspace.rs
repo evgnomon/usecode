@@ -74,6 +74,16 @@ enum Command {
     },
     /// The workspaces and whether they run.
     Ls,
+    /// The cluster's own registry, registry_host, that `up` pulls from
+    /// and `make -C lib/base push` pushes to.
+    Registry {
+        /// Set a variable, e.g. -e registry_host=registry.example.com.
+        #[arg(short = 'e', long = "extra-var", value_name = "KEY=VALUE")]
+        extra_vars: Vec<String>,
+        /// The user config, as for `uc kube sync`.
+        #[arg(long, value_name = "FILE", env = "UC_CONFIGURE_CONFIG")]
+        config: Option<PathBuf>,
+    },
     /// A shell in a workspace, or a command (after --).
     Ssh {
         #[arg(default_value = "dev")]
@@ -163,7 +173,7 @@ async fn run(cli: Cli) -> Result<()> {
         | Command::Start { name }
         | Command::Down { name, .. }
         | Command::Proxy { name } => Some(name.as_str()),
-        Command::Ls => None,
+        Command::Ls | Command::Registry { .. } => None,
     };
     if let Some(name) = name {
         ws::check_name(name)?;
@@ -181,16 +191,8 @@ async fn run(cli: Cli) -> Result<()> {
             extra_vars,
             config,
         } => {
-            let vars = Vars::load(LoadOptions {
-                profile: None,
-                extra: extra_vars,
-                roles_dir: None,
-                config_file: config,
-                overlay: vec!["kube".into(), context.clone()],
-            })?;
-            let registry = var::<String>(&vars, "registry_host")?
-                .map(|r| r.trim().trim_end_matches('.').to_lowercase())
-                .filter(|r| !r.is_empty());
+            let vars = load_vars(&context, extra_vars, config)?;
+            let registry = registry_host(&vars)?;
             let image =
                 image
                     .or(var(&vars, "workspace_image")?)
@@ -216,6 +218,19 @@ async fn run(cli: Cli) -> Result<()> {
             write_ssh_config(&vars.home, &context, &spec.name, &spec.user.name)
         }
         Command::Ls => ls(&context).await,
+        Command::Registry { extra_vars, config } => {
+            let vars = load_vars(&context, extra_vars, config)?;
+            match registry_host(&vars)? {
+                Some(r) => {
+                    println!("{r}");
+                    Ok(())
+                }
+                None => bail!(
+                    "no registry_host for {context}: set it under kube: {context}: in \
+                     ~/.config/usecode/kube.yaml, or pass -e registry_host=HOST"
+                ),
+            }
+        }
         Command::Ssh { name, user, args } => {
             let user = ws::local_user(&home()?, user)?;
             ssh(&context, &name, &user.name, &args)
@@ -248,6 +263,24 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Down { name, purge } => down(&context, &name, purge).await,
         Command::Proxy { name } => proxy(&context, &name).await,
     }
+}
+
+/// The user config for `context`, as `uc kube sync` reads it.
+fn load_vars(context: &str, extra: Vec<String>, config: Option<PathBuf>) -> Result<Vars> {
+    Vars::load(LoadOptions {
+        profile: None,
+        extra,
+        roles_dir: None,
+        config_file: config,
+        overlay: vec!["kube".into(), context.to_string()],
+    })
+}
+
+/// `registry_host`, the cluster's own registry, when it has one.
+fn registry_host(vars: &Vars) -> Result<Option<String>> {
+    Ok(var::<String>(vars, "registry_host")?
+        .map(|r| r.trim().trim_end_matches('.').to_lowercase())
+        .filter(|r| !r.is_empty()))
 }
 
 /// This program, for the ProxyCommand.

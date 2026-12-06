@@ -29,7 +29,7 @@ The SSH host keys live there too, so ssh never asks you to trust it twice.
 
 ```sh
 make image                        # localhost/usecode-base:<commit>
-make push                         # to your cluster's registry, as <commit> and latest
+make push                         # to registry_host (uc ws registry), as <commit> and latest
 make push REGISTRY=registry.example.com
 ```
 

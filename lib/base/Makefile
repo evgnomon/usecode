@@ -2,7 +2,7 @@
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
 IMAGE ?= localhost/usecode-base
-# The cluster's registry, else the one its `registry` Ingress answers on.
+# The registry to push to, else registry_host from the user config.
 REGISTRY ?=
 TAG ?= $(shell git rev-parse --short HEAD)
 # The uc release mise installs in the image: the newest v* tag.

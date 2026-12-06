@@ -18,6 +18,7 @@ uc ws up dev --image registry.example.com/me/base:latest
 uc ws up dev --key ~/.ssh/other.pub        # let in another key (repeatable)
 uc ws up dev --user ada                    # another login name than $USER
 uc ws ls                                   # the workspaces and whether they run
+uc ws registry                             # registry_host, where `up` pulls and lib/base pushes
 uc ws ssh                                  # a shell in dev
 uc ws ssh ada -- make test                 # a command, after --
 uc ws ssh -- -L 3000:localhost:3000        # with a port brought home
