@@ -43,12 +43,18 @@ starts it, and keeps it running.
       --version VERSION       run this k3s release (default: the
                               controller's)
       --zone ZONE             put HOST in a zone (ADR-0001): ingress
-                              (tainted, the edge proxies only: pods need
-                              a namespace labelled usecode.dev/zone=ingress)
-                              or worker (the product). Labels the node
-                              node-restriction.kubernetes.io/zone=ZONE,
-                              which a node can't set on itself. ServiceLB
-                              then answers on the ingress nodes only
+                              (the edge proxies), worker (the product),
+                              workspace (uc ws) or ci (CI jobs). Labels
+                              the node node-restriction.kubernetes.io/
+                              zone=ZONE, which a node can't set on itself.
+                              ingress, workspace and ci nodes are tainted
+                              usecode.dev/zone=ZONE:NoExecute: only pods of
+                              a namespace labelled usecode.dev/zone=ZONE
+                              may tolerate it (an admission policy, put on
+                              the cluster with the first zone). workspace
+                              and ci nodes reach the others on the API and
+                              flannel only. ServiceLB answers on the
+                              ingress nodes only
       Workers join with a one-hour bootstrap token, never the cluster's
       server token (which is admin to the whole cluster).
   enable HOST [HOST...] --control
@@ -451,7 +457,7 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
     if hardened && !founded {
         println!(
             "\nHardened (ADR-0001): the controllers run the cluster's own pods only, so \
-             add workers for yours (uc kube enable HOST --to {} [--zone ingress]). \
+             add workers for yours (uc kube enable HOST --to {} [--zone ingress|worker|workspace|ci]). \
              Namespaces enforce the restricted Pod Security standard; label one \
              pod-security.kubernetes.io/enforce=baseline if it must run less strictly \
              (--no-harden founds a cluster without all this).",
@@ -621,6 +627,21 @@ fn enable_workers(names: &[&str], ctrl_name: &str, flags: &[(&str, &str)]) -> Re
         });
     }
     let worker_addrs: Vec<String> = workers.iter().map(|w| w.cluster.clone()).collect();
+    // A worker stays in its zone unless told another one.
+    let zone_of = |w: &Node| {
+        if zone.is_empty() && w.settings.agent {
+            w.settings.zone.clone()
+        } else {
+            zone.to_string()
+        }
+    };
+    // The new workers by whether their zone is untrusted: the others let
+    // those in on the API and flannel only.
+    let (untrusted, trusted): (Vec<&Node>, Vec<&Node>) = workers
+        .iter()
+        .partition(|w| kube::UNTRUSTED_ZONES.contains(&zone_of(w).as_str()));
+    let untrusted: Vec<String> = untrusted.iter().map(|w| w.cluster.clone()).collect();
+    let trusted: Vec<String> = trusted.iter().map(|w| w.cluster.clone()).collect();
 
     // Every node already in the cluster lets the new workers in (it only
     // matters off the mesh, where the firewall goes by address). The
@@ -641,15 +662,17 @@ fn enable_workers(names: &[&str], ctrl_name: &str, flags: &[(&str, &str)]) -> Re
         if !settings.enabled {
             continue;
         }
-        let before = settings.peers.len();
+        let before = settings.clone();
         add_peers(&mut settings, &worker_addrs, addr);
-        if settings.peers.len() != before {
+        mark_untrusted(&mut settings, &untrusted, &trusted);
+        if settings != before {
             deliver(&target, &name, &settings)?;
             println!("{name}: lets the new worker(s) in");
         }
     }
 
     for w in &mut workers {
+        let zone = zone_of(w);
         let s = &mut w.settings;
         // A worker that joined with a bootstrap token keeps it (it may
         // have expired, which is fine once the node is in); any other one
@@ -674,16 +697,15 @@ fn enable_workers(names: &[&str], ctrl_name: &str, flags: &[(&str, &str)]) -> Re
                 all
             }),
             hardened: ctrl_settings.hardened,
-            // A worker stays in its zone unless told another one.
-            zone: if zone.is_empty() && s.agent {
-                s.zone.clone()
-            } else {
-                zone.to_string()
-            },
+            zone,
+            // The untrusted nodes the controller knows of.
+            untrusted: ctrl_settings.untrusted.clone(),
             ..Settings::default()
         };
         add_peers(s, &known, &w.cluster);
         add_peers(s, &worker_addrs, &w.cluster);
+        mark_untrusted(s, &untrusted, &trusted);
+        s.untrusted.retain(|a| *a != w.cluster);
         s.validate()?;
         deliver(&w.target, &w.name, s)?;
         println!(
@@ -752,17 +774,19 @@ fn join_token(ctrl: &Target, ctrl_name: &str, worker: &str) -> Result<String> {
     }
 }
 
-/// Label `node` with its zone, which only the admin can do, and taint an
-/// ingress node (again: it registered with the taint, this keeps it). An
-/// ingress node is where ServiceLB answers; a node of another zone is not.
+/// Label `node` with its zone, which only the admin can do, and taint it
+/// when its zone is tainted (again: it registered with the taint, this
+/// keeps it). The cluster gets the zones' admission policy first, so no
+/// pod tolerates the taint that shouldn't. An ingress node is where
+/// ServiceLB answers; a node of another zone is not.
 fn place_in_zone(via: &Target, node: &str, zone: &str) -> Result<()> {
+    apply_zones_policy(via)?;
     let label = format!("{}={zone}", kube::ZONE_LABEL);
     kubectl(via, &["label", "node", node, &label, "--overwrite"])?;
+    if let Some(taint) = kube::zone_taint(zone) {
+        kubectl(via, &["taint", "node", node, &taint, "--overwrite"])?;
+    }
     if zone == kube::ZONE_INGRESS {
-        kubectl(
-            via,
-            &["taint", "node", node, kube::INGRESS_TAINT, "--overwrite"],
-        )?;
         let lb = format!("{}=true", kube::ENABLE_LB_LABEL);
         kubectl(via, &["label", "node", node, &lb, "--overwrite"])?;
     } else {
@@ -770,6 +794,46 @@ fn place_in_zone(via: &Target, node: &str, zone: &str) -> Result<()> {
         kubectl(via, &["label", "node", node, &lb])?;
     }
     Ok(())
+}
+
+/// Put the zones' admission policy ([`kube::zones_policy`]) on the
+/// cluster of the controller `via`. A hardened cluster has it from the
+/// start (k3s applies it from its manifests); this is the same policy, so
+/// a cluster founded without hardening is guarded once it has zones.
+fn apply_zones_policy(via: &Target) -> Result<()> {
+    let local = tempfile::Builder::new()
+        .prefix("uc-kube-")
+        .tempdir()
+        .ctx("create a staging directory")?;
+    let path = local.path().join("zones.yaml");
+    fs::write(&path, kube::zones_policy()).ctx("write the zones policy")?;
+    let dir = via.stage(&[("zones.yaml", path.as_path())])?;
+    let file = format!("{dir}/zones.yaml");
+    let result = kubectl(
+        via,
+        &[
+            "apply",
+            "--server-side",
+            "--force-conflicts",
+            "--field-manager=uc-kube",
+            "-f",
+            &file,
+        ],
+    );
+    via.remove_all(&dir);
+    result.ctx("apply the zones' admission policy")?;
+    Ok(())
+}
+
+/// Mark the nodes at `untrusted` as in an untrusted zone in `settings`,
+/// and the ones at `trusted` as not (a node moved to another zone).
+fn mark_untrusted(settings: &mut Settings, untrusted: &[String], trusted: &[String]) {
+    settings.untrusted.retain(|a| !trusted.contains(a));
+    for a in untrusted {
+        if !settings.untrusted.contains(a) {
+            settings.untrusted.push(a.clone());
+        }
+    }
 }
 
 /// Add `addrs` to the peers of `settings`, all but the node's own
@@ -1057,7 +1121,11 @@ fn status(args: &[String]) -> Result<()> {
         println!("  api name  {san}");
     }
     for peer in &s.peers {
-        println!("  peer      {peer}");
+        if s.untrusted.contains(peer) {
+            println!("  peer      {peer} (untrusted zone: API and flannel only)");
+        } else {
+            println!("  peer      {peer}");
+        }
     }
     if s.enabled && !s.agent {
         match &s.api_from {
@@ -1167,21 +1235,31 @@ fn lock(args: &[String], open: bool) -> Result<()> {
 
     // Which nodes are controllers, so every node lets the others in by
     // role: etcd for the controllers only (ADR-0001, "Nodes").
-    let control = match kube_nodes(&Target::reach(names[0])?) {
-        Ok(nodes) => nodes
-            .into_iter()
-            .filter(|n| n.control)
-            .flat_map(|n| n.addresses)
-            .collect(),
-        Err(e) => {
-            eprintln!(
-                "note: can't list the nodes on {} ({e}); the nodes keep letting each other in \
-                 on every port",
-                names[0]
-            );
-            Vec::new()
-        }
-    };
+    // And which are in an untrusted zone: they reach the API and flannel
+    // only.
+    let (control, untrusted): (Vec<String>, Vec<String>) =
+        match kube_nodes(&Target::reach(names[0])?) {
+            Ok(nodes) => (
+                nodes
+                    .iter()
+                    .filter(|n| n.control)
+                    .flat_map(|n| n.addresses.clone())
+                    .collect(),
+                nodes
+                    .iter()
+                    .filter(|n| kube::UNTRUSTED_ZONES.contains(&n.zone.as_str()))
+                    .flat_map(|n| n.addresses.clone())
+                    .collect(),
+            ),
+            Err(e) => {
+                eprintln!(
+                    "note: can't list the nodes on {} ({e}); the nodes keep letting each other \
+                     in on every port",
+                    names[0]
+                );
+                (Vec::new(), Vec::new())
+            }
+        };
     let roles = |s: &mut Settings| {
         if !control.is_empty() {
             s.controllers = Some(
@@ -1191,6 +1269,12 @@ fn lock(args: &[String], open: bool) -> Result<()> {
                     .cloned()
                     .collect(),
             );
+            s.untrusted = s
+                .peers
+                .iter()
+                .filter(|p| untrusted.contains(p))
+                .cloned()
+                .collect();
         }
     };
 
@@ -1592,9 +1676,23 @@ fn replace(args: &[String]) -> Result<()> {
         // So is Traefik off on every controller, or on.
         no_traefik: control && via.settings.no_traefik,
         zone: if control { String::new() } else { zone },
+        // The untrusted nodes the one it joins through knows of.
+        untrusted: via
+            .settings
+            .untrusted
+            .iter()
+            .filter(|a| **a != old.cluster)
+            .cloned()
+            .collect(),
         ..Settings::default()
     };
     add_peers(&mut new.settings, &everyone, &new.cluster);
+    // In an untrusted zone, everyone lets it in on the API and flannel only.
+    let untrusted = if kube::UNTRUSTED_ZONES.contains(&new.settings.zone.as_str()) {
+        vec![new.cluster.clone()]
+    } else {
+        Vec::new()
+    };
     // The new node knows the controllers when the one it joins through
     // does.
     if via.settings.controllers.is_some() {
@@ -1623,6 +1721,7 @@ fn replace(args: &[String]) -> Result<()> {
                 &node.cluster,
             );
         }
+        mark_untrusted(&mut node.settings, &untrusted, &[]);
         redeliver(node, &before)?;
     }
     deliver(&new.target, &new.name, &new.settings)?;
@@ -2163,6 +2262,7 @@ fn rename_entries(config: &mut Value, from: &str, to: &str) {
 fn repoint(members: &mut [(String, Settings)], gone: &str) {
     for (_, s) in members.iter_mut() {
         s.peers.retain(|p| p != gone);
+        s.untrusted.retain(|p| p != gone);
         if let Some(c) = &mut s.controllers {
             c.retain(|p| p != gone);
         }
@@ -2590,6 +2690,17 @@ users:
             .collect();
         add_peers(&mut s, &addrs, "10.10.0.9");
         assert_eq!(s.peers, vec!["10.10.0.5", "10.10.0.2"]);
+    }
+
+    #[test]
+    fn nodes_moved_into_or_out_of_an_untrusted_zone_are_marked_so() {
+        let mut s = Settings {
+            untrusted: vec!["10.10.0.7".into(), "10.10.0.8".into()],
+            ..Settings::default()
+        };
+        let untrusted = ["10.10.0.9".to_string(), "10.10.0.7".to_string()];
+        mark_untrusted(&mut s, &untrusted, &["10.10.0.8".into()]);
+        assert_eq!(s.untrusted, vec!["10.10.0.7", "10.10.0.9"]);
     }
 
     #[test]

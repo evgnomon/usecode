@@ -33,6 +33,9 @@ uc kube enable cp-1 --control           # a one-node cluster, added to kubeconfi
 uc kube enable cp-1 cp-2 cp-3 --control # HA control plane (embedded etcd), founded by the first;
                                         # list the whole control plane every time you grow it
 uc kube enable w-1 w-2 --to cp-1        # workers
+uc kube enable ws-1 --to cp-1 --zone workspace  # a zone: ingress, worker, workspace or ci
+                                        # (ingress/workspace/ci are tainted; workspace/ci
+                                        # reach the others on the API and flannel only)
 uc kube enable cp-1 --control --version v1.31.4+k3s1   # a given k3s release
 uc kube connect cp-1 [--name prod] [--server ADDR]     # add to kubeconfig and switch kubectl
 uc kube status cp-1                     # settings, k3s and the nodes

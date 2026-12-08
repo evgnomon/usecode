@@ -21,14 +21,15 @@
 //! location (`hcloud-volumes`), logs to the next location with the most
 //! Hetzner Cloud workers (`hcloud-volumes-<location>`). Each store can move
 //! to any Hetzner worker in its location and keep its data. They run on
-//! worker nodes only; the two collectors run on every node. Removing a
+//! worker nodes only; the two collectors run on every node but those of
+//! the workspace and ci zones, where untrusted code runs. Removing a
 //! release leaves its volume; only deleting the claim deletes it.
 //!
 //! Everything in `obs` runs under restricted Pod Security, as numbered
 //! users with no capabilities. The collectors can't: they read the host's
 //! `/proc`, `/sys` and `/var/log`, so `obs-agents` is labelled
 //! `privileged`, and `usecode.dev/zone=ingress` so they may run on the
-//! ingress nodes too (ADR-0001: agents on every VM). A cluster from before
+//! ingress nodes too (ADR-0001: agents on every trusted VM). A cluster from before
 //! has them in `obs`; the role moves them.
 //!
 //! VictoriaMetrics scrapes the apiserver, the kubelets (cAdvisor too), and
@@ -395,8 +396,7 @@ impl Settings {
         match release.name {
             "node-exporter" => json!({
                 "fullnameOverride": release.name,
-                // Control planes too, whatever their taints.
-                "tolerations": [{"operator": "Exists"}],
+                "tolerations": collector_tolerations(),
                 "service": {"annotations": port(9100)},
             }),
             "kube-state-metrics" => json!({
@@ -474,7 +474,7 @@ impl Settings {
             "vl-collector" => json!({
                 "fullnameOverride": release.name,
                 "remoteWrite": [{"url": format!("http://{LOGS}.{NAMESPACE}.svc:{LOGS_PORT}")}],
-                "tolerations": [{"operator": "Exists"}],
+                "tolerations": collector_tolerations(),
             }),
             other => unreachable!("no values for {other}"),
         }
@@ -696,6 +696,22 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars, layout: &Layo
         &unset(cluster, "obs_enabled", "true"),
     );
     Ok(())
+}
+
+/// Where the collectors (node-exporter, vl-collector) run: the
+/// controllers, the ingress zone and every node without a zone's taint,
+/// but not the workspace and ci zones, which run code nobody vouched for
+/// next to them (ADR-0001). The cluster's admission policy refuses a pod
+/// that tolerates every taint, or a zone not its namespace's.
+fn collector_tolerations() -> Value {
+    json!([
+        // Whatever keeps new pods off without evicting them: control
+        // planes, cordoned nodes.
+        {"operator": "Exists", "effect": "NoSchedule"},
+        // A hardened controller.
+        {"key": "CriticalAddonsOnly", "operator": "Exists"},
+        {"key": ZONE_TAINT_KEY, "operator": "Equal", "value": ZONE_INGRESS, "effect": "NoExecute"},
+    ])
 }
 
 /// `obs`, restricted like every namespace of a hardened cluster, and
@@ -1528,10 +1544,19 @@ mod tests {
     }
 
     #[test]
-    fn collectors_run_everywhere() {
+    fn collectors_run_everywhere_but_the_untrusted_zones() {
         let s = settings(None);
         for r in RELEASES.iter().filter(|r| r.daemon) {
-            assert_eq!(s.values(r)["tolerations"], json!([{"operator": "Exists"}]));
+            let tolerations = s.values(r)["tolerations"].clone();
+            assert_eq!(tolerations, collector_tolerations(), "{}", r.name);
+            for t in tolerations.as_array().unwrap() {
+                // Nothing that tolerates every NoExecute taint, nor a
+                // zone but ingress.
+                assert!(t["key"].is_string() || t["effect"] == "NoSchedule", "{t}");
+                if t["key"] == ZONE_TAINT_KEY {
+                    assert_eq!(t["value"], ZONE_INGRESS);
+                }
+            }
         }
     }
 

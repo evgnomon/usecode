@@ -10,6 +10,12 @@
 //! starting or a new image keeps what is in `/home`. Your public keys go
 //! in a ConfigMap; a change to them restarts the pod to pick them up.
 //!
+//! A workspace runs code nobody vouched for, as root if it likes, so once
+//! the cluster has a `workspace` zone (`uc kube enable HOST --zone
+//! workspace`, ADR-0001) the pods run on its nodes and nowhere else: the
+//! namespace is labelled `usecode.dev/zone=workspace`, which lets its pods
+//! tolerate the zone's taint.
+//!
 //! Nothing is open to the outside: SSH goes through
 //! `kubectl port-forward` (`uc workspace proxy`, the ProxyCommand), so
 //! whoever can reach the cluster with kubectl can reach their workspace
@@ -20,6 +26,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+use crate::kube::cluster::{ZONE_LABEL, ZONE_TAINT_KEY};
+
 pub const NAMESPACE: &str = "workspace";
 /// The login to `registry_host` the pods pull the image with.
 pub const PULL_SECRET: &str = "registry";
@@ -28,6 +36,10 @@ pub const LABEL: &str = "usecode.dev/workspace";
 /// The annotation on the pods with the fingerprint of the keys.
 const KEYS_FINGERPRINT: &str = "usecode.dev/keys-fingerprint";
 pub const SSH_PORT: u16 = 22;
+/// The zone (ADR-0001) the workspaces run in once the cluster has one:
+/// its nodes are labelled [`ZONE_LABEL`]`=workspace` and tainted
+/// [`ZONE_TAINT_KEY`]`=workspace:NoExecute`.
+pub const ZONE: &str = "workspace";
 
 /// Who you are in a workspace: the image's entrypoint makes this user.
 #[derive(Debug, Clone, PartialEq)]
@@ -87,6 +99,20 @@ pub struct Spec {
     pub class: Option<String>,
     pub cpu: Option<String>,
     pub memory: Option<String>,
+    /// Whether the cluster has a workspace [`ZONE`]: then the pod runs
+    /// there and nowhere else.
+    pub zoned: bool,
+}
+
+/// The namespace the workspaces live in, labelled with their zone so its
+/// pods may tolerate the zone's taint (the cluster's admission policy
+/// refuses that to any other namespace).
+pub fn namespace() -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": {"name": NAMESPACE, "labels": {ZONE_TAINT_KEY: ZONE}},
+    })
 }
 
 /// The name of a workspace's Deployment, Service, ConfigMap and volume.
@@ -215,6 +241,12 @@ pub fn manifests(spec: &Spec, keys: &str) -> Vec<Value> {
     });
     if spec.pull_secret {
         pod["imagePullSecrets"] = json!([{"name": PULL_SECRET}]);
+    }
+    if spec.zoned {
+        pod["nodeSelector"] = json!({ZONE_LABEL: ZONE});
+        pod["tolerations"] = json!([{
+            "key": ZONE_TAINT_KEY, "operator": "Equal", "value": ZONE, "effect": "NoExecute",
+        }]);
     }
     let deployment = json!({
         "apiVersion": "apps/v1",
@@ -429,6 +461,7 @@ mod tests {
             class: None,
             cpu: Some("2".into()),
             memory: None,
+            zoned: false,
         }
     }
 
@@ -464,6 +497,30 @@ mod tests {
         assert_eq!(m[1]["spec"]["strategy"]["type"], "Recreate");
         assert_eq!(m[2]["spec"]["selector"][LABEL], "ada");
         assert!(claim(&spec())["spec"].get("storageClassName").is_none());
+        // No zone, no placement.
+        assert!(pod.get("nodeSelector").is_none());
+        assert!(pod.get("tolerations").is_none());
+    }
+
+    #[test]
+    fn with_a_workspace_zone_the_pod_runs_there_only() {
+        let zoned = Spec {
+            zoned: true,
+            ..spec()
+        };
+        let m = manifests(&zoned, "");
+        let pod = &m[1]["spec"]["template"]["spec"];
+        assert_eq!(pod["nodeSelector"], json!({ZONE_LABEL: "workspace"}));
+        assert_eq!(
+            pod["tolerations"],
+            json!([{"key": "usecode.dev/zone", "operator": "Equal",
+                    "value": "workspace", "effect": "NoExecute"}])
+        );
+        // The namespace is what lets the pod tolerate the zone.
+        assert_eq!(
+            namespace()["metadata"]["labels"]["usecode.dev/zone"],
+            "workspace"
+        );
     }
 
     #[test]

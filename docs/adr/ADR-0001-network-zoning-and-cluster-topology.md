@@ -244,6 +244,8 @@ Found the cluster (hardened by default) and add the zones:
 uc kube enable cp-1 cp-2 cp-3 --control
 uc kube enable ingress-1 ingress-2 --to cp-1 --zone ingress
 uc kube enable worker-1 worker-2 worker-3 --to cp-1 --zone worker
+uc kube enable workspace-1 --to cp-1 --zone workspace
+uc kube enable ci-1 --to cp-1 --zone ci
 ```
 
 What that sets up:
@@ -262,17 +264,28 @@ What that sets up:
   says so with the `pod-security.kubernetes.io/enforce` label.
 - The API server writes an audit log (metadata only, no request bodies) to
   `/var/lib/rancher/k3s/server/logs/audit.log`.
-- Network policies for `kube-system`, `default` and `kube-public`, and a
-  `ValidatingAdmissionPolicy` that only lets pods in a namespace labelled
-  `usecode.dev/zone=ingress` tolerate the ingress taint, go in as a k3s
-  manifest (`/var/lib/rancher/k3s/server/manifests/usecode-hardening.yaml`).
+- Network policies for `kube-system`, `default` and `kube-public`, and the
+  `ValidatingAdmissionPolicy` `usecode-zones`, go in as a k3s manifest
+  (`/var/lib/rancher/k3s/server/manifests/usecode-hardening.yaml`). The
+  policy lets a pod tolerate a zone's taint only in a namespace labelled
+  `usecode.dev/zone=<zone>`, by value, and refuses any pod outside
+  `kube-system` that tolerates every `NoExecute` taint. `uc kube` applies
+  the same policy when it puts a node in a zone, so a cluster founded
+  without hardening has it as soon as it has zones.
 - `--zone` labels the node `node-restriction.kubernetes.io/zone=<zone>`,
   set by `uc kube` as the admin once the node is up (a kubelet can't set it
-  on itself). An `ingress` node registers tainted
-  `usecode.dev/zone=ingress:NoExecute`, and gets
+  on itself). The zones are `ingress`, `worker`, `workspace` (`uc ws`) and
+  `ci` (CI jobs). An `ingress`, `workspace` or `ci` node registers tainted
+  `usecode.dev/zone=<zone>:NoExecute`. An `ingress` node gets
   `svccontroller.k3s.cattle.io/enablelb=true`, so ServiceLB (kept, where the
   ADR says `--disable=servicelb`: it publishes Envoy's `LoadBalancer`)
   answers on the ingress nodes only.
+- `workspace` and `ci` run code nobody vouched for. Every other node lets
+  them in on the API (controllers) and flannel only, not the kubelet or
+  node-exporter (`untrusted` in `kube.toml`, kept by `uc kube enable`,
+  `replace`, `remove` and `lock`). obs's collectors stay off them. Once a
+  cluster has a `workspace` node, `uc ws up` puts workspaces there and
+  nowhere else.
 - `uc kube sync` runs the edge first (`envoy_gateway`): Envoy Gateway's
   controller on the controllers, with a toleration for `CriticalAddonsOnly`;
   one `GatewayClass` (`usecode`) whose `EnvoyProxy` merges every Gateway onto

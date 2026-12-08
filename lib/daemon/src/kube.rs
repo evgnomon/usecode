@@ -139,18 +139,44 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_traefik: bool,
     /// The zone a worker is in ([`ZONES`]): its node is labelled
-    /// [`ZONE_LABEL`]`=<zone>`, and an `ingress` node is tainted
-    /// ([`INGRESS_TAINT`]) so only the edge proxies run there. Empty for
-    /// none.
+    /// [`ZONE_LABEL`]`=<zone>`, and a node of a [`TAINTED_ZONES`] zone is
+    /// tainted ([`zone_taint`]) so only that zone's pods run there. Empty
+    /// for none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub zone: String,
+    /// Which of [`Settings::peers`] are in an untrusted zone
+    /// ([`UNTRUSTED_ZONES`]: workspaces, CI): they reach the API (on a
+    /// controller) and flannel, and nothing else of this node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub untrusted: Vec<String>,
 }
 
-/// The zones a worker can be in: `ingress` runs the edge proxies and
-/// nothing else, `worker` runs the product.
-pub const ZONES: [&str; 2] = [ZONE_INGRESS, ZONE_WORKER];
+/// The zones a worker can be in (ADR-0001): `ingress` runs the edge
+/// proxies and nothing else, `worker` the product, `workspace` the
+/// workspaces (`uc ws`) and `ci` the CI jobs.
+pub const ZONES: [&str; 4] = [ZONE_INGRESS, ZONE_WORKER, ZONE_WORKSPACE, ZONE_CI];
 pub const ZONE_INGRESS: &str = "ingress";
 pub const ZONE_WORKER: &str = "worker";
+pub const ZONE_WORKSPACE: &str = "workspace";
+pub const ZONE_CI: &str = "ci";
+
+/// The zones whose nodes are tainted ([`zone_taint`]), so only pods of a
+/// namespace labelled [`ZONE_TAINT_KEY`]`=<zone>` run there
+/// ([`zones_policy`]).
+pub const TAINTED_ZONES: [&str; 3] = [ZONE_INGRESS, ZONE_WORKSPACE, ZONE_CI];
+
+/// The zones that run code nobody vouched for: their nodes reach the rest
+/// of the cluster on the API and flannel only ([`Settings::untrusted`]).
+pub const UNTRUSTED_ZONES: [&str; 2] = [ZONE_WORKSPACE, ZONE_CI];
+
+/// What a node of `zone` is tainted with, if its zone is tainted.
+/// `NoExecute`, not `NoSchedule`, so a pod bound to the node by name,
+/// past the scheduler, doesn't stay either.
+pub fn zone_taint(zone: &str) -> Option<String> {
+    TAINTED_ZONES
+        .contains(&zone)
+        .then(|| format!("{ZONE_TAINT_KEY}={zone}:NoExecute"))
+}
 
 /// The node label saying which zone a node is in. A kubelet can't set a
 /// `node-restriction.kubernetes.io/` label on its own node (the
@@ -164,13 +190,8 @@ pub const ZONE_LABEL: &str = "node-restriction.kubernetes.io/zone";
 pub const ENABLE_LB_LABEL: &str = "svccontroller.k3s.cattle.io/enablelb";
 
 /// The taint key of a zone's nodes, and the namespace label that lets a
-/// namespace's pods tolerate it ([`hardening_manifest`]).
+/// namespace's pods tolerate it ([`zones_policy`]).
 pub const ZONE_TAINT_KEY: &str = "usecode.dev/zone";
-
-/// What an ingress node is tainted with. `NoExecute`, not `NoSchedule`,
-/// so a pod bound to the node by name, past the scheduler, doesn't stay
-/// either.
-pub const INGRESS_TAINT: &str = "usecode.dev/zone=ingress:NoExecute";
 
 /// What a hardened controller is tainted with, so only the cluster's own
 /// pods (which tolerate it) run next to etcd.
@@ -234,19 +255,39 @@ rules:
 - level: Metadata
 ";
 
-/// What a hardened controller applies to the cluster itself: the
-/// admission policy that keeps every pod but the edge proxies off the
-/// ingress zone, and network policies for the namespaces k3s brings
-/// (k3s enforces them but ships none).
-pub fn hardening_manifest() -> String {
+/// The name of the admission policy (and its binding) that guards the
+/// zones ([`zones_policy`]).
+pub const ZONES_POLICY: &str = "usecode-zones";
+
+/// Which tolerations a pod may have, as a CEL expression over one
+/// toleration `t` of a pod in namespace `namespaceObject`: one that can't
+/// match a `NoExecute` taint, or one of a key other than the zones', or
+/// the zone taint of the namespace's own zone, by value. Never every
+/// taint, nor every zone.
+pub const ZONE_TOLERATION_CEL: &str =
+    "has(t.effect) && t.effect != '' && t.effect != 'NoExecute' ||
+has(t.key) && t.key != '' && t.key != 'usecode.dev/zone' ||
+has(t.key) && t.key == 'usecode.dev/zone' &&
+  (!has(t.operator) || t.operator == '' || t.operator == 'Equal') && has(t.value) &&
+  has(namespaceObject.metadata.labels) &&
+  'usecode.dev/zone' in namespaceObject.metadata.labels &&
+  namespaceObject.metadata.labels['usecode.dev/zone'] == t.value";
+
+/// The admission policy that keeps every zone ([`TAINTED_ZONES`]) to its
+/// own pods: a pod tolerates a zone's taint only in a namespace labelled
+/// [`ZONE_TAINT_KEY`]`=<zone>`, and no pod outside kube-system tolerates
+/// every taint. Part of a hardened controller's manifest, and applied by
+/// `uc kube` when it puts a node in a zone, so a cluster founded without
+/// hardening is guarded as soon as it has zones.
+pub fn zones_policy() -> String {
+    let cel = ZONE_TOLERATION_CEL.replace('\n', "\n        ");
     format!(
-        "# Written by the usecode daemon (uc kube --hardened); k3s applies it.
-# Only pods in a namespace labelled {ZONE_TAINT_KEY}=ingress may tolerate
-# the ingress zone's taint ({INGRESS_TAINT}), or every taint.
+        "# Written by uc kube: a pod tolerates a zone's taint ({ZONE_TAINT_KEY}=<zone>)
+# only in a namespace labelled {ZONE_TAINT_KEY}=<zone>, and never every taint.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  name: usecode-ingress-zone
+  name: {ZONES_POLICY}
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -258,38 +299,50 @@ spec:
   validations:
   - expression: >-
       !has(object.spec.tolerations) ||
-      !object.spec.tolerations.exists(t,
-        (!has(t.key) || t.key == '') && has(t.operator) && t.operator == 'Exists' ||
-        has(t.key) && t.key == '{ZONE_TAINT_KEY}' &&
-          (has(t.operator) && t.operator == 'Exists' || has(t.value) && t.value == '{ZONE_INGRESS}'))
+      object.spec.tolerations.all(t,
+        {cel})
     message: >-
-      only pods in a namespace labelled {ZONE_TAINT_KEY}={ZONE_INGRESS} may run in the
-      ingress zone (tolerate {ZONE_TAINT_KEY})
+      a pod may tolerate only the zone of its namespace (label {ZONE_TAINT_KEY}=<zone>,
+      toleration {ZONE_TAINT_KEY}=<zone> by value), and never every taint
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
-  name: usecode-ingress-zone
+  name: {ZONES_POLICY}
 spec:
-  policyName: usecode-ingress-zone
+  policyName: {ZONES_POLICY}
   validationActions: [Deny]
   matchResources:
     namespaceSelector:
       matchExpressions:
-      - key: {ZONE_TAINT_KEY}
-        operator: NotIn
-        values: [{ZONE_INGRESS}]
       - key: kubernetes.io/metadata.name
         operator: NotIn
         values: [kube-system]
----
-apiVersion: networking.k8s.io/v1
+"
+    )
+}
+
+/// What a hardened controller applies to the cluster itself: the
+/// admission policy that keeps each zone to its own pods
+/// ([`zones_policy`]), and network policies for the namespaces k3s brings
+/// (k3s enforces them but ships none).
+pub fn hardening_manifest() -> String {
+    format!(
+        "# Written by the usecode daemon (uc kube --hardened); k3s applies it.
+{}---
+{NETWORK_POLICIES}",
+        zones_policy()
+    )
+}
+
+/// Network policies for the namespaces k3s brings.
+const NETWORK_POLICIES: &str = "apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: intra-namespace
   namespace: kube-system
 spec:
-  podSelector: {{}}
+  podSelector: {}
   ingress:
   - from:
     - namespaceSelector:
@@ -308,8 +361,8 @@ spec:
   policyTypes: [Ingress]
   ingress:
   - ports:
-    - {{port: 53, protocol: TCP}}
-    - {{port: 53, protocol: UDP}}
+    - {port: 53, protocol: TCP}
+    - {port: 53, protocol: UDP}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -322,7 +375,7 @@ spec:
       k8s-app: metrics-server
   policyTypes: [Ingress]
   ingress:
-  - {{}}
+  - {}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -330,7 +383,7 @@ metadata:
   name: intra-namespace
   namespace: default
 spec:
-  podSelector: {{}}
+  podSelector: {}
   ingress:
   - from:
     - namespaceSelector:
@@ -343,15 +396,13 @@ metadata:
   name: intra-namespace
   namespace: kube-public
 spec:
-  podSelector: {{}}
+  podSelector: {}
   ingress:
   - from:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: kube-public
-"
-    )
-}
+";
 
 /// Whether `token` is a bootstrap token (`k3s token create`), which
 /// only joins a worker and expires, rather than the cluster's server
@@ -412,7 +463,12 @@ impl Settings {
         if !self.server.is_empty() && !self.server.starts_with("https://") {
             bail!("server {:?} must be an https:// URL", self.server);
         }
-        for peer in self.peers.iter().chain(self.controllers.iter().flatten()) {
+        for peer in self
+            .peers
+            .iter()
+            .chain(self.controllers.iter().flatten())
+            .chain(&self.untrusted)
+        {
             if peer.parse::<IpAddr>().is_err() && parse_cidr(peer).is_err() {
                 bail!("peer {peer:?} is not an IP address");
             }
@@ -524,8 +580,9 @@ pub fn k3s_config(settings: &Settings, cfg: &Config) -> Result<String> {
     }
     // Tainted from the start, before `uc kube` labels the node, so nothing
     // else lands on it in between.
-    if settings.zone == ZONE_INGRESS {
-        taints.push(INGRESS_TAINT);
+    let zone_taint = zone_taint(&settings.zone);
+    if let Some(taint) = &zone_taint {
+        taints.push(taint.as_str());
     }
     if !taints.is_empty() {
         set("node-taint", list(&taints));
@@ -560,8 +617,10 @@ pub const NODE_TCP: [&str; 1] = ["9100"];
 /// (on a controller), pods talking to their host, and the other nodes,
 /// each on what it needs. Every node reaches the others' kubelets and
 /// flannel, and the API on a controller; only a controller reaches etcd
-/// (ADR-0001, "Nodes"). Without [`Settings::controllers`] the roles
-/// aren't known, and every node gets in on every port.
+/// (ADR-0001, "Nodes"). A node in an untrusted zone
+/// ([`Settings::untrusted`]) reaches the API and flannel only. Without
+/// [`Settings::controllers`] the other roles aren't known, and every
+/// other node gets in on every port.
 pub fn inbound_rules(settings: &Settings, ipv4: bool) -> Vec<Vec<String>> {
     if !settings.enabled {
         return Vec::new();
@@ -586,20 +645,32 @@ pub fn inbound_rules(settings: &Settings, ipv4: bool) -> Vec<Vec<String>> {
     }
     let kubelet = KUBELET_PORT.to_string();
     for peer in settings.peers.iter().filter(|p| in_family(p, ipv4)) {
-        let Some(controllers) = &settings.controllers else {
-            rules.push(words(&["-s", peer, "-j", "ACCEPT"]));
-            continue;
-        };
+        let untrusted = settings.untrusted.contains(peer);
         let tcp = |port: &str| words(&["-s", peer, "-p", "tcp", "--dport", port, "-j", "ACCEPT"]);
-        if !settings.agent {
-            rules.push(tcp(&api));
-            if controllers.contains(peer) {
-                rules.push(tcp(ETCD_PORTS));
+        match &settings.controllers {
+            // An untrusted node gets in by its role even while the others'
+            // aren't known: the API, and flannel below.
+            _ if untrusted => {
+                if !settings.agent {
+                    rules.push(tcp(&api));
+                }
             }
-        }
-        rules.push(tcp(&kubelet));
-        for port in NODE_TCP {
-            rules.push(tcp(port));
+            None => {
+                rules.push(words(&["-s", peer, "-j", "ACCEPT"]));
+                continue;
+            }
+            Some(controllers) => {
+                if !settings.agent {
+                    rules.push(tcp(&api));
+                    if controllers.contains(peer) {
+                        rules.push(tcp(ETCD_PORTS));
+                    }
+                }
+                rules.push(tcp(&kubelet));
+                for port in NODE_TCP {
+                    rules.push(tcp(port));
+                }
+            }
         }
         for port in FLANNEL_UDP {
             rules.push(words(&[
@@ -958,6 +1029,214 @@ mod tests {
         assert!(!yaml.contains("secrets-encryption"), "{yaml}");
         assert!(!yaml.contains("kube-apiserver-arg"), "{yaml}");
         assert!(!yaml.contains("CriticalAddonsOnly"), "{yaml}");
+    }
+
+    #[test]
+    fn workspace_and_ci_workers_are_tainted_from_the_start() {
+        for zone in [ZONE_WORKSPACE, ZONE_CI] {
+            let settings = Settings {
+                enabled: true,
+                agent: true,
+                zone: zone.into(),
+                server: "https://10.10.0.2:6443".into(),
+                token: "K10abc::abcdef.0123456789abcdef".into(),
+                ..Settings::default()
+            };
+            settings.validate().unwrap();
+            let yaml = k3s_config(&settings, &mesh()).unwrap();
+            assert!(
+                yaml.contains(&format!("- usecode.dev/zone={zone}:NoExecute")),
+                "{yaml}"
+            );
+        }
+        let worker = Settings {
+            enabled: true,
+            agent: true,
+            zone: ZONE_WORKER.into(),
+            server: "https://10.10.0.2:6443".into(),
+            token: "t".into(),
+            ..Settings::default()
+        };
+        assert!(!k3s_config(&worker, &mesh()).unwrap().contains("node-taint"));
+        assert_eq!(zone_taint(ZONE_WORKER), None);
+    }
+
+    #[test]
+    fn untrusted_nodes_reach_the_api_and_flannel_only() {
+        let rules = |s: &Settings| -> Vec<String> {
+            inbound_rules(s, true).iter().map(|r| r.join(" ")).collect()
+        };
+        // cp-1, with worker-1 (trusted) and workspace-1 (untrusted).
+        let mut controller = Settings {
+            enabled: true,
+            peers: vec!["203.0.113.9".into(), "203.0.113.20".into()],
+            controllers: Some(Vec::new()),
+            untrusted: vec!["203.0.113.20".into()],
+            api_from: Some(Vec::new()),
+            ..Settings::default()
+        };
+        controller.validate().unwrap();
+        let ws: Vec<String> = rules(&controller)
+            .into_iter()
+            .filter(|r| r.contains("203.0.113.20"))
+            .collect();
+        assert_eq!(
+            ws,
+            [
+                "-s 203.0.113.20 -p tcp --dport 6443 -j ACCEPT",
+                "-s 203.0.113.20 -p udp --dport 8472 -j ACCEPT",
+                "-s 203.0.113.20 -p udp --dport 51820 -j ACCEPT",
+                "-s 203.0.113.20 -p udp --dport 51821 -j ACCEPT",
+            ]
+        );
+        // The trusted worker keeps its kubelet and node-exporter.
+        let cp = rules(&controller);
+        assert!(cp.contains(&"-s 203.0.113.9 -p tcp --dport 10250 -j ACCEPT".to_string()));
+
+        // Even before the roles are known, the untrusted node gets no
+        // more than that.
+        controller.controllers = None;
+        let cp = rules(&controller);
+        assert!(cp.contains(&"-s 203.0.113.9 -j ACCEPT".to_string()));
+        assert!(!cp.contains(&"-s 203.0.113.20 -j ACCEPT".to_string()));
+        assert!(
+            !cp.iter()
+                .any(|r| r.contains("203.0.113.20") && r.contains("10250"))
+        );
+
+        // A worker lets an untrusted one in on flannel alone.
+        let worker = Settings {
+            enabled: true,
+            agent: true,
+            server: "https://203.0.113.1:6443".into(),
+            token: "t".into(),
+            peers: vec!["203.0.113.1".into(), "203.0.113.20".into()],
+            controllers: Some(vec!["203.0.113.1".into()]),
+            untrusted: vec!["203.0.113.20".into()],
+            ..Settings::default()
+        };
+        let w: Vec<String> = rules(&worker)
+            .into_iter()
+            .filter(|r| r.contains("203.0.113.20"))
+            .collect();
+        assert_eq!(w.len(), 3, "{w:?}");
+        assert!(w.iter().all(|r| r.contains("-p udp")), "{w:?}");
+        assert_eq!(Settings::parse(&worker.encode().unwrap()).unwrap(), worker);
+
+        let bad = Settings {
+            untrusted: vec!["workspace-1".into()],
+            ..Settings::default()
+        };
+        assert!(bad.validate().is_err());
+    }
+
+    /// Whether the zones' admission policy lets in a pod with
+    /// `tolerations` in a namespace with `labels`, evaluated as the API
+    /// server does.
+    fn admitted(labels: serde_json::Value, tolerations: serde_json::Value) -> bool {
+        let docs: Vec<serde_yaml::Value> = serde_yaml::Deserializer::from_str(&zones_policy())
+            .map(|d| serde_yaml::Value::deserialize(d).unwrap())
+            .collect();
+        let expression = docs[0]["spec"]["validations"][0]["expression"]
+            .as_str()
+            .unwrap();
+        let program = cel::Program::compile(expression).unwrap();
+        let mut spec = serde_json::json!({"containers": [{"name": "c"}]});
+        if !tolerations.is_null() {
+            spec["tolerations"] = tolerations;
+        }
+        let mut ctx = cel::Context::default();
+        ctx.add_variable("object", serde_json::json!({"spec": spec}))
+            .unwrap();
+        let mut namespace = serde_json::json!({"metadata": {"name": "ns"}});
+        if !labels.is_null() {
+            namespace["metadata"]["labels"] = labels;
+        }
+        ctx.add_variable("namespaceObject", namespace).unwrap();
+        match program.execute(&ctx).unwrap() {
+            cel::Value::Bool(b) => b,
+            other => panic!("the policy gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_a_zones_own_namespace_tolerates_its_taint() {
+        use serde_json::{Value, json};
+        let zone = |z: &str| json!({ZONE_TAINT_KEY: z});
+        let tolerate = |z: &str| json!([{"key": ZONE_TAINT_KEY, "operator": "Equal", "value": z, "effect": "NoExecute"}]);
+        for z in TAINTED_ZONES {
+            // A pod from another namespace that tolerates the taint is
+            // refused: one without the label, or of another zone.
+            assert!(!admitted(Value::Null, tolerate(z)), "{z}");
+            assert!(!admitted(json!({"app": "x"}), tolerate(z)), "{z}");
+            let other = if z == ZONE_CI {
+                ZONE_WORKSPACE
+            } else {
+                ZONE_CI
+            };
+            assert!(!admitted(zone(other), tolerate(z)), "{z}");
+            // Its own namespace's pods get in, by value.
+            assert!(admitted(zone(z), tolerate(z)), "{z}");
+            // Without the effect, the value still has to match.
+            assert!(admitted(
+                zone(z),
+                json!([{"key": ZONE_TAINT_KEY, "value": z}])
+            ));
+            assert!(!admitted(
+                zone(other),
+                json!([{"key": ZONE_TAINT_KEY, "value": z}])
+            ));
+        }
+        // Every zone at once, or every taint, is refused everywhere.
+        let every_zone = json!([{"key": ZONE_TAINT_KEY, "operator": "Exists"}]);
+        assert!(!admitted(zone(ZONE_WORKSPACE), every_zone));
+        let everything = json!([{"operator": "Exists"}]);
+        assert!(!admitted(zone(ZONE_INGRESS), everything.clone()));
+        assert!(!admitted(Value::Null, everything));
+        assert!(!admitted(
+            Value::Null,
+            json!([{"operator": "Exists", "effect": "NoExecute"}])
+        ));
+
+        // What can't reach a zone's NoExecute taint is fine.
+        assert!(admitted(Value::Null, Value::Null));
+        assert!(admitted(Value::Null, json!([])));
+        assert!(admitted(
+            Value::Null,
+            json!([{"operator": "Exists", "effect": "NoSchedule"}])
+        ));
+        assert!(admitted(
+            Value::Null,
+            json!([
+                {"key": "CriticalAddonsOnly", "operator": "Exists"},
+                {"key": "node.kubernetes.io/not-ready", "operator": "Exists",
+                 "effect": "NoExecute", "tolerationSeconds": 300},
+            ])
+        ));
+        // One bad toleration among good ones is enough.
+        assert!(!admitted(
+            zone(ZONE_WORKSPACE),
+            json!([
+                {"key": "CriticalAddonsOnly", "operator": "Exists"},
+                {"key": ZONE_TAINT_KEY, "value": ZONE_CI, "effect": "NoExecute"},
+            ])
+        ));
+        assert!(ZONE_TOLERATION_CEL.contains(&format!("'{ZONE_TAINT_KEY}'")));
+    }
+
+    #[test]
+    fn the_zones_policy_binds_everywhere_but_kube_system() {
+        let docs: Vec<serde_yaml::Value> = serde_yaml::Deserializer::from_str(&zones_policy())
+            .map(|d| serde_yaml::Value::deserialize(d).unwrap())
+            .collect();
+        assert_eq!(docs.len(), 2);
+        assert_eq!(docs[1]["kind"], "ValidatingAdmissionPolicyBinding");
+        assert_eq!(docs[1]["spec"]["policyName"], ZONES_POLICY);
+        assert_eq!(
+            docs[1]["spec"]["matchResources"]["namespaceSelector"]["matchExpressions"][0]["values"]
+                [0],
+            "kube-system"
+        );
     }
 
     #[test]
