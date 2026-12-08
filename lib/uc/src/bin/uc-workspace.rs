@@ -5,13 +5,13 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tokio::io::AsyncWriteExt;
 use uc::configure::vars::{LoadOptions, Vars};
-use uc::kube::cluster::{ZONE_LABEL, current_context};
+use uc::kube::cluster::{Node, ZONE_LABEL, current_context, parse_nodes};
 use uc::kube::remote::{kubectl, kubectl_json, kubectl_stdin, port_forward};
 use uc::kube::roles::registry::{AUTH_SECRET, NAMESPACE as REGISTRY_NAMESPACE};
 use uc::kube::var;
@@ -201,6 +201,9 @@ async fn run(cli: Cli) -> Result<()> {
                         None => "ghcr.io/evgnomon/usecode-base:latest".into(),
                     });
             let pull_from = registry.filter(|r| image.starts_with(&format!("{r}/")));
+            let nodes = nodes(&context).await?;
+            let policy =
+                ws::network_policy(&nodes, &ws::edge_ports(var(&vars, "forgejo_ssh_port")?));
             let spec = Spec {
                 user: ws::local_user(&vars.home, user)?,
                 pull_secret: pull_from.is_some(),
@@ -211,11 +214,11 @@ async fn run(cli: Cli) -> Result<()> {
                 class: class.or(var(&vars, "workspace_storage_class")?),
                 cpu,
                 memory,
-                zoned: has_zone(&context).await?,
+                zoned: nodes.iter().any(|n| n.label(ZONE_LABEL) == Some(ws::ZONE)),
                 name,
             };
             let keys = ws::authorized_keys(&vars.home, &key)?;
-            up(&context, &spec, &keys, pull_from.as_deref()).await?;
+            up(&context, &spec, &keys, &policy, pull_from.as_deref()).await?;
             write_ssh_config(&vars.home, &context, &spec.name, &spec.user.name)
         }
         Command::Ls => ls(&context).await,
@@ -290,17 +293,24 @@ fn exe() -> Result<String> {
     Ok(exe.to_string_lossy().into_owned())
 }
 
-/// Whether the cluster has nodes in the workspace zone, so workspaces go
-/// there.
-async fn has_zone(context: &str) -> Result<bool> {
-    let selector = format!("{}={}", ZONE_LABEL, ws::ZONE);
-    let nodes = kubectl(context, &["get", "nodes", "-l", &selector, "-o", "name"]).await?;
-    Ok(!nodes.trim().is_empty())
+/// The cluster's nodes: where the workspace zone is, and the addresses
+/// the workspaces' NetworkPolicy keeps them from.
+async fn nodes(context: &str) -> Result<Vec<Node>> {
+    let json = kubectl(context, &["get", "nodes", "-o", "json"]).await?;
+    parse_nodes(&json).context("reading the cluster's nodes")
 }
 
-async fn up(context: &str, spec: &Spec, keys: &str, pull_from: Option<&str>) -> Result<()> {
+async fn up(
+    context: &str,
+    spec: &Spec,
+    keys: &str,
+    policy: &Value,
+    pull_from: Option<&str>,
+) -> Result<()> {
     let obj = ws::object(&spec.name);
-    kubectl_stdin(context, &["apply", "-f", "-"], &ws::namespace().to_string()).await?;
+    // The namespace and its policy before any pod starts in it.
+    let list = json!({"apiVersion": "v1", "kind": "List", "items": [ws::namespace(), policy]});
+    kubectl_stdin(context, &["apply", "-f", "-"], &list.to_string()).await?;
     if let Some(registry) = pull_from {
         pull_secret(context, registry).await?;
     }

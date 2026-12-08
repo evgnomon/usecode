@@ -45,6 +45,15 @@ the agent, run things there with `ssh dev 'command'` or
 
 `down --purge` deletes everything in the home: always `ask: true`.
 
+A workspace is untrusted (ADR-0001): it runs on the `workspace` zone's nodes
+when there are any, in a user namespace (root there is not root on the
+node), with no service account token, under Pod Security `baseline`. The
+`workspaces` NetworkPolicy lets it out to DNS, the internet and the edge's
+80, 443 (and `forgejo_ssh_port`) only: no node, no other namespace, not
+169.254.169.254. `up` and `uc kube sync` (task `workspace/policy`) write it
+from the nodes the cluster has, so after adding a node run either. A
+workspace made before this keeps its old pod until its next `up`.
+
 A shell from the browser: once the cluster's controllers call home
 (`uc daemon register`) with a usecoded that has the `relay` module, the
 console's Workspaces page (https://usecode.dev/workspaces) lists every

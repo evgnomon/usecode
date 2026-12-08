@@ -16,17 +16,31 @@
 //! namespace is labelled `usecode.dev/zone=workspace`, which lets its pods
 //! tolerate the zone's taint.
 //!
+//! Root in a workspace is not root on the node: the pod runs in a user
+//! namespace of its own (`hostUsers: false`), mounts no service account
+//! token, and the namespace enforces Pod Security `baseline`, so no host
+//! namespaces, hostPath or privileged mode either.
+//!
 //! Nothing is open to the outside: SSH goes through
 //! `kubectl port-forward` (`uc workspace proxy`, the ProxyCommand), so
 //! whoever can reach the cluster with kubectl can reach their workspace
-//! and no one else.
+//! and no one else. Going out, [`network_policy`] lets a workspace reach
+//! DNS, the internet and the edge's public ports, and nothing of the
+//! cluster: no node, no other namespace's pods or Services, not the cloud's
+//! metadata address. `uc ws up` and `uc kube sync` write it from the nodes
+//! the cluster has at the time.
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::net::IpAddr;
 use std::path::Path;
 
-use crate::kube::cluster::{ZONE_LABEL, ZONE_TAINT_KEY};
+use crate::kube::cluster::{Node, ZONE_LABEL, ZONE_TAINT_KEY};
+use crate::kube::roles::envoy_gateway::{
+    CLASS as EDGE_CLASS, NAMESPACE as EDGE_NAMESPACE, OWNING_CLASS,
+};
 
 pub const NAMESPACE: &str = "workspace";
 /// The login to `registry_host` the pods pull the image with.
@@ -106,12 +120,151 @@ pub struct Spec {
 
 /// The namespace the workspaces live in, labelled with their zone so its
 /// pods may tolerate the zone's taint (the cluster's admission policy
-/// refuses that to any other namespace).
+/// refuses that to any other namespace), and with Pod Security `baseline`
+/// enforced: no host namespaces, no hostPath, no privileged mode.
 pub fn namespace() -> Value {
     json!({
         "apiVersion": "v1",
         "kind": "Namespace",
-        "metadata": {"name": NAMESPACE, "labels": {ZONE_TAINT_KEY: ZONE}},
+        "metadata": {"name": NAMESPACE, "labels": {
+            ZONE_TAINT_KEY: ZONE,
+            "pod-security.kubernetes.io/enforce": "baseline",
+            "pod-security.kubernetes.io/enforce-version": "latest",
+        }},
+    })
+}
+
+/// The name of [`network_policy`].
+pub const POLICY: &str = "workspaces";
+
+/// The ports of the edge a workspace reaches: HTTP, HTTPS, and git over
+/// SSH when Forgejo serves it (`forgejo_ssh_port`).
+pub fn edge_ports(forgejo_ssh: Option<u16>) -> Vec<u16> {
+    let mut ports = vec![80, 443];
+    ports.extend(forgejo_ssh.filter(|p| *p != 0));
+    ports
+}
+
+/// The port an Envoy listens on for a Gateway listener on `port`: Envoy
+/// Gateway moves the privileged ones up by 10000, so the proxies run
+/// without NET_BIND_SERVICE.
+fn envoy_port(port: u16) -> u16 {
+    if port < 1024 { port + 10000 } else { port }
+}
+
+/// The addresses that aren't the internet: private, shared, link-local
+/// (the metadata address) and loopback, IPv4 and IPv6.
+const NOT_INTERNET_V4: [&str; 6] = [
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+];
+const NOT_INTERNET_V6: [&str; 3] = ["::1/128", "fc00::/7", "fe80::/10"];
+
+/// `addr` as a one-address CIDR, if it is an address and not a name.
+fn host_cidr(addr: &str) -> Option<(bool, String)> {
+    match addr.parse::<IpAddr>().ok()? {
+        IpAddr::V4(a) => Some((false, format!("{a}/32"))),
+        IpAddr::V6(a) => Some((true, format!("{a}/128"))),
+    }
+}
+
+/// The workspaces' NetworkPolicy, default-deny both ways. Nothing comes in
+/// over the pod network (`uc ws ssh` comes through `kubectl port-forward`,
+/// which doesn't). Going out: DNS to CoreDNS, the internet but not any of
+/// `nodes`' addresses, and the edge's `edge_ports`, at the Envoys and at
+/// the addresses of the nodes they publish them on. So a workspace can apt,
+/// git push and pull images like anything on the internet, and reaches no
+/// node, no other namespace and not the metadata address.
+pub fn network_policy(nodes: &[Node], edge_ports: &[u16]) -> Value {
+    let mut v4 = BTreeSet::new();
+    let mut v6 = BTreeSet::new();
+    for (is6, cidr) in nodes
+        .iter()
+        .flat_map(|n| &n.addresses)
+        .filter_map(|a| host_cidr(a))
+    {
+        if is6 { &mut v6 } else { &mut v4 }.insert(cidr);
+    }
+    let dual = nodes
+        .iter()
+        .flat_map(|n| &n.pod_cidrs)
+        .any(|c| c.contains(':'));
+    let block = |cidr: &str, fixed: &[&str], nodes: &BTreeSet<String>| {
+        let except: Vec<String> = fixed
+            .iter()
+            .map(|c| c.to_string())
+            .chain(nodes.iter().cloned())
+            .collect();
+        json!({"ipBlock": {"cidr": cidr, "except": except}})
+    };
+    let mut internet = vec![block("0.0.0.0/0", &NOT_INTERNET_V4, &v4)];
+    if dual {
+        internet.push(block("::/0", &NOT_INTERNET_V6, &v6));
+    }
+
+    // The edge runs on the ingress zone when there is one, else on the
+    // workers, as `envoy_gateway` places it: not on a zone's tainted nodes.
+    let ingress: Vec<&Node> = nodes.iter().filter(|n| n.ingress()).collect();
+    let edge_nodes: Vec<&Node> = if ingress.is_empty() {
+        nodes
+            .iter()
+            .filter(|n| !n.control_plane && n.taints.iter().all(|t| t.key != ZONE_TAINT_KEY))
+            .collect()
+    } else {
+        ingress
+    };
+    let edge_hosts: BTreeSet<String> = edge_nodes
+        .iter()
+        .flat_map(|n| &n.addresses)
+        .filter_map(|a| host_cidr(a))
+        .filter(|(is6, _)| dual || !is6)
+        .map(|(_, c)| c)
+        .collect();
+    let tcp = |ports: &mut dyn Iterator<Item = u16>| -> Vec<Value> {
+        ports
+            .map(|p| json!({"protocol": "TCP", "port": p}))
+            .collect()
+    };
+
+    let mut egress = vec![
+        json!({
+            "to": [{
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+            }],
+            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
+        }),
+        json!({"to": internet}),
+        // A pod reaching a node's published port is sent straight on to an
+        // Envoy by kube-proxy, so the policy sees the Envoy and its port.
+        json!({
+            "to": [{
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": EDGE_NAMESPACE}},
+                "podSelector": {"matchLabels": {OWNING_CLASS: EDGE_CLASS}},
+            }],
+            "ports": tcp(&mut edge_ports.iter().map(|p| envoy_port(*p))),
+        }),
+    ];
+    if !edge_hosts.is_empty() {
+        let to: Vec<Value> = edge_hosts
+            .iter()
+            .map(|c| json!({"ipBlock": {"cidr": c}}))
+            .collect();
+        egress.push(json!({"to": to, "ports": tcp(&mut edge_ports.iter().copied())}));
+    }
+    json!({
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": POLICY, "namespace": NAMESPACE},
+        "spec": {
+            "podSelector": {},
+            "policyTypes": ["Ingress", "Egress"],
+            "egress": egress,
+        },
     })
 }
 
@@ -218,6 +371,12 @@ pub fn manifests(spec: &Spec, keys: &str) -> Vec<Value> {
         // The prompt shows the workspace name, not the pod's generated one.
         "hostname": spec.name,
         "terminationGracePeriodSeconds": 10,
+        // Root and sudo in here are an unprivileged uid on the node.
+        "hostUsers": false,
+        // Nothing in a workspace talks to the API as the workspace.
+        "automountServiceAccountToken": false,
+        // Nor needs to know the cluster's Services.
+        "enableServiceLinks": false,
         "containers": [{
             "name": "workspace",
             "image": spec.image,
@@ -497,6 +656,20 @@ mod tests {
         assert_eq!(m[1]["spec"]["strategy"]["type"], "Recreate");
         assert_eq!(m[2]["spec"]["selector"][LABEL], "ada");
         assert!(claim(&spec())["spec"].get("storageClassName").is_none());
+        // Root in here is not root on the node, and holds no token.
+        assert_eq!(pod["hostUsers"], false);
+        assert_eq!(pod["automountServiceAccountToken"], false);
+        assert_eq!(pod["enableServiceLinks"], false);
+        // Pod Security baseline lets it in, and holds the namespace to it.
+        let labels = &namespace()["metadata"]["labels"];
+        assert_eq!(labels["pod-security.kubernetes.io/enforce"], "baseline");
+        for key in ["hostNetwork", "hostPID", "hostIPC"] {
+            assert!(pod.get(key).is_none(), "{key}");
+        }
+        for v in pod["volumes"].as_array().unwrap() {
+            assert!(v.get("hostPath").is_none());
+        }
+        assert!(pod["containers"][0].get("securityContext").is_none());
         // No zone, no placement.
         assert!(pod.get("nodeSelector").is_none());
         assert!(pod.get("tolerations").is_none());
@@ -520,6 +693,135 @@ mod tests {
         assert_eq!(
             namespace()["metadata"]["labels"]["usecode.dev/zone"],
             "workspace"
+        );
+    }
+
+    fn node(name: &str, addresses: &[&str], zone: Option<&str>, cp: bool) -> Node {
+        let mut n = Node {
+            name: name.into(),
+            control_plane: cp,
+            addresses: addresses.iter().map(|a| a.to_string()).collect(),
+            pod_cidrs: vec!["10.42.0.0/24".into()],
+            ..Node::default()
+        };
+        if let Some(zone) = zone {
+            n.labels.insert(ZONE_LABEL.into(), zone.into());
+            if zone != "worker" {
+                n.taints.push(crate::kube::cluster::Taint {
+                    key: ZONE_TAINT_KEY.into(),
+                    value: Some(zone.into()),
+                    effect: "NoExecute".into(),
+                });
+            }
+        }
+        n
+    }
+
+    fn core() -> Vec<Node> {
+        vec![
+            node("cp-1", &["2.31.0.145", "cp-1"], None, true),
+            node(
+                "ingress-1",
+                &["188.245.20.249", "2a01:4f8::1"],
+                Some("ingress"),
+                false,
+            ),
+            node("worker-1", &["116.203.18.39"], Some("worker"), false),
+            node("workspace-1", &["46.224.235.184"], Some("workspace"), false),
+        ]
+    }
+
+    #[test]
+    fn the_policy_denies_everything_in_and_the_cluster_out() {
+        let p = network_policy(&core(), &edge_ports(None));
+        assert_eq!(p["metadata"]["name"], POLICY);
+        assert_eq!(p["metadata"]["namespace"], NAMESPACE);
+        assert_eq!(p["spec"]["podSelector"], json!({}));
+        assert_eq!(p["spec"]["policyTypes"], json!(["Ingress", "Egress"]));
+        // Nothing comes in.
+        assert!(p["spec"].get("ingress").is_none());
+        let egress = p["spec"]["egress"].as_array().unwrap();
+
+        // DNS to CoreDNS only.
+        assert_eq!(
+            egress[0]["to"][0]["podSelector"]["matchLabels"]["k8s-app"],
+            "kube-dns"
+        );
+        assert_eq!(egress[0]["ports"].as_array().unwrap().len(), 2);
+
+        // The internet, without the cluster, the metadata address or a node.
+        let internet = &egress[1]["to"];
+        assert_eq!(
+            internet.as_array().unwrap().len(),
+            1,
+            "single stack: no ::/0"
+        );
+        assert_eq!(internet[0]["ipBlock"]["cidr"], "0.0.0.0/0");
+        let except: Vec<&str> = internet[0]["ipBlock"]["except"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap())
+            .collect();
+        for c in [
+            "10.0.0.0/8",
+            "169.254.0.0/16",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "2.31.0.145/32",
+            "188.245.20.249/32",
+            "116.203.18.39/32",
+            "46.224.235.184/32",
+        ] {
+            assert!(except.contains(&c), "{c} is not excepted: {except:?}");
+        }
+        assert!(egress[1].get("ports").is_none());
+
+        // The Envoys on their own ports, and the ingress nodes on the public
+        // ones: nothing else of the nodes.
+        let envoys = &egress[2];
+        assert_eq!(
+            envoys["to"][0]["podSelector"]["matchLabels"][OWNING_CLASS],
+            "usecode"
+        );
+        assert_eq!(
+            envoys["ports"],
+            json!([{"protocol": "TCP", "port": 10080}, {"protocol": "TCP", "port": 10443}])
+        );
+        assert_eq!(
+            egress[3]["to"],
+            json!([{"ipBlock": {"cidr": "188.245.20.249/32"}}])
+        );
+        assert_eq!(
+            egress[3]["ports"],
+            json!([{"protocol": "TCP", "port": 80}, {"protocol": "TCP", "port": 443}])
+        );
+        assert_eq!(egress.len(), 4);
+    }
+
+    #[test]
+    fn the_policy_follows_the_cluster() {
+        // git over SSH on the edge.
+        let p = network_policy(&core(), &edge_ports(Some(2222)));
+        assert_eq!(p["spec"]["egress"][2]["ports"][2]["port"], 2222);
+        assert_eq!(p["spec"]["egress"][3]["ports"][2]["port"], 2222);
+
+        // Dual stack: the IPv6 internet too, without the nodes' addresses.
+        let mut nodes = core();
+        nodes[1].pod_cidrs.push("fd42::/64".into());
+        let p = network_policy(&nodes, &edge_ports(None));
+        let v6 = &p["spec"]["egress"][1]["to"][1]["ipBlock"];
+        assert_eq!(v6["cidr"], "::/0");
+        let except = v6["except"].as_array().unwrap();
+        assert!(except.contains(&json!("fc00::/7")));
+        assert!(except.contains(&json!("2a01:4f8::1/128")));
+
+        // No ingress zone: the edge is on the workers, not on a zone's nodes.
+        let nodes: Vec<Node> = core().into_iter().filter(|n| !n.ingress()).collect();
+        let p = network_policy(&nodes, &edge_ports(None));
+        assert_eq!(
+            p["spec"]["egress"][3]["to"],
+            json!([{"ipBlock": {"cidr": "116.203.18.39/32"}}])
         );
     }
 

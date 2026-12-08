@@ -15,3 +15,4 @@ pub mod mail;
 pub mod obs;
 pub mod registry;
 pub mod rustfs;
+pub mod workspace;
