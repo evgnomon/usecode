@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub(super) const HELP: &str = "\
-usage: uc vm firewall [NAME] --provider <hetzner|digitalocean|upcloud> [--json]
+usage: uc vm firewall [NAME] --provider <hetzner|upcloud> [--json]
 
 Shows the provider's own firewall: the rules it applies in front of a VM,
 before traffic reaches the host firewall of `uc net firewall`. Read only.
@@ -28,13 +28,10 @@ that VM, and whether they are in force.
 Options:
   --json   print the provider's own objects instead of the table
 
-On Hetzner and DigitalOcean a firewall lets in only what its rules allow,
-and a VM without one is open at the provider. Hetzner lets all outbound
-traffic out until a firewall has an outbound rule; DigitalOcean lets out
-only what the outbound rules allow. UpCloud's rules run in order, the first
-match wins, and a last rule with no conditions is the default. OVHcloud
-Public Cloud filters with OpenStack security groups, which its API does not
-show, so it is not covered.
+On Hetzner a firewall lets in only what its rules allow, and a VM without
+one is open at the provider; it lets all outbound traffic out until a
+firewall has an outbound rule. UpCloud's rules run in order, the first
+match wins, and a last rule with no conditions is the default.
 
 Examples:
   uc vm firewall --provider hetzner
@@ -48,7 +45,7 @@ struct Firewall {
     name: String,
     id: String,
     /// Whether it is in force: Hetzner's per-server `applied`/`pending`,
-    /// DigitalOcean's status, UpCloud's `on`/`off`.
+    /// UpCloud's `on`/`off`.
     state: Option<String>,
     /// What it applies to: servers by name, tags and label selectors.
     applied_to: Vec<String>,
@@ -89,7 +86,6 @@ pub(super) fn run(api: &Api, args: &[String]) -> Result<()> {
     let server = name.map(|name| find(api, name)).transpose()?;
     let firewalls = match api.provider {
         Provider::Hetzner => hetzner(api, server.as_ref().map(|s| s.id.as_str()))?,
-        Provider::DigitalOcean => digitalocean(api)?,
         Provider::UpCloud => {
             let targets = match &server {
                 Some(server) => vec![server.clone()],
@@ -100,10 +96,6 @@ pub(super) fn run(api: &Api, args: &[String]) -> Result<()> {
                 .map(|server| upcloud(api, &server.id, &server.name))
                 .collect::<Result<_>>()?
         }
-        Provider::Ovh => bail!(
-            "OVHcloud Public Cloud filters with OpenStack security groups, which its API \
-             does not show; uc vm firewall covers hetzner, digitalocean and upcloud"
-        ),
     };
     let firewalls: Vec<Firewall> = match &server {
         Some(server) => firewalls
@@ -271,93 +263,6 @@ fn hetzner_firewall(fw: &Value, names: &HashMap<String, String>) -> Firewall {
     }
 }
 
-/// `GET /firewalls`, with the droplets for names and tags.
-fn digitalocean(api: &Api) -> Result<Vec<Firewall>> {
-    let droplets = api.list("/droplets", "droplets")?;
-    Ok(api
-        .list("/firewalls", "firewalls")?
-        .iter()
-        .map(|fw| digitalocean_firewall(fw, &droplets))
-        .collect())
-}
-
-fn digitalocean_firewall(fw: &Value, droplets: &[Value]) -> Firewall {
-    let name_of = |id: &Value| {
-        droplets
-            .iter()
-            .find(|d| d["id"] == *id)
-            .map_or_else(|| text(id), |d| text(&d["name"]))
-    };
-    let tags: Vec<&Value> = array(&fw["tags"]).iter().collect();
-    let mut applied_to: Vec<String> = array(&fw["droplet_ids"]).iter().map(name_of).collect();
-    applied_to.extend(tags.iter().map(|tag| format!("tag {}", text(tag))));
-    let covers = droplets
-        .iter()
-        .filter(|d| {
-            array(&fw["droplet_ids"]).contains(&d["id"])
-                || array(&d["tags"]).iter().any(|tag| tags.contains(&tag))
-        })
-        .map(|d| text(&d["id"]))
-        .collect();
-    let peers = |ends: &Value| {
-        let mut out: Vec<String> = array(&ends["addresses"]).iter().map(text).collect();
-        out.extend(array(&ends["droplet_ids"]).iter().map(name_of));
-        out.extend(
-            array(&ends["tags"])
-                .iter()
-                .map(|t| format!("tag {}", text(t))),
-        );
-        out.extend(
-            array(&ends["load_balancer_uids"])
-                .iter()
-                .map(|lb| format!("lb {}", text(lb))),
-        );
-        out.extend(
-            array(&ends["kubernetes_ids"])
-                .iter()
-                .map(|k| format!("k8s {}", text(k))),
-        );
-        out
-    };
-    let rule = |direction: &str, rule: &Value, ends: &str| Rule {
-        direction: direction.to_string(),
-        protocol: text(&rule["protocol"]),
-        port: match text(&rule["ports"]).as_str() {
-            "" if rule["protocol"] == "icmp" => "-".to_string(),
-            "" | "0" | "all" => "all".to_string(),
-            ports => ports.to_string(),
-        },
-        addresses: peers(&rule[ends]),
-        action: "allow".to_string(),
-        note: String::new(),
-    };
-    let mut rules: Vec<Rule> = array(&fw["inbound_rules"])
-        .iter()
-        .map(|r| rule("in", r, "sources"))
-        .collect();
-    rules.extend(
-        array(&fw["outbound_rules"])
-            .iter()
-            .map(|r| rule("out", r, "destinations")),
-    );
-    let pending = array(&fw["pending_changes"]).len();
-    let mut state = text(&fw["status"]);
-    if pending > 0 {
-        state.push_str(&format!(", {pending} changes pending"));
-    }
-    Firewall {
-        name: text(&fw["name"]),
-        id: text(&fw["id"]),
-        state: Some(state).filter(|s| !s.is_empty()),
-        applied_to,
-        covers,
-        rules,
-        default_in: "drop".to_string(),
-        default_out: "drop".to_string(),
-        raw: fw.clone(),
-    }
-}
-
 /// UpCloud has no firewall objects: each server has its own rules, at
 /// `GET /server/<uuid>/firewall_rule`, in force while the server's
 /// `firewall` is `on`.
@@ -508,32 +413,6 @@ mod tests {
             (fw.default_in.as_str(), fw.default_out.as_str()),
             ("drop", "allow")
         );
-    }
-
-    #[test]
-    fn digitalocean_firewalls_cover_droplets_by_id_and_tag() {
-        let droplets = [
-            json!({"id": 1, "name": "uc3", "tags": []}),
-            json!({"id": 2, "name": "uc4", "tags": ["web"]}),
-            json!({"id": 3, "name": "uc5", "tags": ["db"]}),
-        ];
-        let fw = digitalocean_firewall(
-            &json!({
-                "id": "f1", "name": "web", "status": "succeeded",
-                "droplet_ids": [1], "tags": ["web"],
-                "inbound_rules": [{"protocol": "tcp", "ports": "443",
-                                   "sources": {"addresses": ["0.0.0.0/0"], "droplet_ids": [3]}}],
-                "outbound_rules": [{"protocol": "udp", "ports": "0",
-                                    "destinations": {"addresses": ["0.0.0.0/0", "::/0"]}}]
-            }),
-            &droplets,
-        );
-        assert_eq!(fw.applied_to, ["uc3", "tag web"]);
-        assert_eq!(fw.covers, ["1", "2"]);
-        assert_eq!(fw.rules[0].addresses, ["0.0.0.0/0", "uc5"]);
-        assert_eq!(fw.rules[1].port, "all");
-        assert_eq!(fw.state.as_deref(), Some("succeeded"));
-        assert_eq!(fw.default_out, "drop");
     }
 
     #[test]

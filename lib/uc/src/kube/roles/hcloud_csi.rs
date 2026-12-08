@@ -1445,15 +1445,15 @@ mod tests {
             bare("worker-3", "5.6.7.8"),
             // Another provider's server with the name of one of ours.
             bare("worker-4", "10.9.8.7"),
-            node("digitalocean-1", false, &[]),
+            node("upcloud-1", false, &[]),
         ]);
         c.nodes[3]
             .labels
-            .insert(PROVIDER_KEY.into(), "digitalocean".into());
+            .insert(PROVIDER_KEY.into(), "upcloud".into());
         let servers = vec![
             server("worker-3", "fsn1", "5.6.7.8"),
             server("worker-4", "fsn1", "1.1.1.1"),
-            server("digitalocean-1", "fsn1", "2.2.2.2"),
+            server("upcloud-1", "fsn1", "2.2.2.2"),
         ];
         let l = Layout::new(&c, Settings::default(), || Ok(servers));
         assert!(l.problems.is_empty(), "{:?}", l.problems);
@@ -1466,7 +1466,7 @@ mod tests {
         assert_eq!(l.classes["fsn1"], ["worker-3"]);
         assert_eq!(
             l.others,
-            ["worker-4", "digitalocean-1"],
+            ["worker-4", "upcloud-1"],
             "not by name alone"
         );
         let cp = l.nodes.iter().find(|n| n.name == "cp-1").unwrap();

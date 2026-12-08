@@ -1,7 +1,6 @@
 # uc vm
 
-Virtual machines, locally with KVM/QEMU or on Hetzner, DigitalOcean, OVHcloud
-and UpCloud. `uc vm -h` has every option.
+Virtual machines, locally with KVM/QEMU or on Hetzner and UpCloud. `uc vm -h` has every option.
 
 ## Local VMs (KVM/QEMU through libvirt)
 
@@ -53,7 +52,7 @@ settings in `/etc/vm/config.yaml`.
 
 ## Cloud VMs: `--provider`
 
-`--provider <local|hetzner|digitalocean|ovh|upcloud>` says where the VM runs;
+`--provider <local|hetzner|upcloud>` says where the VM runs;
 `local` is the default. It is a command line option only (no `UC_` variable),
 and it goes on every command for that VM, not only on `create`: without it,
 `uc vm list` or `uc vm remove web1` look at the local machines. No sudo needed
@@ -69,19 +68,16 @@ root), so `ssh NAME` works the same as for a local VM.
 Cloud options for `create`:
 
 - `--location <code>` (or `--region`): Hetzner location (`fsn1`, `nbg1`,
-  `hel1`, ...), DigitalOcean region (`fra1`, `ams3`, ...), OVHcloud region
-  (`GRA11`, ...) or UpCloud zone (`de-fra1`, ...). Default: the cheapest one;
+  `hel1`, ...) or UpCloud zone (`de-fra1`, ...). Default: the cheapest one;
   on UpCloud `dk-cph1`.
 - `--arch <x86|arm>`: default `x86`.
 - `--image <name>`: the provider's image. Defaults: `debian-13` (Hetzner),
-  `debian-13-x64` (DigitalOcean), `Debian 13` (OVHcloud), the
-  `Debian GNU/Linux 13` template (UpCloud, matched by title prefix or UUID).
+  the `Debian GNU/Linux 13` template (UpCloud, matched by title prefix or
+  UUID).
 
 ```bash
 uc vm create web1 --memory 4GiB --vcpus 2 --disk-size 40G --provider hetzner
 uc vm create arm1 --vcpus 4 --memory 8GiB --provider hetzner --arch arm --location fsn1
-uc vm create web2 --vcpus 2 --memory 4GiB --provider digitalocean --location fra1
-uc vm create web3 --vcpus 2 --memory 8GiB --provider ovh --location GRA11
 uc vm create web4 --provider upcloud --location de-fra1   # smallest plan
 uc vm list --provider hetzner
 uc vm inspect web1 --provider hetzner
@@ -96,8 +92,6 @@ are local only.
 
 Provider quirks:
 
-- OVHcloud has no graceful stop: `stop` and `stop --force` do the same.
-  Prices come from the catalog's hourly rate times 730 hours.
 - UpCloud picks the smallest plan unless `--vcpus`, `--memory`,
   `--disk-size` or `--location` are given, logs in with the SSH keys in the
   cloud-init user-data (it fails if there are none), and `remove --force`
@@ -107,11 +101,6 @@ Credentials, from the environment first, else from the secrets of the
 repository you run in (so `cd` to the one holding them):
 
 - Hetzner: `HCLOUD_TOKEN`, else `hetzner.prod`.
-- DigitalOcean: `DIGITALOCEAN_ACCESS_TOKEN`, else `doctl.prod`.
-- OVHcloud: `OVH_APPLICATION_KEY`, `OVH_APPLICATION_SECRET`,
-  `OVH_CONSUMER_KEY`, `OVH_CLOUD_PROJECT_SERVICE` and optionally
-  `OVH_ENDPOINT` (`ovh-eu`, `ovh-ca`, `ovh-us`), else `application_key`,
-  `application_secret`, `consumer_key`, `project`, `endpoint` under `ovh.prod`.
 - UpCloud: `UPCLOUD_TOKEN`, else `upcloud.prod`; or `UPCLOUD_USERNAME` and
   `UPCLOUD_PASSWORD`, else `username` and `password` under `upcloud.prod`.
 

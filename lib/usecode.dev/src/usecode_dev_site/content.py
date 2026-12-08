@@ -60,7 +60,7 @@ FEATURES = [
 
 PROVIDERS = [
     "Hetzner Cloud",
-    "DigitalOcean",
+    "UpCloud",
     "AWS",
     "Google Cloud",
     "Azure",
@@ -233,7 +233,7 @@ INSTALL_STEPS = [
         ),
         "code": (
             "export HCLOUD_TOKEN=...\n"
-            "export DIGITALOCEAN_TOKEN=...\n"
+            "export UPCLOUD_TOKEN=...\n"
             "export AWS_ACCESS_KEY_ID=...\n"
             "export AWS_SECRET_ACCESS_KEY=..."
         ),

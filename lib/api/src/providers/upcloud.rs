@@ -29,7 +29,7 @@ const DEFAULT_DISK_GB: u64 = 50;
 // UpCloud's zone ids ("fi-hel1", "fi-hel2", "de-fra1") prefix the city with a
 // country code and append a datacenter number — our own terminology keeps
 // just the city, picking the highest-numbered (newest) zone as the one
-// canonical zone per city, the same way DigitalOcean's "nyc3" becomes "nyc".
+// canonical zone per city.
 fn base_city(zone: &str) -> String {
     zone.split_once('-')
         .map_or(zone, |(_, rest)| rest)
@@ -371,7 +371,7 @@ pub async fn create_server(
 
 pub async fn delete_server(credentials: &Value, server_id: &str) -> ProviderResult<()> {
     let token = require_field(PROVIDER, credentials, "apiKey")?;
-    // See the note in digitalocean::delete_server: an absent server is the
+    // See the note in hetzner::delete_server: an absent server is the
     // outcome we want, not an error.
     let detail = request(
         &token,

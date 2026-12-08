@@ -289,7 +289,7 @@ struct CatalogQuery {
 
 /// The provider catalog data mirrored by the most recent POST /servers/sync
 /// — locations, server types, and OS images, optionally filtered by
-/// `provider` ("hetzner"/"digitalocean") and/or `kind`
+/// `provider` ("hetzner"/"upcloud") and/or `kind`
 /// ("location"/"server_type"/"image").
 async fn list_catalog(
     State(app): State<Arc<App>>,

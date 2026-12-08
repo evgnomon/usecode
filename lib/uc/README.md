@@ -700,14 +700,13 @@ For `uc terminal`, the dotfiles give you the shell alias `t`.
 
 ### Cloud VMs
 
-`uc vm` takes the same commands and size options to Hetzner Cloud,
-DigitalOcean, OVHcloud Public Cloud or UpCloud when given `--provider`:
+`uc vm` takes the same commands and size options to Hetzner Cloud or UpCloud
+when given `--provider`:
 
 ```sh
 sudo uc vm create uc3 --memory 4GiB --vcpus 4 --disk-size 60G  # local KVM/QEMU
 uc vm create uc3 --memory 4GiB --vcpus 4 --disk-size 60G --provider hetzner
-uc vm list --provider digitalocean
-uc vm create uc4 --vcpus 2 --memory 8GiB --provider ovh --location GRA11
+uc vm list --provider upcloud
 uc vm create uc5 --vcpus 2 --memory 4GiB --provider upcloud --location de-fra1
 uc vm remove uc3 --provider hetzner --force
 ```
@@ -722,16 +721,8 @@ user-data from `/etc/vm/config.yaml`, and gets an ssh_config entry
 reaches the same user either way. `list`, `info`, `inspect`, `ip`, `start`,
 `stop`, `restart` and `remove` work on cloud VMs too; `snapshot`, `fork`,
 `mount` and `config` stay local. The providers are driven through their REST
-APIs (over `curl`), with the token from `HCLOUD_TOKEN` or
-`DIGITALOCEAN_ACCESS_TOKEN`, else `hetzner.prod` or `doctl.prod` in the
-current repository's secrets. OVHcloud signs requests
-with application keys instead: `OVH_APPLICATION_KEY`, `OVH_APPLICATION_SECRET`,
-`OVH_CONSUMER_KEY`, the Public Cloud project id in `OVH_CLOUD_PROJECT_SERVICE`
-and optionally `OVH_ENDPOINT` (`ovh-eu`, the default, `ovh-ca` or `ovh-us`),
-else `application_key`, `application_secret`, `consumer_key`, `project` and
-`endpoint` under `ovh.prod` in the secrets. Its flavors are priced from the
-public catalog's hourly rate over 730 hours, and it has no graceful stop, so
-`stop` and `stop --force` do the same. UpCloud takes an API token from
+APIs, with Hetzner's token from `HCLOUD_TOKEN`, else `hetzner.prod` in the
+current repository's secrets. UpCloud takes an API token from
 `UPCLOUD_TOKEN` or `upcloud.prod`, else its API user from `UPCLOUD_USERNAME`
 and `UPCLOUD_PASSWORD` or `username` and `password` under `upcloud.prod`. Its
 plans are priced per zone from the hourly price list, capped at 672 hours a
@@ -753,9 +744,7 @@ uc vm firewall uc5 --provider upcloud --json   # the provider's own objects
 
 Each firewall shows what it applies to (servers, tags, label selectors), its
 rules and what happens to traffic no rule matches. It works on Hetzner Cloud
-firewalls, DigitalOcean Cloud Firewalls and UpCloud's per-server rules.
-OVHcloud filters with OpenStack security groups, which its API doesn't show,
-so it isn't covered yet.
+firewalls and UpCloud's per-server rules.
 
 A group's commands are tables in `src/groups.rs`; a command either runs a
 tool, with arguments of its own put in front of the user's, opens a nested

@@ -290,7 +290,7 @@ fn daemon_register(args: &[OsString]) -> ExitCode {
 
 pub static VM: Group = alias(
     "uc vm",
-    "create and run virtual machines locally with KVM/QEMU or on Hetzner, DigitalOcean, OVHcloud and UpCloud",
+    "create and run virtual machines locally with KVM/QEMU or on Hetzner and UpCloud",
     &["uc-vm-local"],
 );
 

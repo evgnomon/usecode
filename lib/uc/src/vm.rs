@@ -2,8 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! `uc vm`: the local KVM/QEMU machines of `uc-vm-local`, and the same
-//! commands on Hetzner Cloud, DigitalOcean, OVHcloud Public Cloud and UpCloud
-//! with `--provider`.
+//! commands on Hetzner Cloud and UpCloud with `--provider`.
 //!
 //! Without `--provider` (or with `--provider local`) the command line goes to
 //! `uc-vm-local` untouched. With a cloud provider, `create` takes the same
@@ -19,7 +18,6 @@ mod firewall;
 use crate::http;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -30,14 +28,12 @@ const SSH_CONFIG_D: &str = "/etc/ssh/ssh_config.d";
 /// How often and how long to wait for provider actions: five minutes.
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const POLL_TRIES: u32 = 150;
-/// OVHcloud prices by the hour; a month of it, to compare with the others.
-const HOURS_PER_MONTH: f64 = 730.0;
-/// UpCloud prices by the hour too, but bills no more than 672 hours a month.
+/// UpCloud prices by the hour, but bills no more than 672 hours a month.
 const UPCLOUD_HOURS_PER_MONTH: f64 = 672.0;
 
 const CLOUD_HELP: &str = "\
 Cloud providers:
-  --provider <local|hetzner|digitalocean|ovh|upcloud>
+  --provider <local|hetzner|upcloud>
                                      Where the VM runs (default: local). With a
                                      cloud provider, 'create' picks the cheapest
                                      server type with at least --vcpus, --memory
@@ -46,17 +42,9 @@ Cloud providers:
                                      is managed with
                                      the same list, info, inspect, ip, start,
                                      stop, restart and remove commands. Cloud
-                                     VMs do not need sudo. The API token is
-                                     HCLOUD_TOKEN or DIGITALOCEAN_ACCESS_TOKEN,
-                                     else hetzner.prod or doctl.prod in the
-                                     current repository's secrets. OVHcloud
-                                     takes OVH_APPLICATION_KEY,
-                                     OVH_APPLICATION_SECRET, OVH_CONSUMER_KEY,
-                                     OVH_CLOUD_PROJECT_SERVICE and optionally
-                                     OVH_ENDPOINT (ovh-eu, ovh-ca or ovh-us),
-                                     else application_key, application_secret,
-                                     consumer_key, project and endpoint under
-                                     ovh.prod in the secrets. UpCloud takes
+                                     VMs do not need sudo. Hetzner's API token
+                                     is HCLOUD_TOKEN, else hetzner.prod in the
+                                     current repository's secrets. UpCloud takes
                                      UPCLOUD_TOKEN, else upcloud.prod, or
                                      UPCLOUD_USERNAME and UPCLOUD_PASSWORD,
                                      else username and password under
@@ -68,19 +56,17 @@ Cloud commands:
                                      'uc vm firewall -h')
 
 Cloud options for 'create':
-  --location <code>                  Hetzner location, DigitalOcean region,
-                                     OVHcloud region such as GRA11 or UpCloud
+  --location <code>                  Hetzner location such as fsn1 or UpCloud
                                      zone such as de-fra1 (default: the
                                      cheapest one, or dk-cph1 on UpCloud)
   --arch <x86|arm>                   CPU architecture (default: x86)
-  --image <name>                     Provider image (default: debian-13,
-                                     'Debian 13' on OVHcloud, or the
-                                     'Debian GNU/Linux 13' template on UpCloud)
+  --image <name>                     Provider image (default: debian-13, or
+                                     the 'Debian GNU/Linux 13' template on
+                                     UpCloud)
 
 Cloud examples:
   uc vm create uc3 --memory 4GiB --vcpus 4 --disk-size 60G --provider hetzner
-  uc vm list --provider digitalocean
-  uc vm create uc4 --vcpus 2 --memory 8GiB --provider ovh --location GRA11
+  uc vm list --provider upcloud
   uc vm create uc5 --vcpus 2 --memory 4GiB --provider upcloud --location de-fra1
   uc vm remove uc3 --provider hetzner --force
   uc vm firewall uc3 --provider hetzner
@@ -94,7 +80,7 @@ const CLOUD_COMMANDS: &[&str] = &[
 /// What `--provider` adds to a command's help.
 fn cloud_command_help(command: &str) -> String {
     let mut help = String::from(
-        "With --provider <hetzner|digitalocean|ovh|upcloud> it works on that \
+        "With --provider <hetzner|upcloud> it works on that \
          provider's servers\ninstead (no sudo needed), with the credentials \
          `uc vm -h` lists.\n",
     );
@@ -106,14 +92,13 @@ It picks the cheapest server type with at least --vcpus, --memory and
 --mount are local only.
 
 Cloud options:
-  --location <code>                  Hetzner location, DigitalOcean region,
-                                     OVHcloud region such as GRA11 or UpCloud
+  --location <code>                  Hetzner location such as fsn1 or UpCloud
                                      zone such as de-fra1 (default: the
                                      cheapest one, or dk-cph1 on UpCloud)
   --arch <x86|arm>                   CPU architecture (default: x86)
-  --image <name>                     Provider image (default: debian-13,
-                                     'Debian 13' on OVHcloud, or the
-                                     'Debian GNU/Linux 13' template on UpCloud)
+  --image <name>                     Provider image (default: debian-13, or
+                                     the 'Debian GNU/Linux 13' template on
+                                     UpCloud)
 
 Example:
   uc vm create uc3 --memory 4GiB --vcpus 4 --disk-size 60G --provider hetzner
@@ -172,7 +157,7 @@ pub fn main() -> ExitCode {
         if args.first().is_some_and(|arg| arg == "firewall") {
             eprintln!(
                 "uc vm: 'firewall' is for cloud VMs: give --provider \
-                 <hetzner|digitalocean|upcloud> (the host firewall is 'uc net firewall')"
+                 <hetzner|upcloud> (the host firewall is 'uc net firewall')"
             );
             return ExitCode::from(2);
         }
@@ -191,8 +176,6 @@ pub fn main() -> ExitCode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Provider {
     Hetzner,
-    DigitalOcean,
-    Ovh,
     UpCloud,
 }
 
@@ -202,38 +185,30 @@ impl Provider {
         Ok(match name {
             "local" => None,
             "hetzner" | "hcloud" => Some(Provider::Hetzner),
-            "digitalocean" | "do" => Some(Provider::DigitalOcean),
-            "ovh" | "ovhcloud" => Some(Provider::Ovh),
             "upcloud" => Some(Provider::UpCloud),
-            other => {
-                bail!("unknown provider '{other}' (local, hetzner, digitalocean, ovh or upcloud)")
-            }
+            other => bail!("unknown provider '{other}' (local, hetzner or upcloud)"),
         })
     }
 
     fn name(self) -> &'static str {
         match self {
             Provider::Hetzner => "hetzner",
-            Provider::DigitalOcean => "digitalocean",
-            Provider::Ovh => "ovh",
             Provider::UpCloud => "upcloud",
         }
     }
 
-    /// The largest page the list endpoints serve; OVHcloud's and UpCloud's
-    /// lists are not paged.
+    /// The largest page the list endpoints serve; UpCloud's lists are not
+    /// paged.
     fn per_page(self) -> u32 {
         match self {
             Provider::Hetzner => 50,
-            Provider::DigitalOcean | Provider::Ovh | Provider::UpCloud => 200,
+            Provider::UpCloud => 200,
         }
     }
 
     fn default_image(self) -> &'static str {
         match self {
             Provider::Hetzner => "debian-13",
-            Provider::DigitalOcean => "debian-13-x64",
-            Provider::Ovh => "Debian 13",
             Provider::UpCloud => "Debian GNU/Linux 13",
         }
     }
@@ -256,8 +231,6 @@ impl Provider {
     fn running_status(self) -> &'static str {
         match self {
             Provider::Hetzner => "running",
-            Provider::DigitalOcean => "active",
-            Provider::Ovh => "ACTIVE",
             Provider::UpCloud => "started",
         }
     }
@@ -548,28 +521,6 @@ fn hetzner_offers(types: &Value) -> Vec<Offer> {
     offers
 }
 
-/// `doctl compute size list -o json`: one offer per size and region.
-fn digitalocean_offers(sizes: &Value) -> Vec<Offer> {
-    let mut offers = Vec::new();
-    for size in array(sizes) {
-        if size["available"].as_bool() == Some(false) {
-            continue;
-        }
-        for region in array(&size["regions"]) {
-            offers.push(Offer {
-                server_type: text(&size["slug"]),
-                location: text(region),
-                arch: "x86".to_string(),
-                vcpus: number(&size["vcpus"]) as u32,
-                memory_mib: number(&size["memory"]) as u64,
-                disk_gib: number(&size["disk"]) as u64,
-                price: number(&size["price_monthly"]),
-            });
-        }
-    }
-    offers
-}
-
 fn hetzner_server(server: &Value) -> Server {
     let location = match &server["location"]["name"] {
         Value::Null => &server["datacenter"]["location"]["name"],
@@ -588,103 +539,6 @@ fn hetzner_server(server: &Value) -> Server {
         vcpus: number(&ty["cores"]) as u64,
         memory_mib: (number(&ty["memory"]) * 1024.0).round() as u64,
         disk_gib: number(&ty["disk"]) as u64,
-    }
-}
-
-fn digitalocean_server(droplet: &Value) -> Server {
-    let ipv4 = array(&droplet["networks"]["v4"])
-        .iter()
-        .find(|net| net["type"] == "public")
-        .and_then(|net| net["ip_address"].as_str())
-        .map(str::to_string);
-    Server {
-        id: text(&droplet["id"]),
-        name: text(&droplet["name"]),
-        status: text(&droplet["status"]),
-        server_type: text(&droplet["size_slug"]),
-        location: text(&droplet["region"]["slug"]),
-        ipv4,
-        vcpus: number(&droplet["vcpus"]) as u64,
-        memory_mib: number(&droplet["memory"]) as u64,
-        disk_gib: number(&droplet["disk"]) as u64,
-    }
-}
-
-/// A flavor or image of OVHcloud that is missing, when there is none.
-static NULL: Value = Value::Null;
-
-/// `GET /cloud/project/<project>/flavor`: OVHcloud lists each flavor once per
-/// region already. Flavors carry no price, so it comes from the hourly plan
-/// of the public catalog (in 10^-8 of its currency), a month being
-/// [`HOURS_PER_MONTH`]; so does the memory, which the catalog gives in whole
-/// GiB. Windows flavors and flavors the catalog does not price are left out.
-fn ovh_offers(flavors: &Value, catalog: &Value) -> Vec<Offer> {
-    let plans: HashMap<String, &Value> = array(&catalog["addons"])
-        .iter()
-        .map(|plan| (text(&plan["planCode"]), plan))
-        .collect();
-    let mut offers = Vec::new();
-    for flavor in array(flavors) {
-        if flavor["available"].as_bool() == Some(false) || flavor["osType"] == "windows" {
-            continue;
-        }
-        let code = match flavor["planCodes"]["hourly"].as_str() {
-            Some(code) => code.to_string(),
-            None => format!("{}.consumption", text(&flavor["name"])),
-        };
-        let Some(plan) = plans.get(&code) else {
-            continue;
-        };
-        let Some(hourly) = array(&plan["pricings"])
-            .iter()
-            .find(|pricing| pricing["intervalUnit"] == "hour")
-            .map(|pricing| number(&pricing["price"]) / 1e8)
-        else {
-            continue;
-        };
-        let memory_gib = number(&plan["blobs"]["technical"]["memory"]["size"]);
-        offers.push(Offer {
-            server_type: text(&flavor["name"]),
-            location: text(&flavor["region"]),
-            arch: "x86".to_string(),
-            vcpus: number(&flavor["vcpus"]) as u32,
-            memory_mib: if memory_gib > 0.0 {
-                (memory_gib * 1024.0).round() as u64
-            } else {
-                number(&flavor["ram"]) as u64
-            },
-            disk_gib: number(&flavor["disk"]) as u64,
-            price: hourly * HOURS_PER_MONTH,
-        });
-    }
-    offers
-}
-
-/// An OVHcloud instance. A single instance carries its flavor; in a list it
-/// has only `flavorId`, looked up in `flavors`.
-fn ovh_server(instance: &Value, flavors: &[Value]) -> Server {
-    let flavor = match &instance["flavor"] {
-        Value::Null => flavors
-            .iter()
-            .find(|flavor| flavor["id"] == instance["flavorId"])
-            .unwrap_or(&NULL),
-        flavor => flavor,
-    };
-    let ipv4 = array(&instance["ipAddresses"])
-        .iter()
-        .find(|addr| addr["type"] == "public" && addr["version"] == 4)
-        .and_then(|addr| addr["ip"].as_str())
-        .map(str::to_string);
-    Server {
-        id: text(&instance["id"]),
-        name: text(&instance["name"]),
-        status: text(&instance["status"]),
-        server_type: text(&flavor["name"]),
-        location: text(&instance["region"]),
-        ipv4,
-        vcpus: number(&flavor["vcpus"]) as u64,
-        memory_mib: number(&flavor["ram"]) as u64,
-        disk_gib: number(&flavor["disk"]) as u64,
     }
 }
 
@@ -786,80 +640,10 @@ struct Api {
 }
 
 enum Auth {
-    /// Hetzner's, DigitalOcean's and UpCloud's API token.
+    /// Hetzner's and UpCloud's API token.
     Bearer(String),
     /// UpCloud's API user, as base64 of `username:password`.
     Basic(String),
-    Ovh(OvhKeys),
-}
-
-/// OVHcloud signs each request with application keys rather than sending a
-/// token, and its VMs live in a Public Cloud project.
-struct OvhKeys {
-    application_key: String,
-    application_secret: String,
-    consumer_key: String,
-    project: String,
-    /// Whose public catalog prices the flavors: FR, CA or US.
-    subsidiary: String,
-    /// OVHcloud's clock minus ours, in seconds; signatures carry its time.
-    clock_skew: i64,
-}
-
-impl OvhKeys {
-    /// The `X-Ovh-*` headers that authenticate one request.
-    fn headers(&self, method: &str, url: &str, body: &str) -> Vec<String> {
-        let timestamp = unix_time() + self.clock_skew;
-        let signature = ovh_signature(
-            &self.application_secret,
-            &self.consumer_key,
-            method,
-            url,
-            body,
-            timestamp,
-        );
-        vec![
-            format!("X-Ovh-Application: {}", self.application_key),
-            format!("X-Ovh-Consumer: {}", self.consumer_key),
-            format!("X-Ovh-Timestamp: {timestamp}"),
-            format!("X-Ovh-Signature: {signature}"),
-        ]
-    }
-}
-
-/// `$1$` and the SHA-1 of the secret, consumer key, method, full URL, body
-/// and timestamp joined by `+`.
-fn ovh_signature(
-    secret: &str,
-    consumer_key: &str,
-    method: &str,
-    url: &str,
-    body: &str,
-    timestamp: i64,
-) -> String {
-    use sha1::{Digest, Sha1};
-    let digest = Sha1::digest(format!(
-        "{secret}+{consumer_key}+{method}+{url}+{body}+{timestamp}"
-    ));
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("$1${hex}")
-}
-
-fn unix_time() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
-}
-
-/// The API root and catalog subsidiary of an `OVH_ENDPOINT`, named as the
-/// OVHcloud SDKs name them.
-fn ovh_endpoint(name: &str) -> Result<(&'static str, &'static str)> {
-    Ok(match name {
-        "ovh-eu" => ("https://eu.api.ovh.com/1.0", "FR"),
-        "ovh-ca" => ("https://ca.api.ovh.com/1.0", "CA"),
-        "ovh-us" => ("https://api.us.ovhcloud.com/1.0", "US"),
-        other => bail!("unknown OVHcloud endpoint '{other}' (ovh-eu, ovh-ca or ovh-us)"),
-    })
 }
 
 /// Credentials from the environment, else from the current repository's
@@ -897,9 +681,7 @@ impl Credentials {
 }
 
 impl Api {
-    /// Hetzner's token is `HCLOUD_TOKEN` or `hetzner.prod` in the secrets,
-    /// DigitalOcean's `DIGITALOCEAN_ACCESS_TOKEN` or `doctl.prod`. OVHcloud
-    /// takes its keys, project and endpoint from `OVH_*` or `ovh.prod.*`.
+    /// Hetzner's token is `HCLOUD_TOKEN` or `hetzner.prod` in the secrets.
     /// UpCloud takes an API token from `UPCLOUD_TOKEN` or `upcloud.prod`, else
     /// its API user from `UPCLOUD_USERNAME` and `UPCLOUD_PASSWORD` or
     /// `upcloud.prod.username` and `upcloud.prod.password`.
@@ -910,27 +692,6 @@ impl Api {
                 HETZNER_API,
                 Auth::Bearer(creds.get("HCLOUD_TOKEN", "hetzner.prod")?),
             ),
-            Provider::DigitalOcean => (
-                "https://api.digitalocean.com/v2",
-                Auth::Bearer(creds.get("DIGITALOCEAN_ACCESS_TOKEN", "doctl.prod")?),
-            ),
-            Provider::Ovh => {
-                let endpoint = creds
-                    .find("OVH_ENDPOINT", "ovh.prod.endpoint")?
-                    .unwrap_or_else(|| "ovh-eu".to_string());
-                let (base, subsidiary) = ovh_endpoint(&endpoint)?;
-                let keys = OvhKeys {
-                    application_key: creds
-                        .get("OVH_APPLICATION_KEY", "ovh.prod.application_key")?,
-                    application_secret: creds
-                        .get("OVH_APPLICATION_SECRET", "ovh.prod.application_secret")?,
-                    consumer_key: creds.get("OVH_CONSUMER_KEY", "ovh.prod.consumer_key")?,
-                    project: creds.get("OVH_CLOUD_PROJECT_SERVICE", "ovh.prod.project")?,
-                    subsidiary: subsidiary.to_string(),
-                    clock_skew: ovh_clock_skew(base)?,
-                };
-                (base, Auth::Ovh(keys))
-            }
             Provider::UpCloud => {
                 let auth = match creds.find("UPCLOUD_TOKEN", "upcloud.prod")? {
                     Some(token) => Auth::Bearer(token),
@@ -954,21 +715,6 @@ impl Api {
         })
     }
 
-    /// OVHcloud's keys; only its API has them.
-    fn ovh(&self) -> &OvhKeys {
-        match &self.auth {
-            Auth::Ovh(keys) => keys,
-            Auth::Bearer(_) | Auth::Basic(_) => {
-                unreachable!("{} has no OVHcloud keys", self.provider.name())
-            }
-        }
-    }
-
-    /// `path` under the OVHcloud Public Cloud project.
-    fn project_path(&self, path: &str) -> String {
-        format!("/cloud/project/{}{path}", self.ovh().project)
-    }
-
     /// Sends one request and returns the JSON of a 2xx response (`null`
     /// when it has no body).
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
@@ -981,9 +727,6 @@ impl Api {
         match &self.auth {
             Auth::Bearer(token) => headers.push(format!("Authorization: Bearer {token}")),
             Auth::Basic(user) => headers.push(format!("Authorization: Basic {user}")),
-            Auth::Ovh(keys) => {
-                headers.extend(keys.headers(method, &url, body.as_deref().unwrap_or("")))
-            }
         }
         let response = http::request(method, &url, &headers, body.as_deref())?;
         if !response.ok() {
@@ -1018,8 +761,8 @@ impl Api {
         Ok(items)
     }
 
-    /// Waits for the action a request started to finish. Both APIs answer
-    /// with `{"action": {...}}` and serve its progress at `/actions/<id>`.
+    /// Waits for the action a Hetzner request started to finish: it answers
+    /// with `{"action": {...}}` and serves its progress at `/actions/<id>`.
     fn wait(&self, response: &Value) -> Result<()> {
         let mut action = response["action"].clone();
         for _ in 0..POLL_TRIES {
@@ -1045,27 +788,14 @@ impl Api {
     }
 }
 
-/// OVHcloud's time (`GET /auth/time`, unauthenticated) less the local one.
-fn ovh_clock_skew(base: &str) -> Result<i64> {
-    let url = format!("{base}/auth/time");
-    let response = http::request("GET", &url, &[], None)?;
-    let time: i64 = response
-        .body
-        .trim()
-        .parse()
-        .with_context(|| format!("GET {url}: HTTP {}: {}", response.status, response.body))?;
-    Ok(time - unix_time())
-}
-
-/// Whether a list response has another page: Hetzner's
-/// `meta.pagination.next_page`, DigitalOcean's `links.pages.next`.
+/// Whether a Hetzner list response has another page:
+/// `meta.pagination.next_page`.
 fn has_next_page(body: &Value) -> bool {
-    !body["meta"]["pagination"]["next_page"].is_null() || body["links"]["pages"]["next"].is_string()
+    !body["meta"]["pagination"]["next_page"].is_null()
 }
 
-/// The message of an API error: Hetzner's `error.message`, DigitalOcean's
-/// and OVHcloud's `message`, UpCloud's `error.error_message`, or the body
-/// itself.
+/// The message of an API error: Hetzner's `error.message`, a plain
+/// `message`, UpCloud's `error.error_message`, or the body itself.
 fn api_error(body: &str) -> String {
     let value: Value = serde_json::from_str(body).unwrap_or_default();
     value["error"]["message"]
@@ -1079,17 +809,6 @@ fn offers(api: &Api) -> Result<Vec<Offer>> {
     Ok(match api.provider {
         Provider::Hetzner => {
             hetzner_offers(&Value::Array(api.list("/server_types", "server_types")?))
-        }
-        Provider::DigitalOcean => digitalocean_offers(&Value::Array(api.list("/sizes", "sizes")?)),
-        Provider::Ovh => {
-            let catalog = format!(
-                "/order/catalog/public/cloud?ovhSubsidiary={}",
-                api.ovh().subsidiary
-            );
-            ovh_offers(
-                &api.call("GET", &api.project_path("/flavor"), None)?,
-                &api.call("GET", &catalog, None)?,
-            )
         }
         Provider::UpCloud => upcloud_offers(
             &api.call("GET", "/plan", None)?,
@@ -1105,19 +824,6 @@ fn servers(api: &Api) -> Result<Vec<Server>> {
             .iter()
             .map(hetzner_server)
             .collect(),
-        Provider::DigitalOcean => api
-            .list("/droplets", "droplets")?
-            .iter()
-            .map(digitalocean_server)
-            .collect(),
-        Provider::Ovh => {
-            let flavors = api.call("GET", &api.project_path("/flavor"), None)?;
-            let instances = api.call("GET", &api.project_path("/instance"), None)?;
-            array(&instances)
-                .iter()
-                .map(|instance| ovh_server(instance, array(&flavors)))
-                .collect()
-        }
         Provider::UpCloud => {
             let list = api.call("GET", "/server", None)?;
             let ips = api.call("GET", "/ip_address", None)?;
@@ -1135,31 +841,10 @@ fn get(api: &Api, id: &str) -> Result<Server> {
         Provider::Hetzner => {
             hetzner_server(&api.call("GET", &format!("/servers/{id}"), None)?["server"])
         }
-        Provider::DigitalOcean => {
-            digitalocean_server(&api.call("GET", &format!("/droplets/{id}"), None)?["droplet"])
-        }
-        Provider::Ovh => ovh_server(
-            &api.call("GET", &api.project_path(&format!("/instance/{id}")), None)?,
-            &[],
-        ),
         Provider::UpCloud => upcloud_server(
             &api.call("GET", &format!("/server/{id}"), None)?["server"],
             &[],
         ),
-    })
-}
-
-/// The `POST /cloud/project/<project>/instance` body. The instance is billed
-/// by the hour, as the flavors are priced: OVHcloud's monthly plan commits
-/// to the whole month.
-fn ovh_instance(name: &str, flavor: &Value, image: &Value, region: &str, user_data: &str) -> Value {
-    json!({
-        "name": name,
-        "flavorId": flavor,
-        "imageId": image,
-        "region": region,
-        "userData": user_data,
-        "monthlyBilling": false,
     })
 }
 
@@ -1371,62 +1056,6 @@ fn create(api: &Api, cfg: &VmConfig, spec: &Spec) -> Result<()> {
             }
             hetzner_server(&response["server"])
         }
-        Provider::DigitalOcean => {
-            let body = json!({
-                "name": spec.name,
-                "size": offer.server_type,
-                "image": image,
-                "region": offer.location,
-                "user_data": user_data,
-            });
-            let droplet =
-                digitalocean_server(&api.call("POST", "/droplets", Some(&body))?["droplet"]);
-            if spec.wait_for_ip {
-                wait_for(api, &droplet.id, |s| {
-                    s.status == "active" && s.ipv4.is_some()
-                })?
-            } else {
-                droplet
-            }
-        }
-        Provider::Ovh => {
-            let region = &offer.location;
-            let flavors = api.call(
-                "GET",
-                &api.project_path(&format!("/flavor?region={region}")),
-                None,
-            )?;
-            let flavor = array(&flavors)
-                .iter()
-                .find(|flavor| flavor["name"] == offer.server_type.as_str())
-                .with_context(|| format!("flavor {} not found in {region}", offer.server_type))?;
-            let images = api.call(
-                "GET",
-                &api.project_path(&format!("/image?osType=linux&region={region}")),
-                None,
-            )?;
-            let found = array(&images)
-                .iter()
-                .find(|found| text(&found["name"]).eq_ignore_ascii_case(image))
-                .with_context(|| {
-                    let names: Vec<String> = array(&images)
-                        .iter()
-                        .map(|img| text(&img["name"]))
-                        .collect();
-                    format!(
-                        "no image '{image}' in {region}; there are: {}",
-                        names.join(", ")
-                    )
-                })?;
-            let body = ovh_instance(&spec.name, &flavor["id"], &found["id"], region, &user_data);
-            let instance = api.call("POST", &api.project_path("/instance"), Some(&body))?;
-            let id = text(&instance["id"]);
-            if spec.wait_for_ip {
-                wait_for(api, &id, |s| s.status == "ACTIVE" && s.ipv4.is_some())?
-            } else {
-                ovh_server(&instance, &[])
-            }
-        }
         Provider::UpCloud => {
             let ssh_keys = authorized_keys(&user_data);
             if ssh_keys.is_empty() {
@@ -1545,30 +1174,6 @@ fn power(api: &Api, server: &Server, action: Power) -> Result<()> {
             };
             api.wait(&api.call("POST", &format!("/servers/{id}/actions/{verb}"), None)?)?;
         }
-        Provider::DigitalOcean => {
-            let verb = match action {
-                Power::Start => "power_on",
-                Power::Shutdown => "shutdown",
-                Power::Off => "power_off",
-                Power::Reboot => "reboot",
-                Power::Reset => "power_cycle",
-            };
-            let body = json!({ "type": verb });
-            api.wait(&api.call("POST", &format!("/droplets/{id}/actions"), Some(&body))?)?;
-        }
-        Provider::Ovh => {
-            // OVHcloud has no graceful stop, and no action to wait on: the
-            // instance's status says when it is done.
-            let (verb, body, status) = match action {
-                Power::Start => ("start", None, "ACTIVE"),
-                Power::Shutdown | Power::Off => ("stop", None, "SHUTOFF"),
-                Power::Reboot => ("reboot", Some(json!({ "type": "soft" })), "ACTIVE"),
-                Power::Reset => ("reboot", Some(json!({ "type": "hard" })), "ACTIVE"),
-            };
-            let path = api.project_path(&format!("/instance/{id}/{verb}"));
-            api.call("POST", &path, body.as_ref())?;
-            wait_for(api, id, |s| s.status == status)?;
-        }
         Provider::UpCloud => {
             let (verb, body, status) = upcloud_power(action);
             api.call("POST", &format!("/server/{id}/{verb}"), body.as_ref())?;
@@ -1615,12 +1220,6 @@ fn remove(api: &Api, server: &Server, force: bool) -> Result<()> {
     let id = &server.id;
     match api.provider {
         Provider::Hetzner => api.wait(&api.call("DELETE", &format!("/servers/{id}"), None)?)?,
-        Provider::DigitalOcean => drop(api.call("DELETE", &format!("/droplets/{id}"), None)?),
-        Provider::Ovh => drop(api.call(
-            "DELETE",
-            &api.project_path(&format!("/instance/{id}")),
-            None,
-        )?),
         Provider::UpCloud => {
             // UpCloud deletes only stopped servers; the disks and their
             // backups go with it.
@@ -1709,16 +1308,14 @@ mod tests {
         .unwrap();
         assert_eq!(provider, Some(Provider::Hetzner));
         assert_eq!(rest, strings(&["create", "uc3", "--vcpus", "4"]));
-        let (provider, rest) = split_provider(&strings(&["list", "--provider=do"])).unwrap();
-        assert_eq!(provider, Some(Provider::DigitalOcean));
+        let (provider, rest) = split_provider(&strings(&["list", "--provider=upcloud"])).unwrap();
+        assert_eq!(provider, Some(Provider::UpCloud));
         assert_eq!(rest, strings(&["list"]));
         let (provider, _) = split_provider(&strings(&["list", "--provider", "local"])).unwrap();
         assert_eq!(provider, None);
-        let (provider, _) = split_provider(&strings(&["list", "--provider", "ovh"])).unwrap();
-        assert_eq!(provider, Some(Provider::Ovh));
-        let (provider, _) = split_provider(&strings(&["list", "--provider=upcloud"])).unwrap();
-        assert_eq!(provider, Some(Provider::UpCloud));
         assert!(split_provider(&strings(&["list", "--provider", "aws"])).is_err());
+        assert!(split_provider(&strings(&["list", "--provider", "digitalocean"])).is_err());
+        assert!(split_provider(&strings(&["list", "--provider", "ovh"])).is_err());
         assert!(split_provider(&strings(&["list", "--provider"])).is_err());
     }
 
@@ -1858,78 +1455,6 @@ mod tests {
     }
 
     #[test]
-    fn digitalocean_sizes_become_offers_per_region() {
-        let sizes = json!([
-            {"slug": "s-4vcpu-8gb", "vcpus": 4, "memory": 8192, "disk": 160,
-             "price_monthly": 48, "available": true, "regions": ["ams3", "fra1"]},
-            {"slug": "gone", "vcpus": 4, "memory": 8192, "disk": 160,
-             "price_monthly": 1, "available": false, "regions": ["fra1"]}
-        ]);
-        let offers = digitalocean_offers(&sizes);
-        assert_eq!(offers.len(), 2);
-        assert_eq!(offers[1], offer("s-4vcpu-8gb", "fra1", 4, 8192, 160, 48.0));
-    }
-
-    #[test]
-    fn ovh_flavors_are_priced_from_the_catalog() {
-        let flavors = json!([
-            {"id": "f1", "name": "b3-8", "region": "GRA11", "vcpus": 2, "ram": 8000,
-             "disk": 50, "osType": "linux", "available": true,
-             "planCodes": {"hourly": "b3-8.consumption", "monthly": null}},
-            {"id": "f2", "name": "win-b3-8", "region": "GRA11", "vcpus": 2, "ram": 8000,
-             "disk": 50, "osType": "windows", "available": true,
-             "planCodes": {"hourly": "win-b3-8.consumption"}},
-            {"id": "f3", "name": "unpriced", "region": "GRA11", "vcpus": 2, "ram": 8000,
-             "disk": 50, "osType": "linux", "available": true, "planCodes": {}}
-        ]);
-        let catalog = json!({"addons": [
-            {"planCode": "b3-8.consumption",
-             "pricings": [{"price": 5120000, "intervalUnit": "hour"}],
-             "blobs": {"technical": {"memory": {"size": 8}}}},
-            {"planCode": "win-b3-8.consumption",
-             "pricings": [{"price": 1, "intervalUnit": "hour"}]}
-        ]});
-        let offers = ovh_offers(&flavors, &catalog);
-        assert_eq!(offers.len(), 1);
-        assert_eq!(offers[0].location, "GRA11");
-        assert_eq!(offers[0].memory_mib, 8192);
-        assert!((offers[0].price - 0.0512 * 730.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn ovh_instances_are_billed_by_the_hour() {
-        let body = ovh_instance(
-            "uc4",
-            &json!("f1"),
-            &json!("i1"),
-            "GRA11",
-            "#cloud-config\n",
-        );
-        assert_eq!(body["monthlyBilling"], false);
-        assert_eq!(body["flavorId"], "f1");
-    }
-
-    #[test]
-    fn ovh_requests_are_signed() {
-        assert_eq!(
-            ovh_signature(
-                "AS",
-                "CK",
-                "GET",
-                "https://eu.api.ovh.com/1.0/cloud/project/p/instance",
-                "",
-                1790489276
-            ),
-            "$1$88c229378506bf49b4a98a62de074c2fcf4b6c5a"
-        );
-        assert_eq!(
-            ovh_endpoint("ovh-ca").unwrap(),
-            ("https://ca.api.ovh.com/1.0", "CA")
-        );
-        assert!(ovh_endpoint("kimsufi-eu").is_err());
-    }
-
-    #[test]
     fn upcloud_plans_are_priced_per_zone() {
         let plans = json!({"plans": {"plan": [
             {"name": "2xCPU-4GB", "core_number": 2, "memory_amount": 4096,
@@ -2005,29 +1530,6 @@ mod tests {
         assert_eq!(server.memory_mib, 8192);
         assert_eq!(server.ipv4.as_deref(), Some("1.2.3.4"));
 
-        let droplet = digitalocean_server(&json!({
-            "id": 7, "name": "uc3", "status": "active", "size_slug": "s-4vcpu-8gb",
-            "vcpus": 4, "memory": 8192, "disk": 160, "region": {"slug": "fra1"},
-            "networks": {"v4": [{"ip_address": "10.0.0.2", "type": "private"},
-                                {"ip_address": "5.6.7.8", "type": "public"}]}
-        }));
-        assert_eq!(droplet.location, "fra1");
-        assert_eq!(droplet.ipv4.as_deref(), Some("5.6.7.8"));
-
-        let flavors = [json!({"id": "f1", "name": "b3-8", "vcpus": 2, "ram": 8000, "disk": 50})];
-        let instance = ovh_server(
-            &json!({
-                "id": "abc", "name": "uc4", "status": "ACTIVE", "region": "GRA11",
-                "flavorId": "f1",
-                "ipAddresses": [{"ip": "2001:db8::1", "type": "public", "version": 6},
-                                {"ip": "9.9.9.9", "type": "public", "version": 4}]
-            }),
-            &flavors,
-        );
-        assert_eq!(instance.server_type, "b3-8");
-        assert_eq!(instance.vcpus, 2);
-        assert_eq!(instance.ipv4.as_deref(), Some("9.9.9.9"));
-
         let ips = [
             json!({"access": "utility", "family": "IPv4", "address": "10.1.0.2", "server": "u1"}),
             json!({"access": "public", "family": "IPv4", "address": "7.7.7.7", "server": "u1"}),
@@ -2060,10 +1562,6 @@ mod tests {
         assert!(!has_next_page(
             &json!({"meta": {"pagination": {"next_page": null}}})
         ));
-        assert!(has_next_page(
-            &json!({"links": {"pages": {"next": "https://x?page=2"}}})
-        ));
-        assert!(!has_next_page(&json!({"links": {}})));
         assert_eq!(
             api_error(r#"{"error": {"code": "unauthorized", "message": "invalid token"}}"#),
             "invalid token"

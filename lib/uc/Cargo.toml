@@ -174,7 +174,6 @@ secret-service = { version = "6", features = ["crypto-rust"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
 serde = { workspace = true, features = ["derive"] }
 serde_yaml.workspace = true
-sha1 = "0.11"
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 tempfile.workspace = true

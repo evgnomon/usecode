@@ -211,8 +211,9 @@ pub async fn list_images(credentials: &Value) -> ProviderResult<Vec<Value>> {
 
 pub async fn delete_server(credentials: &Value, server_id: &str) -> ProviderResult<()> {
     let token = require_field(PROVIDER, credentials, "apiKey")?;
-    // See the note in digitalocean::delete_server: an absent server is the
-    // outcome we want, not an error.
+    // 404 means the server is already gone, which is the state this call
+    // exists to reach — treat it as success so a delete that is retried (or
+    // raced with itself) converges instead of failing forever.
     call(Call {
         provider: PROVIDER,
         token: &token,

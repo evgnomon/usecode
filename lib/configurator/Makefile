@@ -9,7 +9,7 @@ BIN_DIR := $(BUILD_DIR)/usr/local/bin
 PREFIX ?= /usr/local
 INSTALL_DIR := $(PREFIX)/bin
 
-GO_BINS := gron golangci-lint yj doctl godoc dlv
+GO_BINS := gron golangci-lint yj godoc dlv
 CARGO_BINS := drill
 CARGO_ROOT := $(BIN_DIR:/bin=)
 BIN_NAMES := $(GO_BINS) $(CARGO_BINS)
@@ -37,10 +37,6 @@ $(BIN_DIR)/golangci-lint:
 $(BIN_DIR)/yj:
 	@mkdir -p $(BIN_DIR)
 	GOBIN=$(BIN_DIR) CGO_ENABLED=1 go install github.com/sclevine/yj@latest
-
-$(BIN_DIR)/doctl:
-	@mkdir -p $(BIN_DIR)
-	GOBIN=$(BIN_DIR) CGO_ENABLED=1 go install github.com/digitalocean/doctl/cmd/doctl@latest
 
 $(BIN_DIR)/godoc:
 	@mkdir -p $(BIN_DIR)
