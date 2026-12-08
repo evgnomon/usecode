@@ -293,6 +293,15 @@ What that sets up:
   `UC_PODS_LOCAL` and `UC_PODS_FORWARD` in the `mangle` table, ahead of
   kube-router's accepts). The Hetzner CSI node plugin runs on the host
   network, so it still asks the metadata service which server it is on.
+- No node's NodePorts (30000-32767) take the internet. kube-proxy sends a
+  NodePort on to a pod before the host firewall's `INPUT` chain sees it,
+  so ServiceLB's `LoadBalancer` would otherwise answer on its NodePorts to
+  anyone, beside 80 and 443. With the firewall on, every node's daemon
+  drops new connections to them in `mangle PREROUTING` (`UC_NODEPORTS`)
+  unless they come from its pods (ServiceLB passes the edge's ports on to
+  them from a pod), the other trusted nodes, the mesh or an `allow` rule.
+  `uc net firewall status` shows it, and warns about a node that takes
+  SSH, the API or its NodePorts from anyone.
 - `uc kube sync` runs the edge first (`envoy_gateway`): Envoy Gateway's
   controller on the controllers, with a toleration for `CriticalAddonsOnly`;
   one `GatewayClass` (`usecode`) whose `EnvoyProxy` merges every Gateway onto

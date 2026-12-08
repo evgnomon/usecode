@@ -615,6 +615,11 @@ pub const ETCD_PORTS: &str = "2379:2380";
 /// address.
 pub const KUBELET_PORT: u16 = 10250;
 
+/// The range kube-proxy hands NodePorts out from (k3s's default), in
+/// iptables' spelling. Every node serves every NodePort Service on it,
+/// LoadBalancer ones too.
+pub const NODE_PORTS: &str = "30000:32767";
+
 /// What flannel carries pod traffic between the nodes on: VXLAN, and its
 /// WireGuard backend for IPv4 and IPv6.
 pub const FLANNEL_UDP: [&str; 3] = ["8472", "51820", "51821"];

@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::{CHAIN, Family, parse_allow};
+use super::{CHAIN, Family, NODEPORT_CHAIN, parse_allow};
 use crate::kube;
 
 /// One rule of the live chain, as `iptables -S` prints it.
@@ -78,6 +78,10 @@ pub struct Host {
     pub ssh_port: u16,
     /// The `allow` entries of the settings.
     pub allow: Vec<String>,
+    /// Whether the host is a Kubernetes node: it should take SSH (and
+    /// the API, on a controller) from the bastion only, and close its
+    /// NodePorts.
+    pub kube_node: bool,
     /// Whether the host runs a Kubernetes controller (its API is open).
     pub kube_api: bool,
     /// The other Kubernetes nodes' addresses, as the settings list them.
@@ -95,6 +99,9 @@ pub struct Live {
     pub rules: Result<Vec<LiveRule>, String>,
     /// Whether `INPUT` jumps to the chain, so the rules are in force.
     pub hooked: bool,
+    /// Whether the NodePorts are closed: `mangle PREROUTING` jumps to
+    /// [`NODEPORT_CHAIN`] and it drops ([`super::nodeport_rules`]).
+    pub nodeports: bool,
 }
 
 /// A line of the report: what gets in, from where, and why.
@@ -448,6 +455,9 @@ pub fn view(host: &Host, live: &[Live]) -> View {
     } else {
         State::On
     };
+    if state == State::On && host.kube_node {
+        kube_exposure(host, live, &applied, &mut rows, &mut problems);
+    }
     // A node's ports are too many for the port column: they go with why.
     for row in rows
         .iter_mut()
@@ -467,6 +477,67 @@ pub fn view(host: &Host, live: &[Live]) -> View {
         problems,
         has_allow: !host.allow.is_empty(),
         kept: host.enabled && host.keep_on_stop,
+    }
+}
+
+/// What a Kubernetes node lets the internet at, on top of its rows: its
+/// NodePorts as a row when they are closed, and a problem for each way
+/// in that a node shouldn't have (milestone 3, #56): NodePorts open,
+/// SSH or, on a controller, the API from anyone.
+fn kube_exposure(
+    host: &Host,
+    live: &[Live],
+    applied: &[&str],
+    rows: &mut Vec<Row>,
+    problems: &mut Vec<String>,
+) {
+    let name = &host.name;
+    let mut closed = BTreeSet::new();
+    for fam in live {
+        let fname = family_name(fam.family);
+        if !applied.contains(&fname) {
+            continue;
+        }
+        if fam.nodeports {
+            closed.insert(fname);
+        } else {
+            problems.push(format!(
+                "the {fname} NodePorts ({}) are open to anyone: kube-proxy sends them on \
+                 before the firewall sees them, and {NODEPORT_CHAIN} isn't there to drop them \
+                 (is the daemon up to date? uc daemon install {name})",
+                kube::NODE_PORTS.replace(':', "-")
+            ));
+        }
+    }
+    if !closed.is_empty() {
+        rows.push(Row {
+            port: "nodeports".into(),
+            from: vec!["nodes, pods".into()],
+            why: format!(
+                "Kubernetes NodePorts, tcp and udp {} (the rest dropped)",
+                kube::NODE_PORTS.replace(':', "-")
+            ),
+            iface: false,
+            families: closed,
+            peer: None,
+        });
+    }
+    let open = |why: &str| {
+        rows.iter()
+            .any(|row| row.why == why && row.from == ["anyone"])
+    };
+    if open("SSH") {
+        problems.push(format!(
+            "SSH is open to anyone: a Kubernetes node takes it from the bastion only \
+             (a bastion's tcp:22:kube-nodes gateway and uc net mesh apply, or \
+             uc net firewall ssh-from {name} BASTION)"
+        ));
+    }
+    if host.kube_api && open("Kubernetes API") {
+        problems.push(format!(
+            "the Kubernetes API is open to anyone: it should take the nodes and the bastion \
+             only (uc kube lock {name})"
+        ));
     }
 }
 
@@ -814,11 +885,13 @@ mod tests {
                 family: Family::V4,
                 rules: Ok(parse_chain(v4)),
                 hooked: true,
+                nodeports: false,
             },
             Live {
                 family: Family::V6,
                 rules: Ok(parse_chain(v6)),
                 hooked: true,
+                nodeports: false,
             },
         ]
     }
@@ -996,6 +1069,58 @@ On cp-1, cp-2:
 
 Your own rules: none on any host yet (e.g. uc net firewall allow HOST tcp:443).
 "
+        );
+    }
+
+    #[test]
+    fn a_node_open_to_the_internet_is_warned_about() {
+        let node = Host {
+            kube_node: true,
+            ..host()
+        };
+        // SSH and the API from anyone, the NodePorts not closed.
+        let text = render(&node, &live(V4, V6));
+        assert!(
+            text.contains("! the IPv4 NodePorts (30000-32767) are open"),
+            "{text}"
+        );
+        assert!(
+            text.contains("! the IPv6 NodePorts (30000-32767) are open"),
+            "{text}"
+        );
+        assert!(text.contains("! SSH is open to anyone"), "{text}");
+        assert!(
+            text.contains("! the Kubernetes API is open to anyone"),
+            "{text}"
+        );
+        // Not a node: none of it.
+        let plain = render(&host(), &live(V4, V6));
+        assert!(!plain.contains("NodePorts"), "{plain}");
+        assert!(!plain.contains("! SSH"), "{plain}");
+
+        // Behind the bastion, the NodePorts closed: no warnings.
+        let locked = |v: &str| {
+            v.replace(
+                "-p tcp -m tcp --dport 6443",
+                "-s 81.27.109.188/32 -p tcp -m tcp --dport 6443",
+            )
+            .replace(
+                "-p tcp -m tcp --dport 22",
+                "-s 81.27.109.188/32 -p tcp -m tcp --dport 22",
+            )
+        };
+        let mut closed = live(&locked(V4), &locked(V6));
+        for fam in &mut closed {
+            fam.nodeports = true;
+        }
+        let text = render(&node, &closed);
+        assert!(!text.contains(" ! "), "{text}");
+        assert!(
+            text.contains(
+                "nodeports  nodes, pods                             \
+                 Kubernetes NodePorts, tcp and udp 30000-32767 (the rest dropped)\n"
+            ),
+            "{text}"
         );
     }
 }

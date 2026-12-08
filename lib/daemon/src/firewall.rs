@@ -13,6 +13,10 @@
 //! ([`kube::inbound_rules`]), and whatever [`Settings::allow`] lists - is
 //! dropped.
 //!
+//! On a Kubernetes node a second chain, [`NODEPORT_CHAIN`] in the `mangle`
+//! table, closes the NodePorts to all but the cluster: kube-proxy sends
+//! them on to pods before `INPUT` sees them ([`nodeport_rules`]).
+//!
 //! The settings are an ordinary file on the host, [`SETTINGS_PATH`],
 //! written by `uc net firewall` and read here. No file is not an error: it
 //! means the default policy, which is exactly the default-deny inbound the
@@ -503,6 +507,79 @@ fn rule(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
 }
 
+/// The chain in the `mangle` table, hooked first into `PREROUTING` in
+/// each family, that keeps a Kubernetes node's NodePorts to the cluster
+/// ([`nodeport_rules`]). It goes with the inbound policy: on and off with
+/// it, and away with it when the daemon stops (unless kept).
+pub const NODEPORT_CHAIN: &str = "UC_NODEPORTS";
+
+/// What keeps a Kubernetes node's NodePorts ([`kube::NODE_PORTS`]) from
+/// the internet, as rules for [`NODEPORT_CHAIN`]. kube-proxy sends a
+/// NodePort on to a pod before `INPUT` sees it, so [`CHAIN`] never gets
+/// to drop it, and every LoadBalancer Service would answer on its
+/// NodePorts to anyone, beside the edge's own ports. `mangle PREROUTING`
+/// sees the node's own address first. What the node lets in anyway goes
+/// on (`RETURN`): its pods (k3s's ServiceLB passes the edge's ports on to
+/// the NodePorts from a pod), the other nodes but those of an untrusted
+/// zone, the mesh's tunnel and [`Settings::allow`]'s entries. A new
+/// connection to a NodePort from anywhere else is dropped. Empty when the
+/// host is no Kubernetes node.
+pub fn nodeport_rules(
+    family: Family,
+    settings: &Settings,
+    cfg: &Config,
+    kube: &kube::Settings,
+) -> Result<Vec<Vec<String>>> {
+    if !kube.enabled {
+        return Ok(Vec::new());
+    }
+    let mut rules = vec![rule(&["-i", "lo", "-j", "RETURN"])];
+    for iface in kube::POD_INTERFACES {
+        rules.push(rule(&["-i", iface, "-j", "RETURN"]));
+    }
+    if cfg.mesh_enabled() {
+        rules.push(rule(&["-i", cfg.interface.name.as_str(), "-j", "RETURN"]));
+    }
+    for peer in kube
+        .peers
+        .iter()
+        .filter(|p| source_family(p) == Some(family) && !kube.untrusted.contains(p))
+    {
+        rules.push(rule(&["-s", peer, "-j", "RETURN"]));
+    }
+    for spec in &settings.allow {
+        let allow = parse_allow(spec)?;
+        if allow.family().is_some_and(|f| f != family) {
+            continue;
+        }
+        let mut r = rule(&["-p", allow.proto.as_str(), "--dport", allow.port.as_str()]);
+        if let Some(source) = &allow.source {
+            r.extend(rule(&["-s", source]));
+        }
+        r.extend(rule(&["-j", "RETURN"]));
+        rules.push(r);
+    }
+    for proto in ["tcp", "udp"] {
+        rules.push(rule(&[
+            "-p",
+            proto,
+            "--dport",
+            kube::NODE_PORTS,
+            "-m",
+            "addrtype",
+            "--dst-type",
+            "LOCAL",
+            "-m",
+            "conntrack",
+            "--ctstate",
+            "NEW",
+            "-j",
+            "DROP",
+        ]));
+    }
+    Ok(rules)
+}
+
 /// The port to keep open for SSH: the setting, or what `sshd -T` reports,
 /// or 22 as a last resort.
 pub fn ssh_port(settings: &Settings) -> u16 {
@@ -568,6 +645,34 @@ fn apply_family(
         let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
         run(family, &refs).with_ctx(|| format!("add rule: {}", r.join(" ")))?;
     }
+
+    let nodeports = nodeport_rules(family, settings, cfg, kube)?;
+    if nodeports.is_empty() {
+        unguard(family, NODEPORT_CHAIN, "PREROUTING");
+        return Ok(());
+    }
+    let t = ["-t", "mangle"];
+    if !probe(family, &[&t[..], &["-n", "-L", NODEPORT_CHAIN]].concat()) {
+        run(family, &[&t[..], &["-N", NODEPORT_CHAIN]].concat())
+            .with_ctx(|| format!("create chain mangle {NODEPORT_CHAIN}"))?;
+    }
+    if !probe(
+        family,
+        &[&t[..], &["-C", "PREROUTING", "-j", NODEPORT_CHAIN]].concat(),
+    ) {
+        run(
+            family,
+            &[&t[..], &["-I", "PREROUTING", "1", "-j", NODEPORT_CHAIN]].concat(),
+        )
+        .with_ctx(|| format!("hook {NODEPORT_CHAIN} into mangle PREROUTING"))?;
+    }
+    run(family, &[&t[..], &["-F", NODEPORT_CHAIN]].concat())
+        .with_ctx(|| format!("flush mangle {NODEPORT_CHAIN}"))?;
+    for r in &nodeports {
+        let mut argv = vec!["-t", "mangle", "-A", NODEPORT_CHAIN];
+        argv.extend(r.iter().map(String::as_str));
+        run(family, &argv).with_ctx(|| format!("add rule: {}", r.join(" ")))?;
+    }
     Ok(())
 }
 
@@ -580,6 +685,7 @@ pub fn flush() -> Result<()> {
         }
         let _ = run(family, &["-F", CHAIN]);
         let _ = run(family, &["-X", CHAIN]);
+        unguard(family, NODEPORT_CHAIN, "PREROUTING");
     }
     Ok(())
 }
@@ -1082,5 +1188,59 @@ mod tests {
             ..Settings::default()
         };
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn a_nodes_nodeports_take_the_cluster_only() {
+        let kube = kube::Settings {
+            enabled: true,
+            agent: true,
+            peers: vec![
+                "198.51.100.1".into(),
+                "198.51.100.2".into(),
+                "2001:db8::1".into(),
+            ],
+            untrusted: vec!["198.51.100.2".into()],
+            ..kube::Settings::default()
+        };
+        let settings = Settings {
+            allow: vec!["tcp:30080".into(), "udp:31000:2001:db8::/32".into()],
+            ..Settings::default()
+        };
+        let v4 = joined(&nodeport_rules(Family::V4, &settings, &mesh_config(), &kube).unwrap());
+        assert_eq!(
+            v4,
+            [
+                "-i lo -j RETURN",
+                "-i cni0 -j RETURN",
+                "-i flannel.1 -j RETURN",
+                "-i flannel-wg -j RETURN",
+                "-i wg-uc -j RETURN",
+                "-s 198.51.100.1 -j RETURN",
+                "-p tcp --dport 30080 -j RETURN",
+                "-p tcp --dport 30000:32767 -m addrtype --dst-type LOCAL \
+                 -m conntrack --ctstate NEW -j DROP",
+                "-p udp --dport 30000:32767 -m addrtype --dst-type LOCAL \
+                 -m conntrack --ctstate NEW -j DROP",
+            ]
+        );
+        let v6 = joined(&nodeport_rules(Family::V6, &settings, &Config::default(), &kube).unwrap());
+        assert!(
+            v6.contains(&"-s 2001:db8::1 -j RETURN".to_string()),
+            "{v6:?}"
+        );
+        assert!(
+            v6.contains(&"-p udp --dport 31000 -s 2001:db8::/32 -j RETURN".to_string()),
+            "{v6:?}"
+        );
+        assert!(!v6.iter().any(|r| r.contains("wg-uc")), "{v6:?}");
+        assert!(v6.last().unwrap().ends_with("-j DROP"));
+
+        let off = kube::Settings::default();
+        assert!(
+            nodeport_rules(Family::V4, &settings, &Config::default(), &off)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

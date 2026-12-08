@@ -66,6 +66,13 @@ daemon can't lock anyone out. `keep-on-stop` (for a bastion) keeps them,
 and the mesh's tunnel with them; `status` says so. After a reboot the
 rules are back once the daemon starts.
 
+On a Kubernetes node the firewall also closes the NodePorts (30000-32767)
+to all but the pods, the other nodes and the mesh (`UC_NODEPORTS` in
+`mangle PREROUTING`): kube-proxy sends them on before `INPUT` sees them.
+To open one anyway, `allow` it. `status` shows a `nodeports` line, and
+under Notes it warns about a node that takes SSH, the API or its NodePorts
+from anyone.
+
 Before `enable`, `ssh-from` or `wg-from` on a remote host, check with
 `status` that you'd still get in, or you lock yourself out: `ask: true`.
 

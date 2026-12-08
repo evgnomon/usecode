@@ -32,7 +32,9 @@ Default-deny inbound firewall on a host, IPv4 and IPv6: everything but SSH
 is closed unless allowed. Changes are kept in the inventory first
 (usecode_firewall in host_vars/HOST.yml of ~/.config/usecode/inventory),
 then written to /etc/uc/firewall.toml on the host and the daemon there
-reloads, so the host never holds the only copy.
+reloads, so the host never holds the only copy. On a Kubernetes node it
+also closes the NodePorts (30000-32767) to all but the cluster; allow one
+to open it.
 
   status [HOST...] [--raw]    what the live rules let in, from where and why;
                               without HOST, for every host of the inventory,
@@ -245,7 +247,11 @@ fn gather(target: &Target, name: &str, names: &HashMap<String, String>) -> Resul
             "echo '{SECTION}{tool}'; \
              if out=$({tool} -S {chain} 2>&1); then printf '%s\\n' \"$out\"; \
              else printf '{SECTION}error %s\\n' \"$out\"; fi; \
-             if {tool} -C INPUT -j {chain} 2>/dev/null; then echo '{SECTION}hooked'; fi; "
+             if {tool} -C INPUT -j {chain} 2>/dev/null; then echo '{SECTION}hooked'; fi; \
+             if {tool} -t mangle -C PREROUTING -j {nodeports} 2>/dev/null \
+                && {tool} -t mangle -S {nodeports} 2>/dev/null | grep -q -- '-j DROP'; \
+             then echo '{SECTION}nodeports'; fi; ",
+            nodeports = firewall::NODEPORT_CHAIN
         ));
     }
     script.push_str(&format!(
@@ -292,6 +298,7 @@ fn gather(target: &Target, name: &str, names: &HashMap<String, String>) -> Resul
                 family: *family,
                 rules,
                 hooked: body.contains(&format!("{SECTION}hooked")),
+                nodeports: body.contains(&format!("{SECTION}nodeports")),
             }
         })
         .collect();
@@ -312,6 +319,7 @@ fn gather(target: &Target, name: &str, names: &HashMap<String, String>) -> Resul
         keep_on_stop: settings.keep_on_stop,
         ssh_port,
         allow: settings.allow.clone(),
+        kube_node: kube.enabled,
         kube_api: kube.enabled && !kube.agent,
         kube_peers: if kube.enabled {
             kube.peers.clone()
@@ -328,7 +336,7 @@ fn gather(target: &Target, name: &str, names: &HashMap<String, String>) -> Resul
 }
 
 /// What a script printed, split at the [`SECTION`] markers. The family
-/// sections keep their own `error` and `hooked` markers.
+/// sections keep their own `error`, `hooked` and `nodeports` markers.
 fn sections(out: &str) -> HashMap<String, String> {
     let mut map: HashMap<String, String> = HashMap::new();
     let mut current = String::new();
@@ -336,6 +344,7 @@ fn sections(out: &str) -> HashMap<String, String> {
         if let Some(key) = line.strip_prefix(SECTION)
             && !key.starts_with("error ")
             && key != "hooked"
+            && key != "nodeports"
         {
             current = key.to_string();
             map.entry(current.clone()).or_default();
