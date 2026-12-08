@@ -35,7 +35,8 @@ uc kube enable cp-1 cp-2 cp-3 --control # HA control plane (embedded etcd), foun
 uc kube enable w-1 w-2 --to cp-1        # workers
 uc kube enable ws-1 --to cp-1 --zone workspace  # a zone: ingress, worker, workspace or ci
                                         # (ingress/workspace/ci are tainted; workspace/ci
-                                        # reach the others on the API and flannel only)
+                                        # reach the others on the API and flannel only, and
+                                        # their pods reach no node's port nor 169.254.169.254)
 uc kube enable cp-1 --control --version v1.31.4+k3s1   # a given k3s release
 uc kube connect cp-1 [--name prod] [--server ADDR]     # add to kubeconfig and switch kubectl
 uc kube status cp-1                     # settings, k3s and the nodes
@@ -45,6 +46,16 @@ uc kube disable w-2                     # stop k3s, keep its data
 uc kube disable w-2 --purge             # uninstall k3s and delete its data
 uc kube lock cp-1 cp-2 cp-3 [--from SRC]  # API for the nodes and the bastion only; nodes by role
 ```
+
+The pods of the workspace and ci zones never reach a node: every node's
+daemon drops what their pod ranges send to its own addresses (NodePorts
+too), and on their own node anything they send on to another node or to the
+metadata address (`UC_PODS_LOCAL` and `UC_PODS_FORWARD` in the `mangle`
+table, on with the firewall off too). `enable --zone`, `remove` and
+`replace` hand the nodes the ranges (`untrusted_pods` in `kube.toml`);
+`uc kube lock` hands them out again from what the cluster lists. The
+`kubernetes` Service is a controller's 6443, so those pods have no API
+either.
 
 A new cluster's API is locked from the start: only the nodes and the
 bastions (mesh hosts whose `usecode_gateway` has `tcp:6443`) reach 6443,

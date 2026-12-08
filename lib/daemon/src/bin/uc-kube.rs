@@ -454,6 +454,11 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         .map(|n| (n.name.as_str(), KUBE_CONTROLLER))
         .collect();
     follow(&roles);
+    // A controller joining a running cluster keeps its untrusted zones'
+    // pods off too.
+    if founded {
+        guard_pods_of(&nodes);
+    }
     if hardened && !founded {
         println!(
             "\nHardened (ADR-0001): the controllers run the cluster's own pods only, so \
@@ -698,8 +703,9 @@ fn enable_workers(names: &[&str], ctrl_name: &str, flags: &[(&str, &str)]) -> Re
             }),
             hardened: ctrl_settings.hardened,
             zone,
-            // The untrusted nodes the controller knows of.
+            // The untrusted nodes the controller knows of, and their pods.
             untrusted: ctrl_settings.untrusted.clone(),
+            untrusted_pods: ctrl_settings.untrusted_pods.clone(),
             ..Settings::default()
         };
         add_peers(s, &known, &w.cluster);
@@ -745,6 +751,7 @@ fn enable_workers(names: &[&str], ctrl_name: &str, flags: &[(&str, &str)]) -> Re
         place_in_zone(&ctrl, &node, &w.settings.zone)?;
         println!("{}: in zone {} (node {node})", w.name, w.settings.zone);
     }
+    guard_pods(&ctrl, ctrl_name);
     Ok(())
 }
 
@@ -1127,6 +1134,9 @@ fn status(args: &[String]) -> Result<()> {
             println!("  peer      {peer}");
         }
     }
+    for range in &s.untrusted_pods {
+        println!("  no pods   {range} (an untrusted zone's: kept off the nodes)");
+    }
     if s.enabled && !s.agent {
         match &s.api_from {
             None => println!("  api from  anyone (uc kube lock {name} to close it)"),
@@ -1237,7 +1247,8 @@ fn lock(args: &[String], open: bool) -> Result<()> {
     // role: etcd for the controllers only (ADR-0001, "Nodes").
     // And which are in an untrusted zone: they reach the API and flannel
     // only.
-    let (control, untrusted): (Vec<String>, Vec<String>) =
+    // And the pods of those, which no node lets in at all.
+    let (control, untrusted, untrusted_pods): (Vec<String>, Vec<String>, Vec<String>) =
         match kube_nodes(&Target::reach(names[0])?) {
             Ok(nodes) => (
                 nodes
@@ -1250,6 +1261,7 @@ fn lock(args: &[String], open: bool) -> Result<()> {
                     .filter(|n| kube::UNTRUSTED_ZONES.contains(&n.zone.as_str()))
                     .flat_map(|n| n.addresses.clone())
                     .collect(),
+                untrusted_pod_ranges(&nodes),
             ),
             Err(e) => {
                 eprintln!(
@@ -1257,7 +1269,7 @@ fn lock(args: &[String], open: bool) -> Result<()> {
                      in on every port",
                     names[0]
                 );
-                (Vec::new(), Vec::new())
+                (Vec::new(), Vec::new(), Vec::new())
             }
         };
     let roles = |s: &mut Settings| {
@@ -1275,6 +1287,7 @@ fn lock(args: &[String], open: bool) -> Result<()> {
                 .filter(|p| untrusted.contains(p))
                 .cloned()
                 .collect();
+            s.untrusted_pods = untrusted_pods.clone();
         }
     };
 
@@ -1571,6 +1584,7 @@ fn remove(args: &[String]) -> Result<()> {
     let mut rest = cluster_without(&old, flag(&flags, "--via"))?;
     let took_controller = take_out(&old, &mut rest, flag(&flags, "--no-drain").is_none())?;
     follow(&[(&name[..], "")]);
+    guard_pods_of(&rest);
     if took_controller {
         let successor = rest
             .iter_mut()
@@ -1684,6 +1698,8 @@ fn replace(args: &[String]) -> Result<()> {
             .filter(|a| **a != old.cluster)
             .cloned()
             .collect(),
+        // And their pods, until the node is in and they are listed again.
+        untrusted_pods: via.settings.untrusted_pods.clone(),
         ..Settings::default()
     };
     add_peers(&mut new.settings, &everyone, &new.cluster);
@@ -1742,6 +1758,7 @@ fn replace(args: &[String]) -> Result<()> {
 
     rest.push(new);
     take_out(&old, &mut rest, flag(&flags, "--no-drain").is_none())?;
+    guard_pods_of(&rest);
     let role = if control {
         KUBE_CONTROLLER
     } else {
@@ -2422,6 +2439,8 @@ struct KubeNode {
     control: bool,
     /// Its [`kube::ZONE_LABEL`], empty for none.
     zone: String,
+    /// The addresses its pods get (`spec.podCIDRs`).
+    pod_cidrs: Vec<String>,
 }
 
 /// The cluster's nodes, as the controller `via` lists them.
@@ -2432,7 +2451,7 @@ fn kube_nodes(via: &Target) -> Result<Vec<KubeNode>> {
             "get",
             "nodes",
             "-o",
-            r#"jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.addresses[?(@.type=="InternalIP")].address}{"\t"}{.status.conditions[?(@.type=="Ready")].status}{"\t"}{.metadata.labels.node-role\.kubernetes\.io/control-plane}{"\t"}{.metadata.labels.node-restriction\.kubernetes\.io/zone}{"\n"}{end}"#,
+            r#"jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.addresses[?(@.type=="InternalIP")].address}{"\t"}{.status.conditions[?(@.type=="Ready")].status}{"\t"}{.metadata.labels.node-role\.kubernetes\.io/control-plane}{"\t"}{.metadata.labels.node-restriction\.kubernetes\.io/zone}{"\t"}{.spec.podCIDRs[*]}{"\n"}{end}"#,
         ],
     )?;
     Ok(parse_nodes(&out))
@@ -2450,6 +2469,7 @@ fn parse_nodes(out: &str) -> Vec<KubeNode> {
                 ready: next() == "True",
                 control: next() == "true",
                 zone: next(),
+                pod_cidrs: next().split_whitespace().map(str::to_string).collect(),
             }
         })
         .collect()
@@ -2465,6 +2485,87 @@ fn find_node<'a>(
         .iter()
         .find(|n| n.addresses.iter().any(|a| addresses.contains(&a.as_str())))
         .or_else(|| nodes.iter().find(|n| names.contains(&n.name.as_str())))
+}
+
+/// The pod ranges of the nodes in an untrusted zone, which every node
+/// keeps off its own addresses ([`kube::pod_guard_rules`]).
+fn untrusted_pod_ranges(nodes: &[KubeNode]) -> Vec<String> {
+    let mut ranges: Vec<String> = nodes
+        .iter()
+        .filter(|n| kube::UNTRUSTED_ZONES.contains(&n.zone.as_str()))
+        .flat_map(|n| n.pod_cidrs.clone())
+        .collect();
+    ranges.sort();
+    ranges.dedup();
+    ranges
+}
+
+/// Tell every node of the cluster the controller `via` (`via_name`) is in
+/// which pod ranges are the untrusted zones', as the cluster lists them
+/// now: a node gets its range when it joins, and a range a node left may
+/// go to the next one. The nodes are the inventory's Kubernetes hosts that
+/// know one of the cluster's nodes. What can't be reached is a note, not
+/// a failure: the next `uc kube lock` tries again.
+fn guard_pods(via: &Target, via_name: &str) {
+    if let Err(e) = try_guard_pods(via) {
+        eprintln!(
+            "note: the nodes don't know the untrusted zones' pod ranges ({e}); \
+             `uc kube lock {via_name}` tells them"
+        );
+    }
+}
+
+fn try_guard_pods(via: &Target) -> Result<()> {
+    let nodes = kube_nodes(via)?;
+    let ranges = untrusted_pod_ranges(&nodes);
+    let addresses: Vec<&String> = nodes.iter().flat_map(|n| &n.addresses).collect();
+    let hosts = inventory::find()
+        .ok()
+        .and_then(|dir| Inventory::load(&dir).ok())
+        .map(|inv| inv.hosts)
+        .unwrap_or_default();
+    for host in hosts.iter().filter(|h| !h.kube.is_empty()) {
+        let target = match Target::reach(&host.name) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!(
+                    "note: {}: {e}; it doesn't know the untrusted pod ranges",
+                    host.name
+                );
+                continue;
+            }
+        };
+        let mut settings = read_settings(&target)?;
+        if !settings.enabled || !settings.peers.iter().any(|p| addresses.contains(&p)) {
+            continue;
+        }
+        if settings.untrusted_pods == ranges {
+            continue;
+        }
+        settings.untrusted_pods = ranges.clone();
+        settings.validate()?;
+        deliver(&target, &host.name, &settings)?;
+        println!(
+            "{}: keeps the untrusted zones' pods ({}) off its addresses",
+            host.name,
+            if ranges.is_empty() {
+                "none now".to_string()
+            } else {
+                ranges.join(", ")
+            }
+        );
+    }
+    Ok(())
+}
+
+/// [`guard_pods`] through a controller among `nodes`.
+fn guard_pods_of(nodes: &[Node]) {
+    if let Some(ctrl) = nodes
+        .iter()
+        .find(|n| n.settings.enabled && !n.settings.agent)
+    {
+        guard_pods(&ctrl.target, &ctrl.name);
+    }
 }
 
 /// Run kubectl on the controller `via`, as root (k3s's kubeconfig is).
@@ -2809,11 +2910,28 @@ users:
         assert!(!nodes[1].ready && nodes[1].control);
         assert!(nodes[2].ready && !nodes[2].control);
         assert_eq!(find_node(&nodes, &["fd00::3"], &[]).unwrap().name, "cave");
+        assert!(nodes[0].pod_cidrs.is_empty());
         assert_eq!(
             find_node(&nodes, &["1.2.3.4"], &["box-1"]).unwrap().name,
             "box-1"
         );
         assert!(find_node(&nodes, &["1.2.3.4"], &["attic"]).is_none());
+    }
+
+    #[test]
+    fn the_untrusted_zones_pod_ranges_come_from_the_nodes() {
+        let out = "cp-1\t10.0.0.2\tTrue\ttrue\t\t10.42.0.0/24\n\
+                   worker-1\t10.0.0.3\tTrue\t\tworker\t10.42.3.0/24\n\
+                   workspace-1\t10.0.0.4\tTrue\t\tworkspace\t10.42.9.0/24 fd42:9::/64\n\
+                   ci-1\t10.0.0.5\tTrue\t\tci\t10.42.10.0/24\n\
+                   ci-2\t10.0.0.6\tFalse\t\tci\t\n";
+        let nodes = parse_nodes(out);
+        assert_eq!(nodes[2].pod_cidrs, ["10.42.9.0/24", "fd42:9::/64"]);
+        assert!(nodes[4].pod_cidrs.is_empty());
+        assert_eq!(
+            untrusted_pod_ranges(&nodes),
+            ["10.42.10.0/24", "10.42.9.0/24", "fd42:9::/64"]
+        );
     }
 
     #[test]

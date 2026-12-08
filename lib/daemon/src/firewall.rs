@@ -584,6 +584,60 @@ pub fn flush() -> Result<()> {
     Ok(())
 }
 
+/// The `mangle` chains of the pod guard ([`kube::pod_guard_rules`]), and
+/// the built-in chain each is hooked into, first.
+pub const POD_GUARD: [(&str, &str); 2] = [
+    ("UC_PODS_LOCAL", "PREROUTING"),
+    ("UC_PODS_FORWARD", "FORWARD"),
+];
+
+/// Bring the pod guard to match `kube` in both families: its chains made,
+/// hooked first and filled, or taken away when there is nothing to guard.
+/// It goes with k3s, not with the inbound policy: it is in force while the
+/// host is in a cluster with untrusted zones, firewall on or off.
+pub fn guard_pods(kube: &kube::Settings) -> Result<usize> {
+    let mut count = 0;
+    for family in FAMILIES {
+        let guard = kube::pod_guard_rules(kube, family == Family::V4);
+        let empty = guard.local.is_empty() && guard.forward.is_empty();
+        for ((chain, hook), rules) in POD_GUARD.iter().zip([&guard.local, &guard.forward]) {
+            if empty {
+                unguard(family, chain, hook);
+                continue;
+            }
+            let t = ["-t", "mangle"];
+            if !probe(family, &[&t[..], &["-n", "-L", chain]].concat()) {
+                run(family, &[&t[..], &["-N", chain]].concat())
+                    .with_ctx(|| format!("create chain mangle {chain}"))?;
+            }
+            if !probe(family, &[&t[..], &["-C", hook, "-j", chain]].concat()) {
+                run(family, &[&t[..], &["-I", hook, "1", "-j", chain]].concat())
+                    .with_ctx(|| format!("hook {chain} into mangle {hook}"))?;
+            }
+            run(family, &[&t[..], &["-F", chain]].concat())
+                .with_ctx(|| format!("flush mangle {chain}"))?;
+            for r in rules {
+                let mut argv = vec!["-t", "mangle", "-A", chain];
+                argv.extend(r.iter().map(String::as_str));
+                run(family, &argv).with_ctx(|| format!("add rule: {}", r.join(" ")))?;
+                count += 1;
+            }
+        }
+    }
+    Ok(count)
+}
+
+/// Take a pod guard chain and its hook away; a no-op when there is none.
+fn unguard(family: Family, chain: &str, hook: &str) {
+    while probe(family, &["-t", "mangle", "-C", hook, "-j", chain]) {
+        let _ = run(family, &["-t", "mangle", "-D", hook, "-j", chain]);
+    }
+    if probe(family, &["-t", "mangle", "-n", "-L", chain]) {
+        let _ = run(family, &["-t", "mangle", "-F", chain]);
+        let _ = run(family, &["-t", "mangle", "-X", chain]);
+    }
+}
+
 /// [`CHAIN`] as text for both families, for `uc net firewall status`.
 pub fn ruleset() -> Result<String> {
     let mut out = String::new();

@@ -41,6 +41,13 @@
 //! them when it starts again. The mesh module keeps the tunnel up with
 //! them, so SSH over the mesh still works.
 //!
+//! On a node of a cluster with untrusted zones (workspaces, CI), the module
+//! also keeps those zones' pods off the nodes: the pod guard
+//! ([`crate::firewall::guard_pods`]), two chains in the `mangle` table
+//! from the pod ranges `uc kube` delivers. It is on whether the inbound
+//! policy is or not, and stays when the daemon stops: it can't lock
+//! anyone out, and a stopped daemon is no reason to let the pods in.
+//!
 //! A reboot clears iptables, so until the daemon's first pass after one
 //! the host has no rules. That window is left open on purpose: it is the
 //! seconds between the network coming up and the daemon starting, nothing
@@ -88,6 +95,19 @@ impl Module for Firewall {
         }
         self.converged = None;
 
+        // The pod guard goes with k3s, firewall on or off.
+        let kube = kube::Settings::load(kube::SETTINGS_PATH)?;
+        if !kube.untrusted_pods.is_empty() {
+            fw::prepare()?;
+        }
+        let guarded = fw::guard_pods(&kube)?;
+        if guarded > 0 {
+            eprintln!(
+                "firewall: pods of the untrusted zones ({}) kept off the nodes and the metadata address, {guarded} rule(s)",
+                kube.untrusted_pods.join(", ")
+            );
+        }
+
         if !settings.enabled {
             fw::flush()?;
             self.converged = Some(stamp);
@@ -100,7 +120,6 @@ impl Module for Firewall {
         fw::prepare()?;
         yield_conflicting_managers()?;
         let ssh = fw::ssh_port(&settings);
-        let kube = kube::Settings::load(kube::SETTINGS_PATH)?;
         let concrete = settings.concrete(&cfg, |name| {
             self.resolved.get(name).cloned().unwrap_or_default()
         });

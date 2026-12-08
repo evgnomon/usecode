@@ -286,6 +286,13 @@ What that sets up:
   `replace`, `remove` and `lock`). obs's collectors stay off them. Once a
   cluster has a `workspace` node, `uc ws up` puts workspaces there and
   nowhere else.
+- Their pods reach no node at all. Every node's daemon drops new
+  connections from their pod ranges to its own addresses (NodePorts
+  included), and on their own node whatever they send on to another node
+  or to the metadata address (`untrusted_pods` in `kube.toml`, chains
+  `UC_PODS_LOCAL` and `UC_PODS_FORWARD` in the `mangle` table, ahead of
+  kube-router's accepts). The Hetzner CSI node plugin runs on the host
+  network, so it still asks the metadata service which server it is on.
 - `uc kube sync` runs the edge first (`envoy_gateway`): Envoy Gateway's
   controller on the controllers, with a toleration for `CriticalAddonsOnly`;
   one `GatewayClass` (`usecode`) whose `EnvoyProxy` merges every Gateway onto

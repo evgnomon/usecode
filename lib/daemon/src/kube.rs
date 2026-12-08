@@ -149,6 +149,13 @@ pub struct Settings {
     /// controller) and flannel, and nothing else of this node.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub untrusted: Vec<String>,
+    /// The pod ranges (`podCIDR`) of the nodes in an untrusted zone. Their
+    /// pods reach none of this host's addresses, and on their own node
+    /// nothing they send goes on to another node or the cloud's metadata
+    /// address ([`pod_guard_rules`]). NetworkPolicy doesn't reliably cover a
+    /// pod talking to its host, so this is the host's own wall.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub untrusted_pods: Vec<String>,
 }
 
 /// The zones a worker can be in (ADR-0001): `ingress` runs the edge
@@ -473,6 +480,11 @@ impl Settings {
                 bail!("peer {peer:?} is not an IP address");
             }
         }
+        for range in &self.untrusted_pods {
+            if parse_cidr(range).is_err() {
+                bail!("untrusted_pods {range:?} is not a CIDR");
+            }
+        }
         for source in self.api_from.iter().flatten() {
             if source.parse::<IpAddr>().is_err() && parse_cidr(source).is_err() {
                 bail!("api_from {source:?} is not an IP address or CIDR");
@@ -679,6 +691,67 @@ pub fn inbound_rules(settings: &Settings, ipv4: bool) -> Vec<Vec<String>> {
         }
     }
     rules
+}
+
+/// The cloud metadata service (Hetzner's, AWS's, ...), in each family. It
+/// tells a server who it is, and on some clouds hands out credentials.
+pub const METADATA_V4: &str = "169.254.169.254/32";
+pub const METADATA_V6: &str = "fd00:ec2::254/128";
+
+/// The pod guard for the given family: the rules that keep the pods of the
+/// untrusted zones ([`Settings::untrusted_pods`]) off the nodes, as two
+/// lists for two chains of the `mangle` table.
+///
+/// * `local`, hooked into `PREROUTING`: a new connection from those pods
+///   to any address of this host is dropped, whether the pod runs here
+///   (in on `cni0`) or on another node (in through flannel). `PREROUTING`
+///   sees the address before kube-proxy turns a NodePort into a pod's, so
+///   this covers the NodePorts too. Replies to what the host opened (the
+///   kubelet's probes) are not new and pass.
+/// * `forward`, hooked into `FORWARD`: on the pod's own node, a new
+///   connection to another node's address, and anything to the metadata
+///   address. Leaving the node, a pod's traffic takes the node's address
+///   (flannel masquerades it), so the other node can't tell it from the
+///   node's own. `FORWARD` sees the address after kube-proxy, so the
+///   edge's ports (a node's address, sent on to an Envoy) still work; the
+///   `kubernetes` Service (sent on to a controller's 6443) doesn't.
+///
+/// The `filter` table is no place for them: kube-router's NetworkPolicy
+/// chain sits first in `FORWARD` and accepts what a policy lets through.
+pub fn pod_guard_rules(settings: &Settings, ipv4: bool) -> PodGuard {
+    let mut guard = PodGuard::default();
+    if !settings.enabled {
+        return guard;
+    }
+    let metadata = if ipv4 { METADATA_V4 } else { METADATA_V6 };
+    let new = ["-m", "conntrack", "--ctstate", "NEW"];
+    for range in settings
+        .untrusted_pods
+        .iter()
+        .filter(|r| in_family(r, ipv4))
+    {
+        let mut local = words(&["-s", range, "-m", "addrtype", "--dst-type", "LOCAL"]);
+        local.extend(words(&new));
+        local.extend(words(&["-j", "DROP"]));
+        guard.local.push(local);
+        guard
+            .forward
+            .push(words(&["-s", range, "-d", metadata, "-j", "DROP"]));
+        for peer in settings.peers.iter().filter(|p| in_family(p, ipv4)) {
+            let mut r = words(&["-s", range, "-d", peer]);
+            r.extend(words(&new));
+            r.extend(words(&["-j", "DROP"]));
+            guard.forward.push(r);
+        }
+    }
+    guard
+}
+
+/// [`pod_guard_rules`]' two lists.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PodGuard {
+    pub local: Vec<Vec<String>>,
+    pub forward: Vec<Vec<String>>,
 }
 
 /// Whether an address or CIDR is IPv4 (`ipv4` true) or IPv6 (false).
@@ -1125,6 +1198,83 @@ mod tests {
 
         let bad = Settings {
             untrusted: vec!["workspace-1".into()],
+            ..Settings::default()
+        };
+        assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn the_untrusted_zones_pods_are_kept_off_the_nodes() {
+        // workspace-1, whose pods are 10.42.9.0/24, next to cp-1 and
+        // worker-1; ci-1's pods are 10.42.10.0/24.
+        let ws = Settings {
+            enabled: true,
+            agent: true,
+            server: "https://203.0.113.1:6443".into(),
+            token: "t".into(),
+            peers: vec![
+                "203.0.113.1".into(),
+                "203.0.113.9".into(),
+                "2001:db8::9".into(),
+            ],
+            untrusted_pods: vec!["10.42.9.0/24".into(), "10.42.10.0/24".into()],
+            ..Settings::default()
+        };
+        ws.validate().unwrap();
+        assert_eq!(Settings::parse(&ws.encode().unwrap()).unwrap(), ws);
+        let joined =
+            |rules: &[Vec<String>]| -> Vec<String> { rules.iter().map(|r| r.join(" ")).collect() };
+        let guard = pod_guard_rules(&ws, true);
+
+        // Not to any of this host's addresses: NodePorts, the kubelet, ssh.
+        assert_eq!(
+            joined(&guard.local),
+            [
+                "-s 10.42.9.0/24 -m addrtype --dst-type LOCAL -m conntrack --ctstate NEW -j DROP",
+                "-s 10.42.10.0/24 -m addrtype --dst-type LOCAL -m conntrack --ctstate NEW -j DROP",
+            ]
+        );
+        // Not on to the other nodes, nor the metadata address.
+        let forward = joined(&guard.forward);
+        assert_eq!(forward.len(), 6, "{forward:?}");
+        for want in [
+            "-s 10.42.9.0/24 -d 169.254.169.254/32 -j DROP",
+            "-s 10.42.9.0/24 -d 203.0.113.1 -m conntrack --ctstate NEW -j DROP",
+            "-s 10.42.9.0/24 -d 203.0.113.9 -m conntrack --ctstate NEW -j DROP",
+            "-s 10.42.10.0/24 -d 203.0.113.9 -m conntrack --ctstate NEW -j DROP",
+        ] {
+            assert!(forward.contains(&want.to_string()), "{want}: {forward:?}");
+        }
+
+        // An IPv4 cluster has nothing to guard in IPv6.
+        assert_eq!(pod_guard_rules(&ws, false), PodGuard::default());
+        let dual = Settings {
+            untrusted_pods: vec!["fd42:9::/64".into()],
+            ..ws.clone()
+        };
+        let v6 = joined(&pod_guard_rules(&dual, false).forward);
+        assert_eq!(
+            v6,
+            [
+                "-s fd42:9::/64 -d fd00:ec2::254/128 -j DROP",
+                "-s fd42:9::/64 -d 2001:db8::9 -m conntrack --ctstate NEW -j DROP",
+            ]
+        );
+
+        // No untrusted zone, or no k3s, no guard.
+        let plain = Settings {
+            untrusted_pods: Vec::new(),
+            ..ws.clone()
+        };
+        assert_eq!(pod_guard_rules(&plain, true), PodGuard::default());
+        let off = Settings {
+            enabled: false,
+            ..ws.clone()
+        };
+        assert_eq!(pod_guard_rules(&off, true), PodGuard::default());
+
+        let bad = Settings {
+            untrusted_pods: vec!["10.42.9.1".into()],
             ..Settings::default()
         };
         assert!(bad.validate().is_err());

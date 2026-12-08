@@ -415,7 +415,11 @@ impl Layout {
                     // The ingress zone runs the edge alone.
                     {"key": ZONE_LABEL, "operator": "NotIn", "values": [ZONE_INGRESS]},
                 ]}]
-            }}}
+            }}},
+            // The driver asks the metadata service which server it is on.
+            // The workspace and ci nodes drop anything their pods send
+            // there (the daemon's pod guard), so it asks from the host.
+            "hostNetwork": true,
         });
         if !controller_tolerations.is_empty() {
             controller["tolerations"] = Value::Array(controller_tolerations);
@@ -1464,11 +1468,7 @@ mod tests {
             ["provider=hetzner", "hetzner-location=fsn1"]
         );
         assert_eq!(l.classes["fsn1"], ["worker-3"]);
-        assert_eq!(
-            l.others,
-            ["worker-4", "upcloud-1"],
-            "not by name alone"
-        );
+        assert_eq!(l.others, ["worker-4", "upcloud-1"], "not by name alone");
         let cp = l.nodes.iter().find(|n| n.name == "cp-1").unwrap();
         assert!(cp.missing_labels().is_empty());
     }
@@ -1507,6 +1507,9 @@ mod tests {
         assert_eq!(l.classes.keys().collect::<Vec<_>>(), ["fsn1"]);
         let v = l.values();
         assert!(v["node"].get("tolerations").is_none(), "{v}");
+        // Off the pod network, so it reaches the metadata service from the
+        // workspace and ci nodes too.
+        assert_eq!(v["node"]["hostNetwork"], true);
     }
 
     #[test]
