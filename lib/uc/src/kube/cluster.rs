@@ -149,6 +149,20 @@ impl Cluster {
     }
 }
 
+/// The nodes the edge publishes its ports on: the ingress zone when there
+/// is one, else the workers, as `envoy_gateway` places the Envoys: not on
+/// a controller or a zone's tainted nodes.
+pub fn edge_nodes(nodes: &[Node]) -> Vec<&Node> {
+    let ingress: Vec<&Node> = nodes.iter().filter(|n| n.ingress()).collect();
+    if !ingress.is_empty() {
+        return ingress;
+    }
+    nodes
+        .iter()
+        .filter(|n| !n.control_plane && n.taints.iter().all(|t| t.key != ZONE_TAINT_KEY))
+        .collect()
+}
+
 /// The context kubectl points at.
 pub fn current_context() -> Result<String> {
     Ok(kubectl(&["config", "current-context"])

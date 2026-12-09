@@ -12,6 +12,7 @@
 
 pub mod cloudflare;
 pub mod cluster;
+pub mod probe;
 pub mod remote;
 pub mod roles;
 
@@ -42,6 +43,7 @@ pub fn plan(cluster: &Arc<Cluster>, vars: &Vars) -> Result<Plan> {
     roles::obs::tasks(&mut plan, cluster, vars, &layout)?;
     roles::workspace::tasks(&mut plan, cluster, vars)?;
     roles::control_plane::tasks(&mut plan, cluster);
+    roles::isolation::tasks(&mut plan, cluster, vars)?;
     Ok(plan)
 }
 

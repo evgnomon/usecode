@@ -55,7 +55,10 @@ table, on with the firewall off too). `enable --zone`, `remove` and
 `replace` hand the nodes the ranges (`untrusted_pods` in `kube.toml`);
 `uc kube lock` hands them out again from what the cluster lists. The
 `kubernetes` Service is a controller's 6443, so those pods have no API
-either.
+either. `uc kube sync -C -t isolation` proves it: a probe pod from each
+zone's nodes, a check of the pods there (no token, nothing of the node, a
+NetworkPolicy), and a probe of every node's public addresses from this
+machine. The probe pods come and go in check mode too.
 
 A new cluster's API is locked from the start: only the nodes and the
 bastions (mesh hosts whose `usecode_gateway` has `tcp:6443`) reach 6443,

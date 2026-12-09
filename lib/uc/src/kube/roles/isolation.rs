@@ -1,0 +1,265 @@
+// License-Identifier: HGL
+// Copyright (C) The Usecode Authors (see AUTHORS)
+
+//! `isolation`: checks that code we don't trust has no way to a node
+//! (milestone "No direct access to k8s nodes from untrusted zones",
+//! ADR-0001). They change nothing and fail when a way is open, so
+//! `uc kube sync -C -t isolation` says so.
+//!
+//! * `isolation/pods`: every pod in the untrusted zones' namespaces
+//!   (`workspace`, `ci`) holds no service account token, shares nothing
+//!   with its node and has a NetworkPolicy limiting where it goes
+//!   ([`probe::pod_problems`]).
+//! * `isolation/zones`: a probe pod on each node of those zones tries
+//!   every node's ports, the metadata address and the cluster's Services,
+//!   and finds them closed, and the internet and the edge open
+//!   ([`probe::probe_zone`]). It runs in check mode too: the pod is gone
+//!   when it's done.
+//! * `isolation/internet`: this machine, as the internet, tries every
+//!   node's public addresses on the ports nobody outside reaches, and finds
+//!   them closed: the cluster's own ports and NodePorts everywhere, the
+//!   edge's public ports (mail, DNS, the web) on the nodes that aren't the
+//!   edge; and the edge's HTTPS open, so a probe that was offline doesn't
+//!   pass. SSH (22) and the API (6443) aren't probed: from a mesh member
+//!   they go through the bastion, which is let in (`control_plane/closed`
+//!   reads the API's state from the controllers instead).
+//!
+//! Variables (`-e` or the user config):
+//!
+//! * `forgejo_ssh_port`: git over SSH on the edge, open to the zones and
+//!   the internet like 80 and 443.
+
+use crate::configure::ctx::Ctx;
+use crate::configure::engine::{Outcome, Plan, Task};
+use crate::configure::vars::Vars;
+use crate::kube::cluster::{Cluster, edge_nodes};
+use crate::kube::probe::{self, UNTRUSTED};
+use crate::kube::remote::kubectl_json;
+use crate::kube::roles::control_plane::{answers, public_nodes};
+use crate::kube::roles::envoy_gateway::NAMESPACE as EDGE_NAMESPACE;
+use crate::kube::var;
+use crate::workspace::edge_ports;
+use anyhow::{Result, bail};
+use std::collections::BTreeSet;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+/// The cluster's own ports nobody outside reaches on any node: etcd, k3s's
+/// embedded registry, the API server behind k3s's, node-exporter, the
+/// kubelet and kube-proxy's health port.
+const NODE_PORTS: [u16; 7] = [2379, 2380, 5001, 6444, 9100, 10250, 10256];
+
+/// What the edge serves the internet besides the web: mail and DNS. Open
+/// on the edge's nodes only.
+const EDGE_PUBLIC: [u16; 6] = [25, 53, 465, 587, 993, 995];
+
+pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()> {
+    let edge = edge_ports(var(vars, "forgejo_ssh_port")?);
+    let c = cluster.clone();
+    plan.add(
+        Task::new(
+            "isolation/pods",
+            "Check the untrusted zones' pods hold no token, host access or open network",
+        )
+        .tags(&["security"])
+        .run(move |ctx| async move { pods(&ctx, &c).await }),
+    );
+    let c = cluster.clone();
+    let e = edge.clone();
+    plan.add(
+        Task::new(
+            "isolation/zones",
+            "Probe the nodes from the untrusted zones, and find them closed",
+        )
+        .tags(&["security", "probe"])
+        .run(move |ctx| async move { zones(&ctx, &c, &e).await }),
+    );
+    let c = cluster.clone();
+    plan.add(
+        Task::new(
+            "isolation/internet",
+            "Probe the nodes from here, the internet, and find them closed",
+        )
+        .tags(&["security", "probe"])
+        .run(move |ctx| async move { internet(&ctx, &c, &edge).await }),
+    );
+    Ok(())
+}
+
+fn namespaces() -> Vec<&'static str> {
+    UNTRUSTED.iter().map(|(_, ns)| *ns).collect()
+}
+
+async fn pods(ctx: &Ctx, cluster: &Cluster) -> Result<Outcome> {
+    let (count, problems) = probe::audit(&cluster.context, &namespaces()).await?;
+    if count == 0 {
+        return Ok(Outcome::Skipped(format!(
+            "no pods in {}",
+            namespaces().join(" or ")
+        )));
+    }
+    if !problems.is_empty() {
+        bail!(
+            "pods of an untrusted zone have a way to the nodes:\n- {}",
+            problems.join("\n- ")
+        );
+    }
+    ctx.note(&format!(
+        "{count} pod(s) in {}: no token, nothing of the node, a NetworkPolicy around each",
+        namespaces().join(" and ")
+    ));
+    Ok(Outcome::Ok)
+}
+
+async fn zones(ctx: &Ctx, cluster: &Cluster, edge: &[u16]) -> Result<Outcome> {
+    let services = kubectl_json(&cluster.context, &["get", "services", "-A"]).await?;
+    let mut problems = Vec::new();
+    let mut probed = Vec::new();
+    for (zone, ns) in UNTRUSTED {
+        let Some((image, pulls)) = probe::workload_image(&cluster.context, ns).await? else {
+            ctx.note(&format!("nothing runs in {ns} to probe with"));
+            continue;
+        };
+        let reports = probe::probe_zone(
+            &cluster.context,
+            ns,
+            zone,
+            &cluster.nodes,
+            &services,
+            edge,
+            &image,
+            &pulls,
+        )
+        .await?;
+        for r in reports {
+            ctx.note(&format!("from {}: {} probe(s)", r.from, r.probed));
+            probed.push(r.from.clone());
+            problems.extend(
+                r.problems
+                    .into_iter()
+                    .map(|p| format!("from {}: {p}", r.from)),
+            );
+        }
+    }
+    if probed.is_empty() {
+        return Ok(Outcome::Skipped(
+            "nothing runs in the untrusted zones".into(),
+        ));
+    }
+    if !problems.is_empty() {
+        bail!(
+            "an untrusted zone isn't kept away from the nodes:\n- {}",
+            problems.join("\n- ")
+        );
+    }
+    ctx.note(
+        "the untrusted zones reach the internet and the edge, and no node, Service or metadata",
+    );
+    Ok(Outcome::Ok)
+}
+
+/// The ports a node should keep from the internet: [`NODE_PORTS`] and
+/// `node_ports` everywhere; the edge's public ones too, but on the edge.
+fn closed_ports(on_edge: bool, node_ports: &BTreeSet<u16>, edge: &[u16]) -> Vec<u16> {
+    let mut ports: BTreeSet<u16> = NODE_PORTS
+        .into_iter()
+        .chain(node_ports.iter().copied())
+        .collect();
+    if !on_edge {
+        ports.extend(EDGE_PUBLIC);
+        ports.extend(edge.iter().filter(|p| **p != 22));
+    }
+    ports.into_iter().collect()
+}
+
+async fn internet(ctx: &Ctx, cluster: &Arc<Cluster>, edge: &[u16]) -> Result<Outcome> {
+    let services = kubectl_json(&cluster.context, &["get", "services", "-A"]).await?;
+    let node_ports: BTreeSet<u16> = probe::node_ports(&services).into_keys().collect();
+    // The edge's HTTPS has to answer, or a probe that found everything
+    // closed may only have been offline.
+    let has_edge = services["items"].as_array().into_iter().flatten().any(|s| {
+        s["metadata"]["namespace"] == EDGE_NAMESPACE && s["spec"]["type"] == "LoadBalancer"
+    });
+    let on_edge: BTreeSet<String> = edge_nodes(&cluster.nodes)
+        .iter()
+        .map(|n| n.name.clone())
+        .collect();
+
+    let mut probes = tokio::task::JoinSet::new();
+    let mut unprobed = Vec::new();
+    for (name, addrs) in public_nodes(ctx, cluster).await? {
+        if addrs.is_empty() {
+            unprobed.push(name.clone());
+        }
+        let edge_node = on_edge.contains(&name);
+        let ports = closed_ports(edge_node, &node_ports, edge);
+        for addr in addrs {
+            let expect_open = (has_edge && edge_node && addr.is_ipv4()).then_some(443);
+            for (port, open) in ports
+                .iter()
+                .map(|p| (*p, false))
+                .chain(expect_open.map(|p| (p, true)))
+            {
+                let name = name.clone();
+                let at = SocketAddr::new(addr, port);
+                probes.spawn(async move { (name, at, open, answers(at).await) });
+            }
+        }
+    }
+    let mut answered = Vec::new();
+    let mut probed = 0;
+    while let Some(probe) = probes.join_next().await {
+        let (name, at, expected, open) = probe?;
+        probed += 1;
+        if open && !expected {
+            answered.push(format!("{name}: {at} answers the internet"));
+        } else if expected && !open {
+            answered.push(format!(
+                "{name}: the edge ({at}) doesn't answer from here, so nothing closed proves much"
+            ));
+        }
+    }
+    answered.sort();
+    ctx.note(&format!(
+        "{probed} address:port(s) probed from here; SSH (22) and the API (6443) go \
+         through the bastion from a mesh member, so they aren't"
+    ));
+    if !unprobed.is_empty() {
+        ctx.note(&format!(
+            "warning: no public address known for {}, not probed",
+            unprobed.join(", ")
+        ));
+    }
+    if !answered.is_empty() {
+        bail!(
+            "the nodes aren't shown closed to the internet:\n- {}",
+            answered.join("\n- ")
+        );
+    }
+    ctx.note("only the edge answers the internet, on its public ports");
+    Ok(Outcome::Ok)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_edge_keeps_its_public_ports_and_nothing_else() {
+        let node_ports: BTreeSet<u16> = [30137, 32442].into();
+        let edge = closed_ports(true, &node_ports, &[80, 443, 2222]);
+        for p in [2379, 10250, 9100, 30137, 32442] {
+            assert!(edge.contains(&p), "{p}");
+        }
+        for p in [25, 53, 80, 443, 465, 587, 993, 995, 2222] {
+            assert!(!edge.contains(&p), "{p}");
+        }
+        let other = closed_ports(false, &node_ports, &[80, 443, 2222]);
+        for p in [25, 53, 80, 443, 465, 587, 993, 995, 2222, 10250, 30137] {
+            assert!(other.contains(&p), "{p}");
+        }
+        // Never 22 or 6443: those go through the bastion from here.
+        let other = closed_ports(false, &node_ports, &[80, 443, 22]);
+        assert!(!other.contains(&22) && !other.contains(&6443));
+    }
+}

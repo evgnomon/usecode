@@ -24,6 +24,7 @@ uc ws ssh ada -- make test                 # a command, after --
 uc ws ssh -- -L 3000:localhost:3000        # with a port brought home
 uc ws settings                             # how to reach it with ssh and VS Code
 uc ws settings --ssh-config                # only the ~/.ssh/config entry
+uc ws check                                # prove the workspaces reach no node
 uc ws stop                                 # stop it; /home stays
 uc ws start
 uc ws down dev                             # remove it, keep the home volume
@@ -53,6 +54,14 @@ node), with no service account token, under Pod Security `baseline`. The
 169.254.169.254. `up` and `uc kube sync` (task `workspace/policy`) write it
 from the nodes the cluster has, so after adding a node run either. A
 workspace made before this keeps its old pod until its next `up`.
+
+`uc ws check` proves it: a probe pod on each workspace node (the
+workspaces' own image, same walls) tries every node's ports, the NodePorts,
+the metadata address and the cluster's Services and expects them closed,
+and the internet and the edge open; and every pod in `workspace` is checked
+for a token, host access and the NetworkPolicy. It takes about 25 seconds
+and fails with what got through. `uc kube sync -C -t isolation` runs the
+same, and probes the nodes from this machine too.
 
 A shell from the browser: once the cluster's controllers call home
 (`uc daemon register`) with a usecoded that has the `relay` module, the

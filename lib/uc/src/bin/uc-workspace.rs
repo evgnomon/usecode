@@ -14,7 +14,7 @@ use uc::configure::vars::{LoadOptions, Vars};
 use uc::kube::cluster::{Node, ZONE_LABEL, current_context, parse_nodes};
 use uc::kube::remote::{kubectl, kubectl_json, kubectl_stdin, port_forward};
 use uc::kube::roles::registry::{AUTH_SECRET, NAMESPACE as REGISTRY_NAMESPACE};
-use uc::kube::var;
+use uc::kube::{probe, var};
 use uc::workspace::{self as ws, NAMESPACE, PULL_SECRET, Spec};
 
 /// A dev container of your own on your cluster.
@@ -106,6 +106,20 @@ enum Command {
         #[arg(long)]
         ssh_config: bool,
     },
+    /// Prove the workspaces can't reach the nodes.
+    ///
+    /// A probe pod on each workspace node tries every node's ports, the metadata address and
+    /// the cluster's Services and finds them closed, and the internet and
+    /// the edge open; and no workspace pod holds a token or anything of
+    /// its node, or goes without the NetworkPolicy.
+    Check {
+        /// Set a variable, e.g. -e forgejo_ssh_port=2222.
+        #[arg(short = 'e', long = "extra-var", value_name = "KEY=VALUE")]
+        extra_vars: Vec<String>,
+        /// The user config, as for `uc kube sync`.
+        #[arg(long, value_name = "FILE", env = "UC_CONFIGURE_CONFIG")]
+        config: Option<PathBuf>,
+    },
     /// Stop a workspace; its home stays.
     Stop {
         #[arg(default_value = "dev")]
@@ -136,6 +150,7 @@ Examples:
   uc ws ssh -- -L 3000:localhost:3000   with a port brought home
   uc forward ws/dev             every port that listens in it, as it opens
   uc ws settings                ssh and VS Code, step by step
+  uc ws check                   prove the workspaces can't reach the nodes
   uc ws stop                    stop it; /home stays for next time
   uc ws down dev --purge        remove it with its home
 
@@ -173,7 +188,7 @@ async fn run(cli: Cli) -> Result<()> {
         | Command::Start { name }
         | Command::Down { name, .. }
         | Command::Proxy { name } => Some(name.as_str()),
-        Command::Ls | Command::Registry { .. } => None,
+        Command::Ls | Command::Registry { .. } | Command::Check { .. } => None,
     };
     if let Some(name) = name {
         ws::check_name(name)?;
@@ -234,6 +249,10 @@ async fn run(cli: Cli) -> Result<()> {
                      ~/.config/usecode/kube.yaml, or pass -e registry_host=HOST"
                 ),
             }
+        }
+        Command::Check { extra_vars, config } => {
+            let vars = load_vars(&context, extra_vars, config)?;
+            check(&context, &ws::edge_ports(var(&vars, "forgejo_ssh_port")?)).await
         }
         Command::Ssh { name, user, args } => {
             let user = ws::local_user(&home()?, user)?;
@@ -474,6 +493,48 @@ async fn ready(context: &str, name: &str) -> Result<()> {
             ws::LABEL
         )
     })?;
+    Ok(())
+}
+
+/// `uc ws check`: the audit of the workspace pods, then the probe from
+/// each workspace node.
+async fn check(context: &str, edge_ports: &[u16]) -> Result<()> {
+    let Some((image, pulls)) = probe::workload_image(context, NAMESPACE).await? else {
+        bail!("no workspaces on {context} to check; `uc ws up` makes one");
+    };
+    let (pods, mut problems) = probe::audit(context, &[NAMESPACE]).await?;
+    println!("{pods} workspace pod(s) checked for a token, host access and the NetworkPolicy");
+    let nodes = nodes(context).await?;
+    let services = kubectl_json(context, &["get", "services", "-A"]).await?;
+    eprintln!("probing every node, the metadata address and the Services from the workspaces...");
+    let reports = probe::probe_zone(
+        context,
+        NAMESPACE,
+        ws::ZONE,
+        &nodes,
+        &services,
+        edge_ports,
+        &image,
+        &pulls,
+    )
+    .await?;
+    for r in reports {
+        println!("from {}: {} probe(s)", r.from, r.probed);
+        problems.extend(
+            r.problems
+                .into_iter()
+                .map(|p| format!("from {}: {p}", r.from)),
+        );
+    }
+    if !problems.is_empty() {
+        bail!(
+            "the workspaces aren't kept away from the nodes:\n- {}",
+            problems.join("\n- ")
+        );
+    }
+    println!(
+        "the workspaces reach the internet and the edge, and no node, Service or metadata address"
+    );
     Ok(())
 }
 

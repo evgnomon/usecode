@@ -95,6 +95,8 @@ Examples:
   uc kube sync --context prod -t hcloud_csi
   uc kube sync -C -t control_plane   prove nobody on the internet reaches the
                                      API, the kubelets or etcd
+  uc kube sync -C -t isolation       prove the workspaces, CI jobs and the
+                                     internet reach no node
   uc kube sync -t forgejo -e forgejo_host=git.example.com
                                      try a setting once before keeping it
 

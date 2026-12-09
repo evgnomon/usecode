@@ -50,43 +50,18 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>) {
 async fn closed(ctx: &Ctx, cluster: &Arc<Cluster>) -> Result<Outcome> {
     let mut problems = api_problems(&cluster.nodes);
 
-    // The Hetzner API only when a node doesn't report a public address.
-    let ask = cluster
-        .nodes
-        .iter()
-        .any(|n| public_addresses(n, &[]).is_empty());
-    let servers = if ask {
-        let c = cluster.clone();
-        match tokio::task::spawn_blocking(move || hcloud_csi::hetzner_servers(&c)).await? {
-            Ok(servers) => servers,
-            Err(e) => {
-                ctx.note(&format!(
-                    "warning: no Hetzner Cloud servers to find the nodes' public addresses by ({e})"
-                ));
-                Vec::new()
-            }
-        }
-    } else {
-        Vec::new()
-    };
-
     let mut probes = tokio::task::JoinSet::new();
     let mut unprobed = Vec::new();
-    for node in &cluster.nodes {
-        let addrs = public_addresses(node, &servers);
+    for (name, addrs) in public_nodes(ctx, cluster).await? {
         if addrs.is_empty() {
-            unprobed.push(node.name.clone());
+            unprobed.push(name.clone());
         }
         for addr in addrs {
             for port in PORTS {
-                let name = node.name.clone();
+                let name = name.clone();
                 probes.spawn(async move {
                     let at = SocketAddr::new(addr, port);
-                    let open =
-                        tokio::time::timeout(PROBE_TIMEOUT, tokio::net::TcpStream::connect(at))
-                            .await
-                            .is_ok_and(|r| r.is_ok());
-                    (name, at, open)
+                    (name, at, answers(at).await)
                 });
             }
         }
@@ -123,6 +98,45 @@ async fn closed(ctx: &Ctx, cluster: &Arc<Cluster>) -> Result<Outcome> {
         "the control plane isn't shown closed to the internet:\n- {}",
         problems.join("\n- ")
     )
+}
+
+/// Every node with the addresses the internet reaches it at, none for a
+/// node whose public address isn't known. The Hetzner API is asked only
+/// when a node doesn't report one itself.
+pub(crate) async fn public_nodes(
+    ctx: &Ctx,
+    cluster: &Arc<Cluster>,
+) -> Result<Vec<(String, Vec<IpAddr>)>> {
+    let ask = cluster
+        .nodes
+        .iter()
+        .any(|n| public_addresses(n, &[]).is_empty());
+    let servers = if ask {
+        let c = cluster.clone();
+        match tokio::task::spawn_blocking(move || hcloud_csi::hetzner_servers(&c)).await? {
+            Ok(servers) => servers,
+            Err(e) => {
+                ctx.note(&format!(
+                    "warning: no Hetzner Cloud servers to find the nodes' public addresses by ({e})"
+                ));
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    Ok(cluster
+        .nodes
+        .iter()
+        .map(|n| (n.name.clone(), public_addresses(n, &servers)))
+        .collect())
+}
+
+/// Whether `at` takes a connection within [`PROBE_TIMEOUT`].
+pub(crate) async fn answers(at: SocketAddr) -> bool {
+    tokio::time::timeout(PROBE_TIMEOUT, tokio::net::TcpStream::connect(at))
+        .await
+        .is_ok_and(|r| r.is_ok())
 }
 
 /// The controllers whose API isn't locked, by what their daemons note.

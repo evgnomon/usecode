@@ -11,6 +11,7 @@ pub mod dns;
 pub mod envoy_gateway;
 pub mod forgejo;
 pub mod hcloud_csi;
+pub mod isolation;
 pub mod mail;
 pub mod obs;
 pub mod registry;

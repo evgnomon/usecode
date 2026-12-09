@@ -302,6 +302,21 @@ What that sets up:
   them from a pod), the other trusted nodes, the mesh or an `allow` rule.
   `uc net firewall status` shows it, and warns about a node that takes
   SSH, the API or its NodePorts from anyone.
+- `uc kube sync -C -t isolation` proves the untrusted zones are kept out.
+  `isolation/zones` starts a probe pod in `workspace` (and `ci`) on each of
+  the zone's nodes, treated like the workloads there, which tries every
+  node's own ports (22, 2379-2380, 5001, 6443, 6444, 9100, 10250, 10256)
+  at its addresses and on the pod network, every NodePort, the metadata
+  address and every Service but DNS and the edge, and expects them closed;
+  the internet and the edge's HTTPS, and expects them open.
+  `isolation/pods` fails on a pod there with a service account token,
+  `hostUsers` not false, host namespaces, hostPath, privileged mode, a
+  hostPort or no NetworkPolicy on its egress. `isolation/internet` probes
+  every node's public addresses from the machine it runs on: the cluster's
+  own ports and NodePorts on all of them, mail, DNS and the web on the
+  nodes that aren't the edge, and the edge's 443 has to answer. SSH and
+  6443 aren't probed from there: from a mesh member they go through the
+  bastion. `uc ws check` runs the workspace half on its own.
 - `uc kube sync` runs the edge first (`envoy_gateway`): Envoy Gateway's
   controller on the controllers, with a toleration for `CriticalAddonsOnly`;
   one `GatewayClass` (`usecode`) whose `EnvoyProxy` merges every Gateway onto

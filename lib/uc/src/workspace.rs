@@ -37,7 +37,7 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::path::Path;
 
-use crate::kube::cluster::{Node, ZONE_LABEL, ZONE_TAINT_KEY};
+use crate::kube::cluster::{Node, ZONE_LABEL, ZONE_TAINT_KEY, edge_nodes};
 use crate::kube::roles::envoy_gateway::{
     CLASS as EDGE_CLASS, NAMESPACE as EDGE_NAMESPACE, OWNING_CLASS,
 };
@@ -206,18 +206,7 @@ pub fn network_policy(nodes: &[Node], edge_ports: &[u16]) -> Value {
         internet.push(block("::/0", &NOT_INTERNET_V6, &v6));
     }
 
-    // The edge runs on the ingress zone when there is one, else on the
-    // workers, as `envoy_gateway` places it: not on a zone's tainted nodes.
-    let ingress: Vec<&Node> = nodes.iter().filter(|n| n.ingress()).collect();
-    let edge_nodes: Vec<&Node> = if ingress.is_empty() {
-        nodes
-            .iter()
-            .filter(|n| !n.control_plane && n.taints.iter().all(|t| t.key != ZONE_TAINT_KEY))
-            .collect()
-    } else {
-        ingress
-    };
-    let edge_hosts: BTreeSet<String> = edge_nodes
+    let edge_hosts: BTreeSet<String> = edge_nodes(nodes)
         .iter()
         .flat_map(|n| &n.addresses)
         .filter_map(|a| host_cidr(a))
