@@ -21,8 +21,10 @@
 //!   edge's public ports (mail, DNS, the web) on the nodes that aren't the
 //!   edge; and the edge's HTTPS open, so a probe that was offline doesn't
 //!   pass. SSH (22) and the API (6443) aren't probed: from a mesh member
-//!   they go through the bastion, which is let in (`control_plane/closed`
-//!   reads the API's state from the controllers instead).
+//!   they go through the bastion, which is let in. Each node's daemon says
+//!   whether its SSH takes the internet instead (`usecode.dev/ssh-from`,
+//!   `open` or `locked`), and a node that says open, or nothing, fails it;
+//!   `control_plane/closed` reads the API's state from the controllers.
 //!
 //! Variables (`-e` or the user config):
 //!
@@ -32,7 +34,7 @@
 use crate::configure::ctx::Ctx;
 use crate::configure::engine::{Outcome, Plan, Task};
 use crate::configure::vars::Vars;
-use crate::kube::cluster::{Cluster, edge_nodes};
+use crate::kube::cluster::{API_LOCKED, Cluster, Node, SSH_FROM_ANNOTATION, edge_nodes};
 use crate::kube::probe::{self, UNTRUSTED};
 use crate::kube::remote::kubectl_json;
 use crate::kube::roles::control_plane::{answers, public_nodes};
@@ -220,9 +222,12 @@ async fn internet(ctx: &Ctx, cluster: &Arc<Cluster>, edge: &[u16]) -> Result<Out
         }
     }
     answered.sort();
+    answered.extend(ssh_problems(&cluster.nodes));
     ctx.note(&format!(
         "{probed} address:port(s) probed from here; SSH (22) and the API (6443) go \
-         through the bastion from a mesh member, so they aren't"
+         through the bastion from a mesh member, so they aren't: SSH of {} node(s) \
+         by what their daemons say",
+        cluster.nodes.len()
     ));
     if !unprobed.is_empty() {
         ctx.note(&format!(
@@ -238,6 +243,26 @@ async fn internet(ctx: &Ctx, cluster: &Arc<Cluster>, edge: &[u16]) -> Result<Out
     }
     ctx.note("only the edge answers the internet, on its public ports");
     Ok(Outcome::Ok)
+}
+
+/// The nodes whose SSH isn't locked, by what their daemons note.
+fn ssh_problems(nodes: &[Node]) -> Vec<String> {
+    nodes
+        .iter()
+        .filter_map(|n| match n.annotations.get(SSH_FROM_ANNOTATION) {
+            Some(state) if state == API_LOCKED => None,
+            Some(_) => Some(format!(
+                "{}: its SSH answers the internet; `uc net firewall ssh-from {0} BASTION` \
+                 or `uc net mesh apply` (and its firewall on)",
+                n.name
+            )),
+            None => Some(format!(
+                "{}: its daemon doesn't say whether its SSH is locked; \
+                 `uc daemon install {0}` brings one that does",
+                n.name
+            )),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -261,5 +286,29 @@ mod tests {
         // Never 22 or 6443: those go through the bastion from here.
         let other = closed_ports(false, &node_ports, &[80, 443, 22]);
         assert!(!other.contains(&22) && !other.contains(&6443));
+    }
+
+    #[test]
+    fn a_node_whose_ssh_is_open_or_unknown_is_a_problem() {
+        let node = |name: &str, ssh: Option<&str>| {
+            let mut n = Node {
+                name: name.into(),
+                ..Node::default()
+            };
+            if let Some(state) = ssh {
+                n.annotations
+                    .insert(SSH_FROM_ANNOTATION.into(), state.into());
+            }
+            n
+        };
+        let nodes = [
+            node("cp-1", Some("locked")),
+            node("worker-1", Some("open")),
+            node("worker-2", None),
+        ];
+        let problems = ssh_problems(&nodes);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].starts_with("worker-1:") && problems[0].contains("ssh-from worker-1"));
+        assert!(problems[1].starts_with("worker-2:") && problems[1].contains("doesn't say"));
     }
 }

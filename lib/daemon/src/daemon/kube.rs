@@ -30,6 +30,10 @@ use crate::kube::{self, Settings};
 const K3S_BIN: &str = "/usr/local/bin/k3s";
 const KILLALL: &str = "/usr/local/bin/k3s-killall.sh";
 
+/// The kubelet's kubeconfig, on a controller and a worker alike: it may
+/// change the node's own Node object and nothing else's.
+const KUBELET_KUBECONFIG: &str = "/var/lib/rancher/k3s/agent/kubelet.kubeconfig";
+
 /// How the installer sets k3s up for one role: its unit and the script
 /// that removes it again.
 struct Role {
@@ -83,9 +87,11 @@ pub struct Kube {
     /// The settings and mesh config as they were when the module last
     /// converged; `None` while it hasn't, so every tick tries again.
     converged: Option<Stamp>,
-    /// What a controller's node is still to say of its API
-    /// ([`kube::API_FROM_ANNOTATION`]), until k3s answers and it does.
-    to_note: Option<&'static str>,
+    /// What the node is still to say of itself, until k3s answers and it
+    /// does: whether its SSH takes the internet
+    /// ([`kube::SSH_FROM_ANNOTATION`]) and, on a controller, its API
+    /// ([`kube::API_FROM_ANNOTATION`]).
+    to_note: Vec<(&'static str, &'static str)>,
     /// Whether waiting for k3s to note it was logged already.
     waiting: bool,
 }
@@ -99,33 +105,40 @@ impl Module for Kube {
         let stamp = Stamp::now();
         if force || self.converged.as_ref() != Some(&stamp) {
             self.converged = None;
-            self.to_note = None;
+            self.to_note.clear();
 
             let settings = Settings::load(kube::SETTINGS_PATH)?;
             if settings.enabled {
                 run(&settings)?;
+                // A firewall that is off, or can't be read, locks
+                // nothing: say open rather than claim what isn't so.
+                let firewall = crate::firewall::Settings::load(crate::firewall::SETTINGS_PATH).ok();
+                let firewall_on = firewall.as_ref().is_some_and(|f| f.enabled);
+                self.to_note.push((
+                    kube::SSH_FROM_ANNOTATION,
+                    kube::ssh_state(firewall.as_ref()),
+                ));
                 if !settings.agent {
-                    // A firewall that is off, or can't be read, locks
-                    // nothing: say open rather than claim what isn't so.
-                    let firewall_on =
-                        crate::firewall::Settings::load(crate::firewall::SETTINGS_PATH)
-                            .is_ok_and(|f| f.enabled);
-                    self.to_note = Some(kube::api_state(&settings, firewall_on));
-                    self.waiting = false;
+                    self.to_note.push((
+                        kube::API_FROM_ANNOTATION,
+                        kube::api_state(&settings, firewall_on),
+                    ));
                 }
+                self.waiting = false;
             } else {
                 off(&settings, force)?;
             }
             self.converged = Some(stamp);
         }
-        if let Some(state) = self.to_note {
-            match note_api(state) {
+        if !self.to_note.is_empty() {
+            let said = said(&self.to_note);
+            match note(&self.to_note) {
                 Ok(node) => {
-                    eprintln!("kube: node {node} says its API is {state}");
-                    self.to_note = None;
+                    eprintln!("kube: node {node} says {said}");
+                    self.to_note.clear();
                 }
                 Err(e) if !self.waiting => {
-                    eprintln!("kube: noting the API as {state} once k3s answers ({e})");
+                    eprintln!("kube: noting {said} once k3s answers ({e})");
                     self.waiting = true;
                 }
                 Err(_) => {}
@@ -231,16 +244,18 @@ fn harden(settings: &Settings) -> Result<bool> {
     Ok(restart)
 }
 
-/// Put on this controller's node whether its API is locked (`state`,
-/// [`kube::API_FROM_ANNOTATION`]); its name, as k3s names it, on success.
-fn note_api(state: &str) -> Result<String> {
+/// Put the annotations `notes` on this host's node; its name, as k3s
+/// names it, on success. With the kubelet's own credentials, which a
+/// worker has too and which may change its own Node and no other.
+fn note(notes: &[(&str, &str)]) -> Result<String> {
     let node = fs::read_to_string("/proc/sys/kernel/hostname")
         .ctx("read the hostname")?
         .trim()
         .to_lowercase();
     let out = Command::new(K3S_BIN)
-        .args(["kubectl", "annotate", "--overwrite", "node", &node])
-        .arg(format!("{}={state}", kube::API_FROM_ANNOTATION))
+        .args(["kubectl", "--kubeconfig", KUBELET_KUBECONFIG])
+        .args(["annotate", "--overwrite", "node", &node])
+        .args(notes.iter().map(|(key, state)| format!("{key}={state}")))
         .stdin(Stdio::null())
         .output()
         .ctx("run k3s kubectl")?;
@@ -251,6 +266,22 @@ fn note_api(state: &str) -> Result<String> {
         );
     }
     Ok(node)
+}
+
+/// What `notes` say, for the log: "its SSH is locked, its API is open".
+fn said(notes: &[(&str, &str)]) -> String {
+    notes
+        .iter()
+        .map(|(key, state)| {
+            let what = if *key == kube::API_FROM_ANNOTATION {
+                "API"
+            } else {
+                "SSH"
+            };
+            format!("its {what} is {state}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// How the node fits in its cluster, for the log.
@@ -387,8 +418,8 @@ fn systemctl_ok(args: &[&str]) -> bool {
 
 /// When the files the module depends on last changed, plus whether k3s
 /// is running - so a k3s someone stopped by hand is started again on the
-/// next tick. The firewall's settings decide whether the API is locked,
-/// which the node says.
+/// next tick. The firewall's settings decide whether SSH and the API are
+/// locked, which the node says.
 #[derive(PartialEq, Eq)]
 struct Stamp([Option<SystemTime>; 3], bool);
 
@@ -428,5 +459,14 @@ mod tests {
         };
         assert!(place(&joiner).contains("joining https://10.10.0.2:6443"));
         assert_eq!(place(&Settings::default()), "");
+    }
+
+    #[test]
+    fn the_log_says_what_the_node_notes() {
+        let notes = [
+            (kube::SSH_FROM_ANNOTATION, kube::API_LOCKED),
+            (kube::API_FROM_ANNOTATION, kube::API_OPEN),
+        ];
+        assert_eq!(said(&notes), "its SSH is locked, its API is open");
     }
 }

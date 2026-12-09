@@ -71,6 +71,23 @@ pub fn api_state(settings: &Settings, firewall_on: bool) -> &'static str {
     }
 }
 
+/// The annotation every node's daemon puts on its node: whether its SSH
+/// takes the internet ([`API_OPEN`]) or only the bastion or the sources
+/// `uc net firewall ssh-from` gave it ([`API_LOCKED`]). `uc kube sync -C`
+/// reads it, since from a mesh member SSH goes through the bastion and a
+/// probe proves nothing.
+pub const SSH_FROM_ANNOTATION: &str = "usecode.dev/ssh-from";
+
+/// What [`SSH_FROM_ANNOTATION`] says of a host with these firewall
+/// settings (`None` when they can't be read): SSH is locked only while the
+/// firewall is on and lets SSH in from a list.
+pub fn ssh_state(firewall: Option<&crate::firewall::Settings>) -> &'static str {
+    match firewall {
+        Some(f) if f.enabled && f.ssh_sources().is_some() => API_LOCKED,
+        _ => API_OPEN,
+    }
+}
+
 /// The interfaces pods reach the host through (the CNI bridge and
 /// flannel's tunnels), which the firewall has to let in.
 pub const POD_INTERFACES: [&str; 3] = ["cni0", "flannel.1", "flannel-wg"];
@@ -989,6 +1006,23 @@ mod tests {
         assert_eq!(api_state(&settings, false), API_OPEN);
         settings.api_from = None;
         assert_eq!(api_state(&settings, true), API_OPEN);
+    }
+
+    #[test]
+    fn ssh_is_locked_only_with_a_list_or_a_bastion_and_the_firewall_on() {
+        let mut fw = crate::firewall::Settings::default();
+        // No list: anyone.
+        assert_eq!(ssh_state(Some(&fw)), API_OPEN);
+        // The mesh only (`ssh-from --mesh`) is an empty list.
+        fw.ssh_from = Some(Vec::new());
+        assert_eq!(ssh_state(Some(&fw)), API_LOCKED);
+        fw.ssh_from = None;
+        fw.ssh_via = vec!["203.0.113.1".into()];
+        assert_eq!(ssh_state(Some(&fw)), API_LOCKED);
+        fw.enabled = false;
+        assert_eq!(ssh_state(Some(&fw)), API_OPEN);
+        // Settings that can't be read lock nothing.
+        assert_eq!(ssh_state(None), API_OPEN);
     }
 
     #[test]

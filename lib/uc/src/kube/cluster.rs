@@ -38,6 +38,12 @@ pub const TRAEFIK_CLASS: &str = "traefik";
 pub const API_FROM_ANNOTATION: &str = "usecode.dev/api-from";
 pub const API_LOCKED: &str = "locked";
 
+/// The annotation every node's usecode daemon puts on its node: `open`
+/// while its SSH takes the internet, `locked` while it takes the bastion
+/// or the sources of `uc net firewall ssh-from` only. Locked is
+/// [`API_LOCKED`].
+pub const SSH_FROM_ANNOTATION: &str = "usecode.dev/ssh-from";
+
 #[derive(Debug, Clone, Default)]
 pub struct Cluster {
     /// The kubeconfig context every kubectl and helm call is pinned to, so

@@ -419,6 +419,12 @@ What that sets up:
   machine it runs on. It fails on an open or unknown API, or a port that
   answers. 6443 isn't probed: from a mesh member it goes through the
   bastion, which is let in.
+- SSH the same way (`-t isolation`): every node's daemon, a worker's too,
+  notes whether its SSH takes the internet (`usecode.dev/ssh-from:
+  locked|open`; locked takes the host firewall on and SSH from the bastion
+  or an `ssh-from` list), with the kubelet's own credentials, which change
+  its own Node only. `isolation/internet` fails on a node that says open
+  or nothing.
 
 Not done by usecode (yet), and left to the managed services or to you:
 
