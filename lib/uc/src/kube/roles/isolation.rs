@@ -118,7 +118,12 @@ async fn zones(ctx: &Ctx, cluster: &Cluster, edge: &[u16]) -> Result<Outcome> {
     let mut problems = Vec::new();
     let mut probed = Vec::new();
     for (zone, ns) in UNTRUSTED {
-        let Some((image, pulls)) = probe::workload_image(&cluster.context, ns).await? else {
+        let mut found = probe::workload_image(&cluster.context, ns).await?;
+        // CI jobs come and go: probe with the image they run in.
+        if found.is_none() && ns == crate::ci::NAMESPACE {
+            found = crate::ci::probe_image(&cluster.context).await?;
+        }
+        let Some((image, pulls)) = found else {
             ctx.note(&format!("nothing runs in {ns} to probe with"));
             continue;
         };

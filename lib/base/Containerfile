@@ -30,7 +30,7 @@ RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
  && forgejo-runner --version
 
 # mise, from its Apt repository through extrepo (the way uc sync adds it),
-# and uc from its GitHub release through mise, installed system-wide in
+# and uc from its GitHub release and Node.js (for `uc ci` jobs) through mise, installed system-wide in
 # /usr/local/share/mise so every user has it. mise checks the download
 # against the release's checksums. The shims go on PATH for login shells
 # (profile.d), ssh commands (/etc/environment, read by sshd's PAM) and
@@ -46,10 +46,11 @@ ENV PATH=/usr/local/share/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
 COPY mise.toml /etc/mise/config.toml
 COPY mise.sh /etc/profile.d/mise.sh
 ARG UC_VERSION=latest
-RUN mise install --system "github:evgnomon/usecode@${UC_VERSION}" \
+RUN mise install --system "github:evgnomon/usecode@${UC_VERSION}" node \
  && mise reshim --system \
  && echo 'PATH="/usr/local/share/mise/shims:/usr/local/bin:/usr/bin:/bin:/usr/games"' >>/etc/environment \
- && uc --version
+ && uc --version \
+ && node --version
 
 # A quiet login: no uname line or Debian notice, and a UTF-8 locale for
 # every session. Your laptop's LANG and LC_* stay home, so a locale the box

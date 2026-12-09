@@ -142,6 +142,10 @@ name = "uc-forward"
 path = "src/bin/uc-forward.rs"
 
 [[bin]]
+name = "uc-ci"
+path = "src/bin/uc-ci.rs"
+
+[[bin]]
 name = "uc-workspace"
 path = "src/bin/uc-workspace.rs"
 

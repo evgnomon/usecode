@@ -12,8 +12,7 @@ use std::process::ExitCode;
 use tokio::io::AsyncWriteExt;
 use uc::configure::vars::{LoadOptions, Vars};
 use uc::kube::cluster::{Node, ZONE_LABEL, current_context, parse_nodes};
-use uc::kube::remote::{kubectl, kubectl_json, kubectl_stdin, port_forward};
-use uc::kube::roles::registry::{AUTH_SECRET, NAMESPACE as REGISTRY_NAMESPACE};
+use uc::kube::remote::{kubectl, kubectl_json, kubectl_stdin, port_forward, pull_secret};
 use uc::kube::{probe, var};
 use uc::workspace::{self as ws, NAMESPACE, PULL_SECRET, Spec};
 
@@ -331,7 +330,7 @@ async fn up(
     let list = json!({"apiVersion": "v1", "kind": "List", "items": [ws::namespace(), policy]});
     kubectl_stdin(context, &["apply", "-f", "-"], &list.to_string()).await?;
     if let Some(registry) = pull_from {
-        pull_secret(context, registry).await?;
+        pull_secret(context, NAMESPACE, PULL_SECRET, registry).await?;
     }
     let have = kubectl(
         context,
@@ -388,73 +387,6 @@ fn home() -> Result<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .context("HOME is not set")
-}
-
-/// Copies the registry's login into workspace/registry, as the
-/// `.dockerconfigjson` the pods pull with, never echoing it.
-async fn pull_secret(context: &str, registry: &str) -> Result<()> {
-    use base64::Engine;
-    let b64 = &base64::engine::general_purpose::STANDARD;
-    let field = |key: &'static str| async move {
-        let out = kubectl(
-            context,
-            &[
-                "-n",
-                REGISTRY_NAMESPACE,
-                "get",
-                "secret",
-                AUTH_SECRET,
-                "--ignore-not-found",
-                "-o",
-                &format!("jsonpath={{.data.{key}}}"),
-            ],
-        )
-        .await?;
-        let value = b64
-            .decode(out.trim())
-            .context("reading the registry login")?;
-        Ok::<_, anyhow::Error>(String::from_utf8_lossy(&value).into_owned())
-    };
-    let (user, password) = (field("username").await?, field("password").await?);
-    if user.is_empty() || password.is_empty() {
-        bail!(
-            "{REGISTRY_NAMESPACE}/{AUTH_SECRET} has no login yet: run `uc kube sync -t registry` \
-             first, or pass --image with one the cluster can pull without a login"
-        );
-    }
-    let auth = b64.encode(format!("{user}:{password}"));
-    let config =
-        json!({"auths": {registry: {"username": user, "password": password, "auth": auth}}});
-    let secret = json!({
-        "apiVersion": "v1",
-        "kind": "Secret",
-        "type": "kubernetes.io/dockerconfigjson",
-        "metadata": {"name": PULL_SECRET, "namespace": NAMESPACE},
-        "stringData": {".dockerconfigjson": config.to_string()},
-    });
-    // `create` or `replace`, never `apply`, which would keep a copy of the
-    // password in the last-applied annotation.
-    let have = kubectl(
-        context,
-        &[
-            "-n",
-            NAMESPACE,
-            "get",
-            "secret",
-            PULL_SECRET,
-            "--ignore-not-found",
-            "-o",
-            "name",
-        ],
-    )
-    .await?;
-    let verb = if have.trim().is_empty() {
-        "create"
-    } else {
-        "replace"
-    };
-    kubectl_stdin(context, &[verb, "-f", "-"], &secret.to_string()).await?;
-    Ok(())
 }
 
 async fn scale(context: &str, name: &str, replicas: u32) -> Result<()> {

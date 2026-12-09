@@ -180,6 +180,12 @@ fn host_cidr(addr: &str) -> Option<(bool, String)> {
 /// git push and pull images like anything on the internet, and reaches no
 /// node, no other namespace and not the metadata address.
 pub fn network_policy(nodes: &[Node], edge_ports: &[u16]) -> Value {
+    untrusted_policy(NAMESPACE, POLICY, nodes, edge_ports)
+}
+
+/// [`network_policy`] for the pods of any untrusted zone's `namespace`
+/// (the CI jobs too), named `name`.
+pub fn untrusted_policy(namespace: &str, name: &str, nodes: &[Node], edge_ports: &[u16]) -> Value {
     let mut v4 = BTreeSet::new();
     let mut v6 = BTreeSet::new();
     for (is6, cidr) in nodes
@@ -248,7 +254,7 @@ pub fn network_policy(nodes: &[Node], edge_ports: &[u16]) -> Value {
     json!({
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
-        "metadata": {"name": POLICY, "namespace": NAMESPACE},
+        "metadata": {"name": name, "namespace": namespace},
         "spec": {
             "podSelector": {},
             "policyTypes": ["Ingress", "Egress"],

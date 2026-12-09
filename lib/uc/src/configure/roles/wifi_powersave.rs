@@ -71,7 +71,7 @@ pub fn tasks(plan: &mut Plan, v: &Vars) {
             if !ctx.deps_changed() {
                 return Ok(Outcome::Skipped("Wi-Fi power saving unchanged".into()));
             }
-            ctx.shell(&format!(
+            ctx.shell(format!(
                 "udevadm control --reload && \
                  systemctl try-reload-or-restart NetworkManager && {SCRIPT}"
             ))

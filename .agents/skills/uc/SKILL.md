@@ -1,6 +1,6 @@
 ---
 name: uc
-description: Using the `uc` command line tool of usecode to run machines and the things on them. Use for virtual machines (`uc vm`, local KVM/QEMU or on Hetzner or UpCloud with --provider), workspaces (`uc ws`), port forwards (`uc forward`), the usecode daemon and k3s on hosts (`uc daemon`, `uc kube`), the WireGuard mesh, firewall and IPsec (`uc net`), DNS records (`uc dns`), S3 buckets (`uc fs`), mail (`uc mail`), secrets, certificates and profiles (`uc secret`, `uc secret cert`, `uc profile`), Debian packages, container images and databases (`uc deb`, `uc image`, `uc db`), configuring this machine (`uc sync`), scaffolding (`uc new`), dated scratch directories, worktrees and graduating them to projects (`uc try`), terminal windows (`uc terminal`) and the agent's settings (`uc agent`). Triggers include "make a VM", "spin up a server on Hetzner", "ssh into the vm", "snapshot it", "start my workspace", "add a DNS record", "copy this to the bucket", "set up k3s on these hosts", "open port 443", "read my mail", "sync my machine", "publish the deb", "start a try", "make a worktree to try this", "graduate this try".
+description: Using the `uc` command line tool of usecode to run machines and the things on them. Use for virtual machines (`uc vm`, local KVM/QEMU or on Hetzner or UpCloud with --provider), workspaces (`uc ws`), Forgejo Actions runners on the cluster (`uc ci`), port forwards (`uc forward`), the usecode daemon and k3s on hosts (`uc daemon`, `uc kube`), the WireGuard mesh, firewall and IPsec (`uc net`), DNS records (`uc dns`), S3 buckets (`uc fs`), mail (`uc mail`), secrets, certificates and profiles (`uc secret`, `uc secret cert`, `uc profile`), Debian packages, container images and databases (`uc deb`, `uc image`, `uc db`), configuring this machine (`uc sync`), scaffolding (`uc new`), dated scratch directories, worktrees and graduating them to projects (`uc try`), terminal windows (`uc terminal`) and the agent's settings (`uc agent`). Triggers include "make a VM", "spin up a server on Hetzner", "ssh into the vm", "snapshot it", "start my workspace", "run our CI on the cluster", "add a runner pool", "add a DNS record", "copy this to the bucket", "set up k3s on these hosts", "open port 443", "read my mail", "sync my machine", "publish the deb", "start a try", "make a worktree to try this", "graduate this try".
 ---
 
 # uc
@@ -14,6 +14,8 @@ one for the command at hand before running it.
   snapshots, forks) and cloud VMs with `--provider` (options, quirks,
   credentials).
 - `references/ws.md`: `uc ws` workspaces on the cluster, and `uc forward`.
+- `references/ci.md`: `uc ci`, Forgejo Actions jobs in throwaway pods on the
+  cluster, and its runner pools.
 - `references/cluster.md`: `uc daemon` (install, reload, register) and
   `uc kube` (enable, connect, replace, remove, sync, logs, usage).
 - `references/net.md`: `uc net mesh`, `firewall`, `ipsec`, `dig`.
@@ -34,7 +36,7 @@ The installed help is the source of truth when it and a reference disagree:
 
 - Flags: the command line wins over `UC_<FLAG>` in the environment, which
   wins over `uc:` in `~/.config/usecode/config.yaml`.
-- Commands that talk to the cluster (`ws`, `forward`, `kube`, `dns`, `fs`,
+- Commands that talk to the cluster (`ws`, `ci`, `forward`, `kube`, `dns`, `fs`,
   `mail` server commands) take `--context NAME` or `UC_KUBE_CONTEXT`;
   without it, the current kubeconfig context.
 - HOST arguments (`daemon`, `kube`, `net firewall`) are an inventory name or
@@ -62,7 +64,7 @@ The installed help is the source of truth when it and a reference disagree:
   `uc kube sync -C`, `uc dns sync -C`, `uc mail configure -C`,
   `uc db migrate --dry-run`.
 - `ask: true` for anything that costs money, deletes or can lock you out:
-  cloud `vm create`/`remove`, `vm remove`, `ws down --purge`, `kube remove`,
+  cloud `vm create`/`remove`, `vm remove`, `ws down --purge`, `ci down`, `ci disable`, `kube remove`,
   `replace`, `disable --purge`, `dns zone rm`/`rm`/`sync --prune`, `fs rm`,
   `fs rb`, `mail account rm`, `mail send`, `net firewall enable`,
   `deb publish`, `db pg kickstart --force`.

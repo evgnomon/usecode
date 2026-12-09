@@ -6462,7 +6462,7 @@ mod tests {
         std::fs::create_dir_all(&deep).unwrap();
         // From the root of the repository down, outermost first.
         assert_eq!(instruction_files(&deep), [outer.clone(), daemon.clone()]);
-        assert_eq!(instruction_files(&root), [outer.clone()]);
+        assert_eq!(instruction_files(&root), std::slice::from_ref(&outer));
         // A repository inside another has its own rules only.
         assert_eq!(instruction_files(&root.join("third_party/vim")), [nested]);
         let block = instructions_block(&[outer, daemon.clone()]);

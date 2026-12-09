@@ -34,6 +34,7 @@
 
 pub mod backup;
 pub mod chat;
+pub mod ci;
 pub mod claude;
 pub mod cli;
 pub mod configure;

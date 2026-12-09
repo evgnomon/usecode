@@ -127,3 +127,77 @@ pub async fn port_forward(
         _child: child,
     })
 }
+
+/// Copies the cluster registry's login (`registry/registry-auth`) into
+/// `namespace`/`name`, as the `.dockerconfigjson` pods pull from `registry`
+/// with, never echoing it.
+pub async fn pull_secret(context: &str, namespace: &str, name: &str, registry: &str) -> Result<()> {
+    use crate::kube::roles::registry::{AUTH_SECRET, NAMESPACE as REGISTRY_NAMESPACE};
+    use base64::Engine;
+    use serde_json::json;
+    let b64 = &base64::engine::general_purpose::STANDARD;
+    let field = |key: &'static str| async move {
+        let out = kubectl(
+            context,
+            &[
+                "-n",
+                REGISTRY_NAMESPACE,
+                "get",
+                "secret",
+                AUTH_SECRET,
+                "--ignore-not-found",
+                "-o",
+                &format!("jsonpath={{.data.{key}}}"),
+            ],
+        )
+        .await?;
+        let value = b64
+            .decode(out.trim())
+            .context("reading the registry login")?;
+        Ok::<_, anyhow::Error>(String::from_utf8_lossy(&value).into_owned())
+    };
+    let (user, password) = (field("username").await?, field("password").await?);
+    if user.is_empty() || password.is_empty() {
+        bail!(
+            "{REGISTRY_NAMESPACE}/{AUTH_SECRET} has no login yet: run `uc kube sync -t registry` \
+             first, or use an image the cluster can pull without a login"
+        );
+    }
+    let auth = b64.encode(format!("{user}:{password}"));
+    let config =
+        json!({"auths": {registry: {"username": user, "password": password, "auth": auth}}});
+    let secret = json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "kubernetes.io/dockerconfigjson",
+        "metadata": {"name": name, "namespace": namespace},
+        "stringData": {".dockerconfigjson": config.to_string()},
+    });
+    put_secret(context, namespace, name, &secret).await
+}
+
+/// Writes `secret` as `namespace`/`name` with `create` or `replace`, never
+/// `apply`, which would keep a copy of it in the last-applied annotation.
+pub async fn put_secret(context: &str, namespace: &str, name: &str, secret: &Value) -> Result<()> {
+    let have = kubectl(
+        context,
+        &[
+            "-n",
+            namespace,
+            "get",
+            "secret",
+            name,
+            "--ignore-not-found",
+            "-o",
+            "name",
+        ],
+    )
+    .await?;
+    let verb = if have.trim().is_empty() {
+        "create"
+    } else {
+        "replace"
+    };
+    kubectl_stdin(context, &[verb, "-f", "-"], &secret.to_string()).await?;
+    Ok(())
+}
