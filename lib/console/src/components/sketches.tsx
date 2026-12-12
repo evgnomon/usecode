@@ -349,7 +349,7 @@ const Barrier = ({ x, y }: { x: number; y: number }) => (
 
 // The screens' sketches, in the page's order.
 
-/** Say what you want: you ask for a booking page, and it's there, on your server. */
+/** All you need is a prompt: you ask for a booking page, and it's there, on your server. */
 export const HeroSketch = () => (
   <Sketch id="sk-hero">
     <Ground y={272} />

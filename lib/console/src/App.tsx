@@ -28,7 +28,7 @@ export interface Page {
 
 // Keep in step with PAGES in server/app.ts.
 export const PAGES: Record<string, Page> = {
-  "/": { title: "On servers you own · usecode.dev", render: () => <Home />, prerender: true },
+  "/": { title: "All you need is a prompt · usecode.dev", render: () => <Home />, prerender: true },
   "/pricing": { title: "Pricing · usecode.dev", render: () => <Pricing />, prerender: true },
   "/why": { title: "Use Code and/or Make AGI. · usecode.dev", render: () => <Why />, prerender: true },
   "/docs": { title: "Under the hood · usecode.dev", render: () => <Docs />, prerender: true },

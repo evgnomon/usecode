@@ -6,7 +6,7 @@
 // without any (src/components/sketches.tsx), all of them one story: your
 // studio's booking page, on a server of yours. The one accent colour
 // (primary) is only for what's yours: your machines, your page's booked
-// slots and "On servers you own."
+// slots and "The rest is yours."
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";

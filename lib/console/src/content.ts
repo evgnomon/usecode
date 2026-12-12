@@ -58,12 +58,11 @@ export const PLANS = {
  */
 export const STORY = {
   hero: {
-    title: "Say what you want. We make it real.",
-    owned: "On servers you own.",
+    title: "All you need is a prompt.",
+    owned: "The rest is yours.",
     sub:
-      "Our agent writes it, deploys it and keeps it running, with databases, DNS, " +
-      "mail and secrets included. Already have an agent you like? Bring it. No " +
-      "lock-in, no per-server fees.",
+      "The code, the servers it runs on and the agent that built it: all yours to " +
+      "keep and change. No lock-in, no per-server fees.",
   },
   problem: {
     title: "Today, AI builds it. Someone else owns it.",
