@@ -63,6 +63,25 @@
 //!   else `mail.<forgejo_dns_zone>`).
 //! * `forgejo_smtp_port`: 465 for TLS from the first byte, else STARTTLS
 //!   (default: 465).
+//! * `forgejo_repo_limit`: how many repositories an account that isn't an
+//!   admin may own, forks too (default: 5; -1 for no limit). An
+//!   organization's own repositories count against the organization, for
+//!   anyone but an admin.
+//! * `forgejo_quota`: how much an account or organization may keep, all
+//!   told: repositories, LFS, packages, attachments, artifacts (default:
+//!   1GiB; -1 for no limit).
+//! * `forgejo_uncapped`: the accounts and organizations with no quota,
+//!   besides `forgejo_admin` (default: `[usecode]`). The role puts them in
+//!   Forgejo's `uncapped` quota group; one that doesn't exist yet is put
+//!   there on a later run.
+//!
+//! Only an admin makes organizations. With the quota and the repository
+//! limit, a new account can fork and open a pull request, but can't fill
+//! the volume.
+//!
+//! `forgejo/patch` fails when code.forgejo.org has a newer patch release
+//! of the Forgejo that runs (15.0.x for 15.0), so a security release shows
+//! up in `uc kube sync -C -t forgejo`; it names the chart that carries it.
 //!
 //! It wears usecode's colours: the console's icon is the logo and favicon
 //! (from the `forgejo-brand` ConfigMap, over Forgejo's own in
@@ -105,8 +124,18 @@ use std::time::Duration;
 const NAMESPACE: &str = "forgejo";
 const RELEASE: &str = "forgejo";
 const CHART: &str = "oci://code.forgejo.org/forgejo-helm/forgejo";
-/// The chart version this role was written against (Forgejo 15).
-const CHART_VERSION: &str = "17.1.7";
+/// The chart version this role was written against (Forgejo 15.0.13).
+const CHART_VERSION: &str = "17.3.4";
+/// Where Forgejo's and its chart's releases are published.
+const FORGEJO_RELEASES: &str = "https://code.forgejo.org/api/v1/repos/forgejo/forgejo/releases";
+const CHART_RELEASES: &str =
+    "https://code.forgejo.org/api/v1/repos/forgejo-helm/forgejo-helm/releases";
+const CHART_RAW: &str = "https://code.forgejo.org/forgejo-helm/forgejo-helm/raw/tag";
+/// The quota group with no cap, its one rule, and the ConfigMap that keeps
+/// who the role has put in it.
+const UNCAPPED: &str = "uncapped";
+const UNCAPPED_RULE: &str = "uncapped-all";
+const UNCAPPED_MAP: &str = "forgejo-uncapped";
 const CLAIM: &str = "forgejo-data";
 const ADMIN_SECRET: &str = "forgejo-admin";
 const TLS_SECRET: &str = "forgejo-tls";
@@ -192,6 +221,12 @@ pub struct Settings {
     pub smtp_port: u16,
     /// `FORGEJO_SMTP_PASSWORD` from this run's environment.
     pub smtp_password: Option<String>,
+    /// How many repositories an account may own (`MAX_CREATION_LIMIT`).
+    pub repo_limit: i64,
+    /// What an account may keep, all told (`[quota.default] TOTAL`).
+    pub quota: String,
+    /// Who has no quota, besides `admin`.
+    pub uncapped: Vec<String>,
 }
 
 impl Settings {
@@ -232,7 +267,29 @@ impl Settings {
             .map(|a| a.trim().to_string())
             .filter(|a| !a.is_empty())
             .or_else(|| oidc.is_none().then(|| "usecode".into()));
+        let repo_limit: i64 = var(vars, "forgejo_repo_limit")?.unwrap_or(5);
+        if repo_limit < -1 {
+            bail!("forgejo_repo_limit is a number of repositories, or -1 for no limit");
+        }
+        // A string or a bare -1.
+        let quota = match var::<Value>(vars, "forgejo_quota")? {
+            None => "1GiB".to_string(),
+            Some(Value::String(q)) => q.trim().to_string(),
+            Some(other) => other.to_string(),
+        };
+        if quota.is_empty() {
+            bail!("forgejo_quota is a size like 1GiB, or -1 for no limit");
+        }
+        let uncapped: Vec<String> =
+            var(vars, "forgejo_uncapped")?.unwrap_or_else(|| vec!["usecode".into()]);
         Ok(Settings {
+            repo_limit,
+            quota,
+            uncapped: uncapped
+                .iter()
+                .map(|u| u.trim().to_string())
+                .filter(|u| !u.is_empty())
+                .collect(),
             admin,
             admin_email: var(vars, "forgejo_admin_email")?
                 .unwrap_or_else(|| format!("admin@{}", host.as_deref().unwrap_or("localhost"))),
@@ -438,10 +495,27 @@ impl Settings {
                 "OPENID_CONNECT_SCOPES": "email profile",
             });
         }
+        let config = &mut values["gitea"]["config"];
         // Mail watchers about issues, pull requests and comments.
-        values["gitea"]["config"]["service"]["ENABLE_NOTIFY_MAIL"] =
-            json!(self.mail_from.is_some());
+        config["service"]["ENABLE_NOTIFY_MAIL"] = json!(self.mail_from.is_some());
+        // Only an admin makes organizations: a new account can't, and
+        // neither can one from before this was set.
+        config["service"]["DEFAULT_ALLOW_CREATE_ORGANIZATION"] = json!(false);
+        config["admin"] = json!({"DISABLE_REGULAR_ORG_CREATION": true});
+        // A few repositories each, forks too; admins aren't capped.
+        config["repository"] = json!({"MAX_CREATION_LIMIT": self.repo_limit});
+        // And not much room for them: nobody fills the volume.
+        config["quota"] = json!({"ENABLED": true});
+        config["quota.default"] = json!({"TOTAL": self.quota});
         values
+    }
+
+    /// Who the role puts in the quota group without a cap.
+    pub fn uncapped(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.admin.iter().chain(&self.uncapped).cloned().collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup_by_key(|n| n.to_lowercase());
+        names
     }
 }
 
@@ -621,6 +695,33 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
         .run(move |ctx| async move { site_admin(&ctx, &c, &s).await }),
     );
 
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "forgejo/uncapped",
+            "Give forgejo_admin and forgejo_uncapped no quota",
+        )
+        .tags(&["git"])
+        // A new admin's account is in the group as soon as it is an admin.
+        .after(["forgejo/site-admin"])
+        .when(
+            !settings.uncapped().is_empty(),
+            "forgejo_admin and forgejo_uncapped are empty",
+        )
+        .run(move |ctx| async move { uncap(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "forgejo/patch",
+            "Check Forgejo runs the latest patch release of its version",
+        )
+        .tags(&["git"])
+        .after(["forgejo/verify"])
+        .run(move |ctx| async move { patch(&ctx, &c, &s).await }),
+    );
+
     plan.gate(
         start,
         settings.host.is_some(),
@@ -649,6 +750,16 @@ async fn report(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
             s.admin_email
         ),
     });
+    let limit = match s.repo_limit {
+        -1 => "any number of repositories".to_string(),
+        n => format!("{n} repositories"),
+    };
+    ctx.note(&format!(
+        "an account has {limit} and {} quota; only admins make organizations; \
+         no quota for {}",
+        s.quota,
+        s.uncapped().join(", ")
+    ));
     ctx.note(&match s.ssh_port {
         Some(port) => format!("git over SSH: ssh://git@{host}:{port}/<owner>/<repo>.git"),
         None => "git over SSH is off; set forgejo_ssh_port to turn it on".into(),
@@ -1391,7 +1502,23 @@ async fn site_admin(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcom
     if ctx.check() {
         return Ok(Outcome::Changed);
     }
+    with_admin_token(ctx, cluster, host, async |token| {
+        promote(host, token, admin).await
+    })
+    .await?;
+    ctx.log(&format!("{admin} is the site admin"));
+    Ok(Outcome::Changed)
+}
 
+/// Runs `job` with the API token of a local admin made for it alone, which
+/// goes again afterwards, and its token with it: Forgejo's command line
+/// can't change an account or a quota, its API can.
+async fn with_admin_token<T>(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    host: &str,
+    job: impl AsyncFnOnce(&str) -> Result<T>,
+) -> Result<T> {
     let helper = format!(
         "uc-admin-{}",
         password::generate(
@@ -1423,7 +1550,7 @@ async fn site_admin(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcom
         false,
     )
     .await?;
-    let promoted = async {
+    let done = async {
         let out = forgejo(
             ctx,
             cluster,
@@ -1444,7 +1571,7 @@ async fn site_admin(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcom
         .await?;
         let token = out.lines().rev().map(str::trim).find(|l| !l.is_empty());
         let token = token.ok_or_else(|| anyhow::anyhow!("forgejo printed no access token"))?;
-        promote(host, token, admin).await
+        job(token).await
     }
     .await;
     // Its token goes with it.
@@ -1455,10 +1582,228 @@ async fn site_admin(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcom
         false,
     )
     .await;
-    promoted?;
+    let done = done?;
     deleted?;
-    ctx.log(&format!("{admin} is the site admin"));
+    Ok(done)
+}
+
+/// Puts `s.uncapped()` in the quota group with no cap. A ConfigMap keeps
+/// who is in it already, so a run with nothing new makes no helper admin
+/// and a check run needs no token.
+async fn uncap(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let want = s.uncapped();
+    let map = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "configmap", UNCAPPED_MAP])
+        .args(["-o", "jsonpath={.data.names}"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    let have: Vec<String> = map
+        .stdout
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
+    let new: Vec<&String> = want
+        .iter()
+        .filter(|n| !have.contains(&n.to_lowercase()))
+        .collect();
+    if new.is_empty() {
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let host = s.host.as_deref().unwrap_or_default();
+    let missing = with_admin_token(ctx, cluster, host, async |token| {
+        uncapped_group(host, token).await?;
+        let mut missing = Vec::new();
+        for name in &new {
+            if !add_to_uncapped(host, token, name).await? {
+                missing.push(name.to_string());
+            }
+        }
+        Ok(missing)
+    })
+    .await?;
+    for name in &missing {
+        ctx.note(&format!(
+            "{name} has no account or organization yet; it gets no quota on a run after it does"
+        ));
+    }
+    let names: Vec<&String> = want.iter().filter(|n| !missing.contains(n)).collect();
+    let manifest = json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": UNCAPPED_MAP, "namespace": NAMESPACE},
+        "data": {"names": names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join("\n")},
+    });
+    apply(ctx, cluster, &manifest.to_string()).await?;
+    for name in new.iter().filter(|n| !missing.contains(n)) {
+        ctx.log(&format!("{name} has no quota"));
+    }
     Ok(Outcome::Changed)
+}
+
+/// A call to Forgejo's API with an admin's token: its status and body.
+async fn api(
+    method: reqwest::Method,
+    url: &str,
+    token: &str,
+    body: Option<&Value>,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let auth = format!("token {token}");
+    let reply = cloudflare::send(&format!("{method} {url}"), || {
+        let r = cloudflare::client()
+            .request(method.clone(), url)
+            .header("Authorization", &auth);
+        match body {
+            Some(b) => r.json(b),
+            None => r,
+        }
+    })
+    .await?;
+    let status = reply.status();
+    let body = reply.json().await.unwrap_or(Value::Null);
+    Ok((status, body))
+}
+
+/// Makes the quota group with no cap, unless it is there already.
+async fn uncapped_group(host: &str, token: &str) -> Result<()> {
+    let url = format!("https://{host}/api/v1/admin/quota/groups");
+    let group = json!({
+        "name": UNCAPPED,
+        "rules": [{"name": UNCAPPED_RULE, "limit": -1, "subjects": ["size:all"]}],
+    });
+    let (status, body) = api(reqwest::Method::POST, &url, token, Some(&group)).await?;
+    if !status.is_success() && status != reqwest::StatusCode::CONFLICT {
+        bail!("POST {url}: HTTP {status}: {body}");
+    }
+    Ok(())
+}
+
+/// Puts the account or organization `name` in the group with no cap;
+/// false when there is none by that name.
+async fn add_to_uncapped(host: &str, token: &str, name: &str) -> Result<bool> {
+    let url = format!("https://{host}/api/v1/admin/quota/groups/{UNCAPPED}/users/{name}");
+    let (status, body) = api(reqwest::Method::PUT, &url, token, None).await?;
+    match status {
+        s if s.is_success() || s == reqwest::StatusCode::CONFLICT => Ok(true),
+        reqwest::StatusCode::NOT_FOUND => Ok(false),
+        s => bail!("PUT {url}: HTTP {s}: {body}"),
+    }
+}
+
+/// A version like `15.0.13`, from `15.0.13`, `v15.0.13` or an image tag
+/// like `15.0.13-rootless`.
+fn version(text: &str) -> Option<(u64, u64, u64)> {
+    let text = text.trim().trim_start_matches('v');
+    let core = text.split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    let v = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(v)
+}
+
+/// The newest patch of `major.minor` among release tags.
+fn newest_patch<'a>(
+    tags: impl IntoIterator<Item = &'a str>,
+    (major, minor): (u64, u64),
+) -> Option<(u64, u64, u64)> {
+    tags.into_iter()
+        .filter_map(version)
+        .filter(|v| (v.0, v.1) == (major, minor))
+        .max()
+}
+
+/// The tags of the releases at `url` that are out: no drafts, no
+/// pre-releases.
+async fn release_tags(url: &str) -> Result<Vec<String>> {
+    let reply = cloudflare::send(&format!("GET {url}"), || cloudflare::client().get(url)).await?;
+    let status = reply.status();
+    if !status.is_success() {
+        bail!("GET {url}: HTTP {status}");
+    }
+    let releases: Vec<Value> = reply.json().await?;
+    Ok(releases
+        .iter()
+        .filter(|r| r["draft"] != true && r["prerelease"] != true)
+        .filter_map(|r| r["tag_name"].as_str().map(str::to_string))
+        .collect())
+}
+
+/// The newest chart that ships Forgejo `want`, if one does yet.
+async fn chart_for(want: (u64, u64, u64)) -> Result<Option<String>> {
+    let tags = release_tags(&format!("{CHART_RELEASES}?limit=20")).await?;
+    let mut charts: Vec<_> = tags
+        .iter()
+        .filter_map(|t| version(t).map(|v| (v, t)))
+        .collect();
+    charts.sort_by_key(|c| std::cmp::Reverse(c.0));
+    for (v, tag) in charts {
+        let url = format!("{CHART_RAW}/{tag}/Chart.yaml");
+        let reply =
+            cloudflare::send(&format!("GET {url}"), || cloudflare::client().get(&url)).await?;
+        if !reply.status().is_success() {
+            continue;
+        }
+        let chart: Value = serde_yaml::from_str(&reply.text().await?).unwrap_or(Value::Null);
+        let app = chart["appVersion"].as_str().and_then(version);
+        match app {
+            Some(app) if app == want => return Ok(Some(format!("{}.{}.{}", v.0, v.1, v.2))),
+            // Older charts ship older Forgejos.
+            Some(app) if app < want && (app.0, app.1) == (want.0, want.1) => return Ok(None),
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Fails when code.forgejo.org has a newer patch release of the Forgejo
+/// that runs, naming the chart that ships it.
+async fn patch(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let image = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "deployment", RELEASE])
+        .args([
+            "-o",
+            "jsonpath={.spec.template.spec.containers[?(@.name==\"forgejo\")].image}",
+        ])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    let tag = image.stdout.trim().rsplit(':').next().unwrap_or_default();
+    let Some(running) = image.success().then(|| version(tag)).flatten() else {
+        return Ok(Outcome::Skipped(
+            "Forgejo doesn't run yet, or its image has no version".into(),
+        ));
+    };
+    let tags = release_tags(&format!("{FORGEJO_RELEASES}?limit=50")).await?;
+    let latest = newest_patch(tags.iter().map(String::as_str), (running.0, running.1));
+    let show = |v: (u64, u64, u64)| format!("{}.{}.{}", v.0, v.1, v.2);
+    let Some(latest) = latest.filter(|l| *l > running) else {
+        ctx.log(&format!(
+            "Forgejo {} is the latest {}.{}.x",
+            show(running),
+            running.0,
+            running.1
+        ));
+        return Ok(Outcome::Ok);
+    };
+    let fix = match chart_for(latest).await? {
+        Some(chart) if chart == s.version => {
+            format!("chart {chart} has it: run uc kube sync -t forgejo")
+        }
+        Some(chart) => format!(
+            "chart {chart} has it: bump CHART_VERSION in uc's forgejo role to {chart}, \
+             or run with -e forgejo_version={chart}"
+        ),
+        None => "no chart ships it yet; run this again once one does".into(),
+    };
+    bail!(
+        "Forgejo {} runs, and {} is out on code.forgejo.org: {fix}",
+        show(running),
+        show(latest)
+    )
 }
 
 /// Sets the admin flag on `name` through Forgejo's API, keeping the login
@@ -1521,7 +1866,54 @@ mod tests {
             smtp_host: "mail.example.com".into(),
             smtp_port: 465,
             smtp_password: None,
+            repo_limit: 5,
+            quota: "1GiB".into(),
+            uncapped: vec!["usecode".into()],
         }
+    }
+
+    #[test]
+    fn caps_what_an_account_can_do() {
+        for oidc in [None, Some("https://api.example.com".to_string())] {
+            let v = Settings {
+                oidc,
+                ..settings(None)
+            }
+            .values();
+            let config = &v["gitea"]["config"];
+            assert_eq!(
+                config["service"]["DEFAULT_ALLOW_CREATE_ORGANIZATION"],
+                false
+            );
+            assert_eq!(config["admin"]["DISABLE_REGULAR_ORG_CREATION"], true);
+            assert_eq!(config["repository"]["MAX_CREATION_LIMIT"], 5);
+            assert_eq!(config["quota"]["ENABLED"], true);
+            assert_eq!(config["quota.default"]["TOTAL"], "1GiB");
+        }
+        let s = Settings {
+            admin: Some("Evgnomon".into()),
+            uncapped: vec!["usecode".into(), "evgnomon".into()],
+            ..settings(None)
+        };
+        assert_eq!(s.uncapped(), ["Evgnomon", "usecode"]);
+        let none = Settings {
+            admin: None,
+            uncapped: vec![],
+            ..settings(None)
+        };
+        assert!(none.uncapped().is_empty());
+    }
+
+    #[test]
+    fn finds_the_newest_patch() {
+        assert_eq!(version("15.0.13-rootless"), Some((15, 0, 13)));
+        assert_eq!(version("v15.0.9"), Some((15, 0, 9)));
+        assert_eq!(version("15.0.9+gitea-1.22.0"), Some((15, 0, 9)));
+        assert_eq!(version("latest"), None);
+        assert_eq!(version("15.0"), None);
+        let tags = ["v17.0.3", "v15.0.13", "v16.0.7", "v15.0.9", "v15.0.12"];
+        assert_eq!(newest_patch(tags, (15, 0)), Some((15, 0, 13)));
+        assert_eq!(newest_patch(tags, (14, 0)), None);
     }
 
     #[test]

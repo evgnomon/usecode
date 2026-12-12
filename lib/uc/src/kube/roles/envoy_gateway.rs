@@ -1318,11 +1318,15 @@ async fn logs(ctx: &Ctx, cluster: &Cluster) -> String {
     }
 }
 
+/// The header every site answers with over HTTPS, so a browser that has
+/// been there once never tries plain HTTP for it again.
+pub const HSTS: (&str, &str) = ("Strict-Transport-Security", "max-age=31536000");
+
 /// What a role puts on the edge for a name it serves over HTTPS: its own
 /// Gateway with one HTTPS listener for `host` (cert-manager makes the
 /// certificate in `tls_secret`), an HTTPRoute from it to
-/// `service:port`, and a route on the edge's port 80 that sends plain HTTP
-/// to HTTPS.
+/// `service:port` that adds [`HSTS`] to every answer, and a route on the
+/// edge's port 80 that sends plain HTTP to HTTPS.
 #[derive(Debug, Clone, Copy)]
 pub struct Site<'a> {
     pub namespace: &'a str,
@@ -1373,6 +1377,11 @@ impl Site<'_> {
                     // No limit on a request, as with Traefik: a git push or
                     // an upload is one long one. Envoy still drops an idle one.
                     "timeouts": {"request": "0s"},
+                    // Browsers keep to HTTPS for the name for a year.
+                    "filters": [{
+                        "type": "ResponseHeaderModifier",
+                        "responseHeaderModifier": {"set": [{"name": HSTS.0, "value": HSTS.1}]},
+                    }],
                 }],
             },
         });
@@ -1875,6 +1884,12 @@ mod tests {
             json!({"name": "rustfs", "port": 9000})
         );
         assert_eq!(route["spec"]["rules"][0]["timeouts"]["request"], "0s");
+        let filter = &route["spec"]["rules"][0]["filters"][0];
+        assert_eq!(filter["type"], "ResponseHeaderModifier");
+        assert_eq!(
+            filter["responseHeaderModifier"]["set"][0],
+            json!({"name": "Strict-Transport-Security", "value": "max-age=31536000"})
+        );
         let redirect = &objects[2];
         assert_eq!(redirect["spec"]["parentRefs"][0]["name"], EDGE);
         assert_eq!(redirect["spec"]["parentRefs"][0]["namespace"], NAMESPACE);
