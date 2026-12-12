@@ -65,7 +65,8 @@
 //! * `envoy_gateway_version`: the chart version (default: the one this role
 //!   was written against).
 //! * `envoy_gateway_waf`: `off`, `detect` (log what the rules would block)
-//!   or `block` (default: `detect`).
+//!   or `block` (default: `off`, until the Envoys have the memory for it,
+//!   #67).
 //! * `envoy_gateway_waf_sites`: a Gateway's own mode, by its name or
 //!   `namespace/name`, e.g. `{forgejo: detect, rustfs: off}`.
 
@@ -142,10 +143,12 @@ const WAF_BUFFER: &str = "1Mi";
 /// How the WAF treats a Gateway's requests.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Waf {
-    /// No policy.
+    /// No policy. The default until the Envoys have the memory for it
+    /// (#67): one Coraza VM per policy per Envoy thread got them
+    /// OOM-killed at 512Mi.
+    #[default]
     Off,
     /// The rules run and log, and let everything through.
-    #[default]
     Detect,
     /// A request the rules match gets 403.
     Block,
@@ -1569,6 +1572,7 @@ mod tests {
                 vec![]
             },
             traefik,
+            waf: Waf::Detect,
             ..Settings::default()
         }
     }
@@ -1894,6 +1898,6 @@ spec: {group: gateway.networking.k8s.io}
         assert_eq!(Waf::parse(&json!("block")).unwrap(), Waf::Block);
         assert!(Waf::parse(&json!("on")).is_err());
         assert!(Waf::parse(&json!(true)).is_err());
-        assert_eq!(Waf::default(), Waf::Detect);
+        assert_eq!(Waf::default(), Waf::Off);
     }
 }
