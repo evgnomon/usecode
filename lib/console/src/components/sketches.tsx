@@ -337,7 +337,7 @@ const Flag = ({ x, y }: { x: number; y: number }) => {
   );
 };
 
-/** A road barrier: where most agents stop. */
+/** A road barrier: where most agent harnesses stop. */
 const Barrier = ({ x, y }: { x: number; y: number }) => (
   <At x={x} y={y} className="text-muted-foreground">
     <rect x={-26} y={-14} width={52} height={14} stroke="none" className="fill-background" />
@@ -491,7 +491,7 @@ export const WorkSketch = () => {
   );
 };
 
-/** It finishes the job: most agents stop at the barrier after the code; ours goes over it to your server, fixes and keeps it running. */
+/** It finishes the job: most harnesses stop at the barrier after the code; this one goes over it to your server, fixes and keeps it running. */
 export const AgentSketch = () => (
   <Sketch id="sk-agent">
     <Ground y={247} />

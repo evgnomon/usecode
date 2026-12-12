@@ -63,7 +63,7 @@ export const STORY = {
     title: "All you need is a prompt.",
     owned: "The rest is yours.",
     sub:
-      "The code, the servers it runs on and the agent that built it: all yours to " +
+      "The code, the servers it runs on and the harness that built it: all yours to " +
       "keep and change. No lock-in, no per-server fees.",
   },
   problem: {
@@ -93,14 +93,14 @@ export const STORY = {
   agent: {
     title: "It knows your servers, so it finishes the job.",
     body:
-      "Most agents write code and stop there. Ours set up your machines, so it " +
-      "can also deploy, connect, fix and keep things running. It handles " +
-      "everything. You own everything.",
+      "Most agent harnesses write code and stop there. This one sets up your " +
+      "machines, so it can also deploy, connect, fix and keep things running. It " +
+      "handles everything. You own everything.",
   },
   freedom: {
     title: "Move anytime. Pay nothing per server.",
     body:
-      "Switch clouds, add machines, bring your own agent. Nothing is rebuilt, " +
+      "Switch clouds, add machines, bring your own harness. Nothing is rebuilt, " +
       "and nothing locks you in.",
   },
   start: {
@@ -114,7 +114,7 @@ export const STORY = {
     steps: [
       "Create a free account.",
       "Bring a server, and we'll help you set it up.",
-      "Say what you want, with our agent or yours.",
+      "Say what you want, in the harness that comes with it or your own.",
     ],
   },
   close: {
