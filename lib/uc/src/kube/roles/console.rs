@@ -87,6 +87,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(super) const NAMESPACE: &str = "console";
+/// What the edge's WAF (Coraza, see [`envoy_gateway`](super::envoy_gateway))
+/// skips on the console's sites, before the Core Rule Set. A heartbeat's
+/// body is usecoded's own status JSON, sent with the host's token: its
+/// module names (`ssh`) and free-text details read as Unix commands to
+/// the CRS (932250), which would turn every host's heartbeat down. The
+/// URI and headers are still checked.
+pub(super) const WAF_DIRECTIVES: &[&str] = &[
+    r#"SecRule REQUEST_FILENAME "@streq /hosts/heartbeat" "id:10100,phase:1,pass,nolog,ctl:requestBodyAccess=Off""#,
+];
 const NAME: &str = "console";
 const DB: &str = "console-db";
 const DB_IMAGE: &str = "postgres:17-alpine";

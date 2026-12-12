@@ -64,12 +64,18 @@
 //!
 //! * `envoy_gateway_version`: the chart version (default: the one this role
 //!   was written against).
-//! * `envoy_gateway_memory`: the Envoys' memory limit (default: 512Mi).
+//! * `envoy_gateway_memory`: the Envoys' memory limit (default: 3Gi with
+//!   the WAF on, enough for about 7 namespaces of sites; 512Mi without).
+//!   The WAF waits for Envoys with enough for its policies.
 //! * `envoy_gateway_waf`: `off`, `detect` (log what the rules would block)
-//!   or `block` (default: `off`, until the Envoys have the memory for it,
-//!   #67).
+//!   or `block` (default: `block`).
 //! * `envoy_gateway_waf_sites`: a Gateway's own mode, by its name or
 //!   `namespace/name`, e.g. `{forgejo: detect, rustfs: off}`.
+//! * `envoy_gateway_waf_directives`: Coraza directives of a namespace's
+//!   own, by namespace, run before the Core Rule Set: exclusions such as
+//!   `SecRule REQUEST_FILENAME "@beginsWith /upload" "id:10200,phase:1,pass,nolog,ctl:ruleRemoveById=920420"`.
+//!   uc's own sites bring theirs (the console's in
+//!   [`console::WAF_DIRECTIVES`](super::console::WAF_DIRECTIVES)).
 
 use crate::configure::ctx::Ctx;
 use crate::configure::engine::{Outcome, Plan, Task};
@@ -142,18 +148,19 @@ const WAF_PULL: &str = "waf-pull";
 const WAF_BUFFER: &str = "1Mi";
 /// The Envoys' memory limit, unless `envoy_gateway_memory` says otherwise.
 const MEMORY: &str = "512Mi";
+/// The default with the WAF on: about 7 policies' worth (see
+/// [`waf_memory_mib`]); on core, 7 take each Envoy to ~1.2Gi.
+const WAF_MEMORY: &str = "3Gi";
 
 /// How the WAF treats a Gateway's requests.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Waf {
-    /// No policy. The default until the Envoys have the memory for it
-    /// (#67): one Coraza VM per policy per Envoy thread got them
-    /// OOM-killed at 512Mi.
-    #[default]
+    /// No policy.
     Off,
     /// The rules run and log, and let everything through.
     Detect,
     /// A request the rules match gets 403.
+    #[default]
     Block,
 }
 
@@ -202,6 +209,8 @@ pub struct Settings {
     pub waf: Waf,
     /// Gateways with a mode of their own, by `namespace/name` or name.
     pub waf_sites: BTreeMap<String, Waf>,
+    /// Directives of a namespace's own, from `envoy_gateway_waf_directives`.
+    pub waf_directives: BTreeMap<String, Vec<String>>,
     /// `registry_host`, which keeps the copy of the module the controller
     /// pulls, when the cluster has a registry.
     pub registry: Option<String>,
@@ -229,7 +238,7 @@ impl Settings {
             .filter(|n| !n.is_empty());
         Ok(Settings {
             version: var(vars, "envoy_gateway_version")?.unwrap_or_else(|| CHART_VERSION.into()),
-            memory: var(vars, "envoy_gateway_memory")?.unwrap_or_else(|| MEMORY.into()),
+            memory: String::new(),
             ingress_nodes: cluster
                 .ingress_nodes()
                 .iter()
@@ -238,8 +247,39 @@ impl Settings {
             traefik: cluster.traefik(),
             waf,
             waf_sites,
+            waf_directives: var(vars, "envoy_gateway_waf_directives")?.unwrap_or_default(),
             registry,
-        })
+        }
+        .with_memory(var(vars, "envoy_gateway_memory")?))
+    }
+
+    /// Sets the memory limit: the one given, else enough for the WAF when
+    /// it's on anywhere.
+    fn with_memory(mut self, memory: Option<String>) -> Settings {
+        self.memory =
+            memory.unwrap_or_else(|| if self.waf_used() { WAF_MEMORY } else { MEMORY }.into());
+        self
+    }
+
+    /// The directives a namespace's WAF runs before the Core Rule Set:
+    /// uc's own for its sites, then the user's.
+    fn waf_extra(&self, namespace: &str) -> Vec<String> {
+        let builtin: &[&str] = if namespace == super::console::NAMESPACE {
+            super::console::WAF_DIRECTIVES
+        } else {
+            &[]
+        };
+        builtin
+            .iter()
+            .map(|d| d.to_string())
+            .chain(
+                self.waf_directives
+                    .get(namespace)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            )
+            .collect()
     }
 
     fn zoned(&self) -> bool {
@@ -297,7 +337,7 @@ impl Settings {
             "apiVersion": "gateway.envoyproxy.io/v1alpha1",
             "kind": "EnvoyExtensionPolicy",
             "metadata": {
-                "name": waf_policy_name(mode),
+                "name": waf_policy_name(mode, self.waf),
                 "namespace": namespace,
                 "labels": {WAF_LABEL: mode.name()},
             },
@@ -307,7 +347,7 @@ impl Settings {
                     "name": "coraza",
                     "code": {"type": "Image", "image": image},
                     "config": {
-                        "directives_map": {"default": waf_directives(mode)},
+                        "directives_map": {"default": waf_directives(mode, &self.waf_extra(namespace))},
                         "default_directives": "default",
                     },
                     // A module that won't load means a 5xx, not traffic
@@ -474,9 +514,17 @@ fn namespace() -> Value {
     })
 }
 
-/// The WAF policies' name in a namespace, for a mode.
-fn waf_policy_name(mode: Waf) -> String {
-    format!("waf-{}", mode.name())
+/// The name of a namespace's WAF policies in `mode`: `waf` for the
+/// cluster's own mode, `waf-<mode>` for sites set apart. Switching the
+/// cluster's mode then changes the policy in place, which the Envoys take
+/// at once; a new policy fails closed for a few seconds while they load
+/// the module.
+fn waf_policy_name(mode: Waf, default: Waf) -> String {
+    if mode == default {
+        "waf".into()
+    } else {
+        format!("waf-{}", mode.name())
+    }
 }
 
 /// `targetRefs` for the Gateways `names`.
@@ -518,9 +566,10 @@ fn mebibytes(quantity: &str) -> Option<u64> {
 }
 
 /// Coraza's directives: the recommended settings (which alone only
-/// detect), the mode, then the Core Rule Set.
-fn waf_directives(mode: Waf) -> Vec<String> {
-    vec![
+/// detect), the mode, the CRS setup, `extra` (exclusions that act at run
+/// time, before the rules they touch), then the Core Rule Set.
+fn waf_directives(mode: Waf, extra: &[String]) -> Vec<String> {
+    let mut directives: Vec<String> = vec![
         "Include @recommended-conf".into(),
         format!("SecRuleEngine {}", mode.engine()),
         // The recommended settings hold back up to 512KiB of every HTML or
@@ -529,20 +578,22 @@ fn waf_directives(mode: Waf) -> Vec<String> {
         // the headers are on their way anyway.
         "SecResponseBodyAccess Off".into(),
         "Include @crs-setup-conf".into(),
-        "Include @owasp_crs/*.conf".into(),
-    ]
+    ];
+    directives.extend(extra.iter().cloned());
+    directives.push("Include @owasp_crs/*.conf".into());
+    directives
 }
 
 /// The `BackendTrafficPolicy` that lets Envoy hold as much of a request
 /// body as Coraza reads (the first 128KiB) on the WAF's Gateways: past
 /// its own 32KiB, Envoy turns the request down with 413. `LimitOnly`
 /// raises the limit and buffers nothing itself, so uploads still stream.
-fn waf_buffer(namespace: &str, mode: Waf, gateways: &[String]) -> Value {
+fn waf_buffer(namespace: &str, name: &str, gateways: &[String]) -> Value {
     json!({
         "apiVersion": "gateway.envoyproxy.io/v1alpha1",
         "kind": "BackendTrafficPolicy",
         "metadata": {
-            "name": waf_policy_name(mode),
+            "name": name,
             "namespace": namespace,
             "labels": {WAF_LABEL: "buffer"},
         },
@@ -833,7 +884,7 @@ async fn waf(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
     for ((ns, mode), names) in &groups {
         covered.extend(names.iter().map(|n| format!("{ns}/{n} ({})", mode.name())));
         policies.push(s.waf_policy(ns, *mode, names));
-        policies.push(waf_buffer(ns, *mode, names));
+        policies.push(waf_buffer(ns, &waf_policy_name(*mode, s.waf), names));
     }
     if !groups.is_empty() {
         envoys_fit(ctx, cluster, s, groups.len()).await?;
@@ -1899,9 +1950,9 @@ spec: {group: gateway.networking.k8s.io}
     #[test]
     fn the_waf_is_coraza_pinned_by_digest_and_never_skipped() {
         let s = settings(false, false);
-        let p = s.waf_policy("console", Waf::Detect, &names(&["api", "console"]));
-        assert_eq!(p["metadata"]["name"], "waf-detect");
-        assert_eq!(p["metadata"]["namespace"], "console");
+        let p = s.waf_policy("shop", Waf::Detect, &names(&["api", "console"]));
+        assert_eq!(p["metadata"]["name"], "waf");
+        assert_eq!(p["metadata"]["namespace"], "shop");
         assert_eq!(p["metadata"]["labels"][WAF_LABEL], "detect");
         assert_eq!(
             p["spec"]["targetRefs"],
@@ -1932,9 +1983,9 @@ spec: {group: gateway.networking.k8s.io}
         );
         assert_eq!(wasm["config"]["default_directives"], "default");
 
-        let buffer = waf_buffer("console", Waf::Detect, &names(&["api", "console"]));
+        let buffer = waf_buffer("console", "waf", &names(&["api", "console"]));
         assert_eq!(buffer["kind"], "BackendTrafficPolicy");
-        assert_eq!(buffer["metadata"]["name"], "waf-detect");
+        assert_eq!(buffer["metadata"]["name"], "waf");
         assert_eq!(buffer["spec"]["targetRefs"], p["spec"]["targetRefs"]);
         assert_eq!(
             buffer["spec"]["requestBuffer"],
@@ -2038,6 +2089,61 @@ spec: {group: gateway.networking.k8s.io}
     }
 
     #[test]
+    fn a_namespace_brings_its_own_directives_before_the_rules() {
+        let mut s = settings(false, false);
+        s.waf_directives = [(
+            "clusterlean".to_string(),
+            vec!["SecRuleRemoveById 920420".to_string()],
+        )]
+        .into();
+        let directives = |ns: &str| {
+            s.waf_policy(ns, Waf::Block, &names(&["web"]))["spec"]["wasm"][0]["config"]
+                ["directives_map"]["default"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d.as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let console = directives("console");
+        let heartbeat = console
+            .iter()
+            .position(|d| d.contains("/hosts/heartbeat"))
+            .unwrap();
+        let crs = console
+            .iter()
+            .position(|d| d == "Include @owasp_crs/*.conf")
+            .unwrap();
+        let setup = console
+            .iter()
+            .position(|d| d == "Include @crs-setup-conf")
+            .unwrap();
+        assert!(setup < heartbeat && heartbeat < crs);
+        assert!(console[heartbeat].contains("ctl:requestBodyAccess=Off"));
+        let clusterlean = directives("clusterlean");
+        assert_eq!(
+            clusterlean[clusterlean.len() - 2],
+            "SecRuleRemoveById 920420"
+        );
+        assert_eq!(directives("rustfs").len(), 5);
+    }
+
+    #[test]
+    fn the_envoys_get_the_memory_for_the_waf_unless_told() {
+        let on = Settings::default().with_memory(None);
+        assert_eq!(on.waf, Waf::Block);
+        assert_eq!(on.memory, WAF_MEMORY);
+        let off = Settings {
+            waf: Waf::Off,
+            ..Settings::default()
+        }
+        .with_memory(None);
+        assert_eq!(off.memory, MEMORY);
+        let given = Settings::default().with_memory(Some("2Gi".into()));
+        assert_eq!(given.memory, "2Gi");
+    }
+
+    #[test]
     fn with_a_registry_the_module_comes_from_its_copy() {
         let mut s = settings(false, false);
         s.registry = Some("registry.example.com".into());
@@ -2097,6 +2203,6 @@ spec: {group: gateway.networking.k8s.io}
         assert_eq!(Waf::parse(&json!("block")).unwrap(), Waf::Block);
         assert!(Waf::parse(&json!("on")).is_err());
         assert!(Waf::parse(&json!(true)).is_err());
-        assert_eq!(Waf::default(), Waf::Off);
+        assert_eq!(Waf::default(), Waf::Block);
     }
 }
