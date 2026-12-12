@@ -65,7 +65,7 @@
 //! * `envoy_gateway_version`: the chart version (default: the one this role
 //!   was written against).
 //! * `envoy_gateway_memory`: the Envoys' memory limit (default: 3Gi with
-//!   the WAF on, enough for about 7 namespaces of sites; 512Mi without).
+//!   the WAF on, enough for about 10 namespaces of sites; 512Mi without).
 //!   The WAF waits for Envoys with enough for its policies.
 //! * `envoy_gateway_waf`: `off`, `detect` (log what the rules would block)
 //!   or `block` (default: `block`).
@@ -148,7 +148,7 @@ const WAF_PULL: &str = "waf-pull";
 const WAF_BUFFER: &str = "1Mi";
 /// The Envoys' memory limit, unless `envoy_gateway_memory` says otherwise.
 const MEMORY: &str = "512Mi";
-/// The default with the WAF on: about 7 policies' worth (see
+/// The default with the WAF on: about 10 policies' worth (see
 /// [`waf_memory_mib`]); on core, 7 take each Envoy to ~1.2Gi.
 const WAF_MEMORY: &str = "3Gi";
 
@@ -264,10 +264,10 @@ impl Settings {
     /// The directives a namespace's WAF runs before the Core Rule Set:
     /// uc's own for its sites, then the user's.
     fn waf_extra(&self, namespace: &str) -> Vec<String> {
-        let builtin: &[&str] = if namespace == super::console::NAMESPACE {
-            super::console::WAF_DIRECTIVES
-        } else {
-            &[]
+        let builtin: &[&str] = match namespace {
+            super::console::NAMESPACE => super::console::WAF_DIRECTIVES,
+            super::mail::NAMESPACE => super::mail::WAF_DIRECTIVES,
+            _ => &[],
         };
         builtin
             .iter()
@@ -537,9 +537,10 @@ fn targets(names: &[String]) -> Value {
 
 /// What the Envoys need, in MiB, for `policies` WAF policies: Envoy
 /// itself, and one Coraza with the Core Rule Set per policy per thread
-/// (about 92MiB idle each; 3 threads on 2 CPUs), with room to grow.
+/// (3 threads on 2 CPUs), with room to grow. On core, 7 policies take
+/// each Envoy to ~1.15Gi, about 160MiB a policy; this asks for 256MiB.
 fn waf_memory_mib(policies: usize) -> u64 {
-    256 + 384 * policies as u64
+    256 + 256 * policies as u64
 }
 
 /// A Kubernetes memory quantity in MiB: `512Mi`, `3Gi`, `1G`, bytes.
@@ -2067,9 +2068,10 @@ spec: {group: gateway.networking.k8s.io}
         assert_eq!(mebibytes("1G"), Some(953));
         assert_eq!(mebibytes("1048576"), Some(1));
         assert_eq!(mebibytes("lots"), None);
-        // core: 7 namespaces with sites behind the WAF fit in 3Gi.
-        assert!(waf_memory_mib(7) <= 3072);
-        assert!(waf_memory_mib(1) > 512);
+        // core: 7 namespaces with sites behind the WAF, and Forgejo's,
+        // fit in 3Gi.
+        assert!(waf_memory_mib(8) <= 3072);
+        assert!(waf_memory_mib(2) > 512);
 
         let pod = |name: &str, limit: &str, ready: &str| {
             json!({
@@ -2135,6 +2137,18 @@ spec: {group: gateway.networking.k8s.io}
             .unwrap();
         assert!(setup < heartbeat && heartbeat < crs);
         assert!(console[heartbeat].contains("ctl:requestBodyAccess=Off"));
+        let mail = directives("mail");
+        let jmap = mail.iter().position(|d| d.contains("/jmap")).unwrap();
+        assert!(
+            jmap < mail
+                .iter()
+                .position(|d| d == "Include @owasp_crs/*.conf")
+                .unwrap()
+        );
+        assert!(
+            mail.iter()
+                .any(|d| d.contains("/dav/") && d.contains("911100"))
+        );
         let clusterlean = directives("clusterlean");
         assert_eq!(
             clusterlean[clusterlean.len() - 2],

@@ -23,7 +23,10 @@
 //! change), [`uc mail configure`](crate::mail::configure) too, and
 //! `mail/verify` tells when they don't. The mail name points at the edge, while
 //! Stalwart sends from the worker it runs on, which keeps the reverse DNS
-//! and SPF. A NetworkPolicy keeps the namespace to the Envoys.
+//! and SPF. A NetworkPolicy keeps the namespace to the Envoys. Web
+//! requests reach Stalwart from the Envoys themselves, so their networks
+//! are in its allowed list, or a scanner on the mail name gets the edge
+//! banned ([`proxy_bans`]); the edge's WAF is what stops scanners there.
 //!
 //! While k3s's Traefik still runs, the Envoys have no address, so the mail
 //! ports stay a ServiceLB `LoadBalancer` with `externalTrafficPolicy:
@@ -93,6 +96,18 @@ pub const ADMIN_SECRET: &str = "mail-admin";
 pub const TLS_SECRET: &str = "mail-tls";
 /// Stalwart's plain HTTP listener, which the edge talks to.
 pub const HTTP_PORT: u16 = 8080;
+/// What the edge's WAF (Coraza, see [`envoy_gateway`]) skips on the mail
+/// name, before the Core Rule Set. JMAP calls carry mail people write
+/// (code, shell lines, HTML), uploads carry attachments of any content
+/// type, and CalDAV and CardDAV use WebDAV's methods (`PROPFIND`, `PUT`,
+/// `REPORT`) with calendars and contacts in the body: the CRS would turn
+/// them down (941*, 932*, 920420, 911100). The URI and headers are still
+/// checked, and the user still signs in for each.
+pub const WAF_DIRECTIVES: &[&str] = &[
+    r#"SecRule REQUEST_FILENAME "@beginsWith /jmap" "id:10300,phase:1,pass,nolog,ctl:requestBodyAccess=Off,ctl:ruleRemoveById=920420""#,
+    r#"SecRule REQUEST_FILENAME "@beginsWith /dav/" "id:10301,phase:1,pass,nolog,ctl:requestBodyAccess=Off,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=920420""#,
+    r#"SecRule REQUEST_FILENAME "@rx ^/\.well-known/(caldav|carddav)" "id:10302,phase:1,pass,nolog,ctl:ruleRemoveById=911100""#,
+];
 /// The image runs as this user; the volume is made writable for it.
 const UID: u32 = 2000;
 /// The Service with the mail ports, and their Gateway on the edge.
@@ -153,9 +168,7 @@ server:
 /// Stalwart's `x:DnsResolver` that asks the [`RESOLVER`] sidecar, over UDP
 /// and TCP: DANE wants a name server it can reach over TCP.
 pub fn dns_resolver() -> Value {
-    let server = |protocol: &str| {
-        json!({"address": "127.0.0.1", "port": RESOLVER_PORT, "protocol": protocol})
-    };
+    let server = |protocol: &str| json!({"address": "127.0.0.1", "port": RESOLVER_PORT, "protocol": protocol});
     // Stalwart's lists are maps keyed by their index.
     json!({"@type": "Custom", "servers": {"0": server("udp"), "1": server("tcp")}})
 }
@@ -464,6 +477,107 @@ pub fn listener_networks(listener: &Value) -> Vec<String> {
     nets
 }
 
+/// What keeps Stalwart's auto-ban from shutting the edge out: the Envoys'
+/// networks `want` that aren't in its allowed list (`x:AllowedIp`), and
+/// the bans (`x:BlockedIp`, as id and address) on an address in them.
+///
+/// Web requests reach Stalwart from the Envoy that passed them on, so a
+/// scanner probing the mail name through the edge gets that Envoy banned
+/// for `portScanning`, and with it every web request to the mail name
+/// (webmail, JMAP), until the ban is lifted. The mail ports aren't hit:
+/// their PROXY protocol carries the client's own address.
+pub fn proxy_bans(
+    want: &[String],
+    allowed: &[Value],
+    blocked: &[Value],
+) -> (Vec<String>, Vec<(String, String)>) {
+    let missing = want
+        .iter()
+        .filter(|n| !allowed.iter().any(|a| a["address"] == n.as_str()))
+        .cloned()
+        .collect();
+    let banned = blocked
+        .iter()
+        .filter_map(|b| {
+            let address = b["address"].as_str()?;
+            let ip: IpAddr = address.parse().ok()?;
+            want.iter().any(|n| in_network(ip, n)).then(|| {
+                (
+                    b["id"].as_str().unwrap_or_default().to_string(),
+                    address.to_string(),
+                )
+            })
+        })
+        .collect();
+    (missing, banned)
+}
+
+/// Whether `ip` is in `cidr` (`10.42.5.0/24`, or one address).
+fn in_network(ip: IpAddr, cidr: &str) -> bool {
+    let Some((net, len)) = cidr.split_once('/') else {
+        return cidr.parse::<IpAddr>().is_ok_and(|n| n == ip);
+    };
+    let (Ok(net), Ok(len)) = (net.parse::<IpAddr>(), len.parse::<u32>()) else {
+        return false;
+    };
+    match (ip, net) {
+        (IpAddr::V4(a), IpAddr::V4(n)) if len <= 32 => {
+            let mask = u32::MAX.checked_shl(32 - len).unwrap_or(0);
+            u32::from(a) & mask == u32::from(n) & mask
+        }
+        (IpAddr::V6(a), IpAddr::V6(n)) if len <= 128 => {
+            let mask = u128::MAX.checked_shl(128 - len).unwrap_or(0);
+            u128::from(a) & mask == u128::from(n) & mask
+        }
+        _ => false,
+    }
+}
+
+/// Puts the Envoys' networks `want` in Stalwart's allowed list and lifts
+/// its bans on them ([`proxy_bans`]). Whether it changed anything.
+async fn allow_proxies(ctx: &Ctx, stalwart: &Stalwart, want: &[String]) -> Result<bool> {
+    let allowed = stalwart.get("x:AllowedIp").await?;
+    let blocked = stalwart.get("x:BlockedIp").await?;
+    let (missing, banned) = proxy_bans(want, &allowed, &blocked);
+    if missing.is_empty() && banned.is_empty() {
+        return Ok(false);
+    }
+    if !missing.is_empty() {
+        ctx.log(&format!(
+            "Stalwart never bans the Envoys' networks {}",
+            missing.join(", ")
+        ));
+    }
+    if !banned.is_empty() {
+        ctx.log(&format!(
+            "Stalwart lifts its bans on the Envoys at {}",
+            banned
+                .iter()
+                .map(|(_, a)| a.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if ctx.check() {
+        return Ok(true);
+    }
+    for network in &missing {
+        stalwart
+            .create("x:AllowedIp", json!({"address": network}))
+            .await?;
+    }
+    for (id, _) in &banned {
+        stalwart.destroy("x:BlockedIp", id).await?;
+    }
+    // Stalwart keeps both lists in memory until told to read them again.
+    for action in ["ReloadSettings", "ReloadBlockedIps"] {
+        stalwart
+            .create("x:Action", json!({"@type": action}))
+            .await?;
+    }
+    Ok(true)
+}
+
 /// The mail port a Stalwart listener binds, if it binds one.
 pub fn mail_port(listener: &Value) -> Option<u16> {
     let binds = listener["bind"].as_object()?;
@@ -751,7 +865,8 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
 }
 
 /// Has Stalwart's mail listeners take the Envoys' PROXY protocol
-/// ([`proxy_networks`]), and restarts it for them. It runs after the mail
+/// ([`proxy_networks`]), and restarts it for them, and keeps its auto-ban
+/// off the Envoys ([`proxy_bans`]). It runs after the mail
 /// ports moved to the edge, not before: until then ServiceLB may hand
 /// Stalwart connections from those very networks without the header.
 /// Moving them while Stalwart can't be asked fails the run, since mail
@@ -796,6 +911,7 @@ async fn trust_proxies(ctx: &Ctx, cluster: &Cluster, moved: bool) -> Result<Outc
             return Ok(Outcome::Ok);
         }
     };
+    let allowed = allow_proxies(ctx, &stalwart, &want).await?;
     let trusted: serde_json::Map<String, Value> =
         want.iter().map(|n| (n.clone(), json!(true))).collect();
     let wrong: Vec<(&str, u16)> = listeners
@@ -806,7 +922,11 @@ async fn trust_proxies(ctx: &Ctx, cluster: &Cluster, moved: bool) -> Result<Outc
         })
         .collect();
     if wrong.is_empty() {
-        return Ok(Outcome::Ok);
+        return Ok(if allowed {
+            Outcome::Changed
+        } else {
+            Outcome::Ok
+        });
     }
     ctx.log(&format!(
         "Stalwart's listeners on {} take the PROXY protocol from {}",
@@ -1080,12 +1200,17 @@ async fn resolver_used(ctx: &Ctx, cluster: &Cluster) {
 /// header as the client's first words, and the connection fails.
 async fn proxy_trusted(ctx: &Ctx, cluster: &Cluster) -> Vec<String> {
     let want = proxy_networks(cluster);
-    let listeners = match Stalwart::admin(&cluster.context).await {
-        Ok(stalwart) => stalwart.get("x:NetworkListener").await,
-        Err(err) => Err(err),
-    };
-    let listeners = match listeners {
-        Ok(l) => l,
+    let asked = async {
+        let stalwart = Stalwart::admin(&cluster.context).await?;
+        anyhow::Ok((
+            stalwart.get("x:NetworkListener").await?,
+            stalwart.get("x:AllowedIp").await?,
+            stalwart.get("x:BlockedIp").await?,
+        ))
+    }
+    .await;
+    let (listeners, allowed, blocked) = match asked {
+        Ok(found) => found,
         Err(err) => {
             ctx.note(&format!(
                 "can't ask Stalwart whether its mail listeners take the Envoys' PROXY \
@@ -1101,19 +1226,39 @@ async fn proxy_trusted(ctx: &Ctx, cluster: &Cluster) -> Vec<String> {
             (listener_networks(l) != want).then(|| port.to_string())
         })
         .collect();
+    let mut problems = Vec::new();
     if wrong.is_empty() {
         ctx.log(&format!(
             "Stalwart takes the PROXY protocol from {}",
             want.join(", ")
         ));
-        return Vec::new();
+    } else {
+        problems.push(format!(
+            "Stalwart's listeners on {} don't take the PROXY protocol from the Envoys ({}), \
+             so mail through the edge fails there: run `uc mail configure`",
+            wrong.join(", "),
+            want.join(", ")
+        ));
     }
-    vec![format!(
-        "Stalwart's listeners on {} don't take the PROXY protocol from the Envoys ({}), so \
-         mail through the edge fails there: run `uc mail configure`",
-        wrong.join(", "),
-        want.join(", ")
-    )]
+    let (missing, banned) = proxy_bans(&want, &allowed, &blocked);
+    if !banned.is_empty() {
+        problems.push(format!(
+            "Stalwart has banned the Envoys at {}, so the mail name's web pages fail: run \
+             `uc kube sync -t mail`",
+            banned
+                .iter()
+                .map(|(_, a)| a.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    } else if !missing.is_empty() {
+        ctx.note(&format!(
+            "Stalwart may ban the Envoys' networks {} (scanners through the edge look like \
+             them): `uc kube sync -t mail` allows them",
+            missing.join(", ")
+        ));
+    }
+    problems
 }
 
 #[cfg(test)]
@@ -1302,6 +1447,28 @@ mod tests {
     }
 
     #[test]
+    fn stalwart_never_bans_the_envoys() {
+        let want = ["10.42.5.0/24".to_string(), "10.42.8.0/24".to_string()];
+        let allowed = [json!({"id": "a", "address": "10.42.5.0/24"})];
+        let blocked = [
+            json!({"id": "b1", "address": "10.42.8.7", "reason": "portScanning"}),
+            json!({"id": "b2", "address": "45.148.10.62", "reason": "portScanning"}),
+            json!({"id": "b3", "address": "10.42.3.12", "reason": "portScanning"}),
+        ];
+        let (missing, banned) = proxy_bans(&want, &allowed, &blocked);
+        assert_eq!(missing, ["10.42.8.0/24"]);
+        assert_eq!(banned, [("b1".to_string(), "10.42.8.7".to_string())]);
+
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert!(in_network(ip("10.42.5.255"), "10.42.5.0/24"));
+        assert!(!in_network(ip("10.42.6.0"), "10.42.5.0/24"));
+        assert!(in_network(ip("1.2.3.4"), "0.0.0.0/0"));
+        assert!(in_network(ip("10.42.5.1"), "10.42.5.1"));
+        assert!(in_network(ip("fd00::1"), "fd00::/64"));
+        assert!(!in_network(ip("fd00::1"), "10.42.5.0/24"));
+    }
+
+    #[test]
     fn serves_the_admin_on_the_host() {
         let m = settings().manifest("10Gi", None);
         let gateway = item(&m, "Gateway");
@@ -1362,7 +1529,9 @@ mod tests {
         let spec = &deployment["spec"]["template"]["spec"];
         let sidecar = &spec["initContainers"][0];
         assert_eq!(sidecar["restartPolicy"], "Always");
-        let probe = sidecar["startupProbe"]["exec"]["command"].as_array().unwrap();
+        let probe = sidecar["startupProbe"]["exec"]["command"]
+            .as_array()
+            .unwrap();
         assert!(probe.contains(&json!(RESOLVER_PORT.to_string())));
         assert!(
             spec["volumes"]
@@ -1392,11 +1561,19 @@ mod tests {
         let servers = dns_resolver()["servers"].clone();
         let as_list = json!({"@type": "Custom", "servers": [servers["0"], servers["1"]]});
         assert!(uses_resolver(&as_list));
-        assert!(!uses_resolver(&json!({"@type": "System", "id": "singleton"})));
+        assert!(!uses_resolver(
+            &json!({"@type": "System", "id": "singleton"})
+        ));
         assert!(!uses_resolver(&json!({"@type": "Custom", "servers": [
             {"address": "8.8.8.8", "port": 53, "protocol": "udp"}
         ]})));
         // DANE needs one it reaches over TCP.
-        assert!(servers.as_object().unwrap().values().any(|s| s["protocol"] == "tcp"));
+        assert!(
+            servers
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|s| s["protocol"] == "tcp")
+        );
     }
 }
