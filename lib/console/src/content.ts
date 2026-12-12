@@ -67,7 +67,7 @@ export const STORY = {
       "keep and change. No lock-in, no per-server fees.",
   },
   problem: {
-    title: "Today, AI builds it. Someone else owns it.",
+    title: "AI builds it, Yes! But you lose it!",
     body:
       "Every AI builder keeps what it makes for you on its own cloud. They don't " +
       "even need to flip a switch to send you back past the stone age. Keeping " +
