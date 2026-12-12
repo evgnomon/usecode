@@ -46,10 +46,28 @@
 //! Traefik ([`forget_traefik`]), moves the issuer over, and moves mail and
 //! DNS from their own `LoadBalancer`s onto the edge ([`release_lb`]).
 //!
+//! Every HTTPS Gateway in the class, a role's or not, runs behind
+//! [Coraza](https://coraza.io), a web application firewall with the OWASP
+//! Core Rule Set, as a Wasm filter in the Envoys themselves
+//! ([coraza-proxy-wasm](https://github.com/corazawaf/coraza-proxy-wasm)).
+//! No third party ends TLS or sees the traffic. Each Gateway gets an
+//! `EnvoyExtensionPolicy` with the module pinned by digest and
+//! `failOpen: false`, so a module that won't load means a 5xx, never
+//! traffic that skipped the WAF. The controller fetches the module and
+//! hands it to the Envoys, so the ingress nodes still need no way out:
+//! from a copy the role keeps in `registry_host` when the cluster has a
+//! registry, pulled with its login through a ReferenceGrant, else from
+//! ghcr.io. Floods are not Coraza's; nor is traffic whose TLS ends in the
+//! app (the registry, mail, Forgejo SSH).
+//!
 //! Variables (`-e` or the user config):
 //!
 //! * `envoy_gateway_version`: the chart version (default: the one this role
 //!   was written against).
+//! * `envoy_gateway_waf`: `off`, `detect` (log what the rules would block)
+//!   or `block` (default: `detect`).
+//! * `envoy_gateway_waf_sites`: a Gateway's own mode, by its name or
+//!   `namespace/name`, e.g. `{forgejo: detect, rustfs: off}`.
 
 use crate::configure::ctx::Ctx;
 use crate::configure::engine::{Outcome, Plan, Task};
@@ -58,11 +76,13 @@ use crate::configure::vars::Vars;
 use crate::kube::cluster::{
     CONTROL_PLANE, Cluster, TRAEFIK_CLASS, ZONE_INGRESS, ZONE_LABEL, ZONE_TAINT_KEY,
 };
+use crate::kube::oci::{self, Repo};
+use crate::kube::roles::console::{registry_auth, registry_login};
 use crate::kube::{apply, files_dir, get_json, helm, kubectl, var};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -99,6 +119,70 @@ const CRITICAL_ADDONS: &str = "CriticalAddonsOnly";
 const API_AUDIENCES: [&str; 2] = ["https://kubernetes.default.svc.cluster.local", "k3s"];
 /// The task the roles' Gateways wait for: the class and the edge exist.
 pub const READY: &str = "envoy_gateway/edge";
+/// The roles whose Gateways the WAF waits for, so a Gateway made in this
+/// run gets its policy in this run too.
+const SITE_ROLES: [&str; 4] = ["forgejo/*", "rustfs/*", "console/*", "mail/*"];
+/// Where coraza-proxy-wasm is published, and its repository.
+const CORAZA_SOURCE: &str = "ghcr.io";
+const CORAZA_REPO: &str = "corazawaf/coraza-proxy-wasm";
+/// The release pinned: Coraza 3.3.3 with CRS 4.14.0.
+const CORAZA_VERSION: &str = "0.6.0";
+/// Its image manifest (`linux/amd64`; the module itself runs anywhere).
+/// Envoy Gateway refuses an image with any other digest.
+const CORAZA_DIGEST: &str = "65d6009b9da2e8965e592a08b74a86725435fc01aa39c756dce0bd5ea64b3f4e";
+/// The label on every WAF policy the role made.
+const WAF_LABEL: &str = "usecode.dev/waf";
+/// The registry's login the controller pulls the module with, and the
+/// ReferenceGrant that lets the policies name it.
+const WAF_PULL: &str = "waf-pull";
+/// How much of a request body Envoy may hold for Coraza: more than the
+/// 128KiB `SecRequestBodyLimit` of its recommended settings, plus a chunk.
+const WAF_BUFFER: &str = "1Mi";
+
+/// How the WAF treats a Gateway's requests.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Waf {
+    /// No policy.
+    Off,
+    /// The rules run and log, and let everything through.
+    #[default]
+    Detect,
+    /// A request the rules match gets 403.
+    Block,
+}
+
+impl Waf {
+    /// `off`, `detect` or `block`; YAML 1.1's `off` (false) too.
+    fn parse(value: &Value) -> Result<Waf> {
+        match value {
+            Value::Bool(false) => Ok(Waf::Off),
+            Value::String(s) => match s.trim().to_lowercase().as_str() {
+                "off" | "false" => Ok(Waf::Off),
+                "detect" => Ok(Waf::Detect),
+                "block" => Ok(Waf::Block),
+                other => bail!("{other:?} is not off, detect or block"),
+            },
+            other => bail!("{other} is not off, detect or block"),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Waf::Off => "off",
+            Waf::Detect => "detect",
+            Waf::Block => "block",
+        }
+    }
+
+    /// Coraza's `SecRuleEngine` for it.
+    fn engine(self) -> &'static str {
+        match self {
+            Waf::Off => "Off",
+            Waf::Detect => "DetectionOnly",
+            Waf::Block => "On",
+        }
+    }
+}
 
 /// What the user decided, from the variables, and what the cluster is.
 #[derive(Debug, Clone, Default)]
@@ -108,10 +192,33 @@ pub struct Settings {
     pub ingress_nodes: Vec<String>,
     /// k3s's Traefik still runs.
     pub traefik: bool,
+    /// The WAF's mode for every HTTPS Gateway.
+    pub waf: Waf,
+    /// Gateways with a mode of their own, by `namespace/name` or name.
+    pub waf_sites: BTreeMap<String, Waf>,
+    /// `registry_host`, which keeps the copy of the module the controller
+    /// pulls, when the cluster has a registry.
+    pub registry: Option<String>,
 }
 
 impl Settings {
     pub fn load(vars: &Vars, cluster: &Cluster) -> Result<Settings> {
+        let waf = match var::<Value>(vars, "envoy_gateway_waf")? {
+            Some(v) => Waf::parse(&v).context("envoy_gateway_waf")?,
+            None => Waf::default(),
+        };
+        let waf_sites = var::<BTreeMap<String, Value>>(vars, "envoy_gateway_waf_sites")?
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(site, v)| {
+                let mode =
+                    Waf::parse(&v).with_context(|| format!("envoy_gateway_waf_sites.{site}"))?;
+                Ok((site, mode))
+            })
+            .collect::<Result<_>>()?;
+        let registry = var::<String>(vars, "registry_host")?
+            .map(|n| n.trim().trim_end_matches('.').to_lowercase())
+            .filter(|n| !n.is_empty());
         Ok(Settings {
             version: var(vars, "envoy_gateway_version")?.unwrap_or_else(|| CHART_VERSION.into()),
             ingress_nodes: cluster
@@ -120,11 +227,96 @@ impl Settings {
                 .map(|n| n.name.clone())
                 .collect(),
             traefik: cluster.traefik(),
+            waf,
+            waf_sites,
+            registry,
         })
     }
 
     fn zoned(&self) -> bool {
         !self.ingress_nodes.is_empty()
+    }
+
+    /// The mode for the Gateway `namespace/name`.
+    pub fn waf_for(&self, namespace: &str, name: &str) -> Waf {
+        self.waf_sites
+            .get(&format!("{namespace}/{name}"))
+            .or_else(|| self.waf_sites.get(name))
+            .copied()
+            .unwrap_or(self.waf)
+    }
+
+    /// Whether any Gateway can have the WAF on.
+    fn waf_used(&self) -> bool {
+        self.waf != Waf::Off || self.waf_sites.values().any(|m| *m != Waf::Off)
+    }
+
+    /// The module's image, by digest.
+    pub fn waf_image(&self) -> String {
+        let host = self.registry.as_deref().unwrap_or(CORAZA_SOURCE);
+        format!("{host}/{CORAZA_REPO}@sha256:{CORAZA_DIGEST}")
+    }
+
+    /// The `EnvoyExtensionPolicy` that puts Coraza on the Gateway
+    /// `namespace/gateway`, or none when its mode is `off`.
+    pub fn waf_policy(&self, namespace: &str, gateway: &str) -> Option<Value> {
+        let mode = self.waf_for(namespace, gateway);
+        if mode == Waf::Off {
+            return None;
+        }
+        let mut image = json!({"url": self.waf_image(), "sha256": CORAZA_DIGEST});
+        if self.registry.is_some() {
+            image["pullSecretRef"] =
+                json!({"kind": "Secret", "name": WAF_PULL, "namespace": NAMESPACE});
+        }
+        Some(json!({
+            "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+            "kind": "EnvoyExtensionPolicy",
+            "metadata": {
+                "name": waf_policy_name(gateway),
+                "namespace": namespace,
+                "labels": {WAF_LABEL: mode.name()},
+            },
+            "spec": {
+                "targetRefs": [{
+                    "group": "gateway.networking.k8s.io",
+                    "kind": "Gateway",
+                    "name": gateway,
+                }],
+                "wasm": [{
+                    "name": "coraza",
+                    "code": {"type": "Image", "image": image},
+                    "config": {
+                        "directives_map": {"default": waf_directives(mode)},
+                        "default_directives": "default",
+                    },
+                    // A module that won't load means a 5xx, not traffic
+                    // that skipped the WAF.
+                    "failOpen": false,
+                }],
+            },
+        }))
+    }
+
+    /// The ReferenceGrant that lets the policies in `namespaces` pull with
+    /// the registry's login in envoy-gateway-system, when there's a registry.
+    fn waf_grant(&self, namespaces: &BTreeSet<&str>) -> Option<Value> {
+        self.registry.as_ref()?;
+        if namespaces.is_empty() {
+            return None;
+        }
+        let from: Vec<Value> = namespaces
+            .iter()
+            .map(|ns| {
+                json!({"group": "gateway.envoyproxy.io", "kind": "EnvoyExtensionPolicy", "namespace": ns})
+            })
+            .collect();
+        Some(json!({
+            "apiVersion": "gateway.networking.k8s.io/v1beta1",
+            "kind": "ReferenceGrant",
+            "metadata": {"name": WAF_PULL, "namespace": NAMESPACE},
+            "spec": {"from": from, "to": [{"group": "", "kind": "Secret", "name": WAF_PULL}]},
+        }))
     }
 
     /// The chart values: the controller on the controllers.
@@ -257,6 +449,76 @@ fn namespace() -> Value {
     })
 }
 
+/// The WAF policy's name for a Gateway.
+fn waf_policy_name(gateway: &str) -> String {
+    format!("waf-{gateway}")
+}
+
+/// Coraza's directives: the recommended settings (which alone only
+/// detect), the mode, then the Core Rule Set.
+fn waf_directives(mode: Waf) -> Vec<String> {
+    vec![
+        "Include @recommended-conf".into(),
+        format!("SecRuleEngine {}", mode.engine()),
+        // The recommended settings hold back up to 512KiB of every HTML or
+        // text response to read it, more than Envoy buffers (32KiB), which
+        // breaks big pages; and a rule on the response can't block once
+        // the headers are on their way anyway.
+        "SecResponseBodyAccess Off".into(),
+        "Include @crs-setup-conf".into(),
+        "Include @owasp_crs/*.conf".into(),
+    ]
+}
+
+/// The `BackendTrafficPolicy` that lets Envoy hold as much of a request
+/// body as Coraza reads (the first 128KiB) on the WAF's Gateways: past
+/// its own 32KiB, Envoy turns the request down with 413. `LimitOnly`
+/// raises the limit and buffers nothing itself, so uploads still stream.
+fn waf_buffer(namespace: &str, gateway: &str) -> Value {
+    json!({
+        "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+        "kind": "BackendTrafficPolicy",
+        "metadata": {
+            "name": waf_policy_name(gateway),
+            "namespace": namespace,
+            "labels": {WAF_LABEL: "buffer"},
+        },
+        "spec": {
+            "targetRefs": [{
+                "group": "gateway.networking.k8s.io",
+                "kind": "Gateway",
+                "name": gateway,
+            }],
+            "requestBuffer": {"limit": WAF_BUFFER, "mode": "LimitOnly"},
+        },
+    })
+}
+
+/// The HTTPS Gateways of the class in a `GatewayList`, as
+/// (namespace, name): the ones the WAF covers.
+fn https_gateways(list: &Value) -> Vec<(String, String)> {
+    list["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|g| g["spec"]["gatewayClassName"] == CLASS)
+        .filter(|g| {
+            g["spec"]["listeners"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|l| l["protocol"] == "HTTPS")
+        })
+        .filter_map(|g| {
+            let meta = &g["metadata"];
+            Some((
+                meta["namespace"].as_str()?.to_string(),
+                meta["name"].as_str()?.to_string(),
+            ))
+        })
+        .collect()
+}
+
 pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()> {
     let settings = Arc::new(Settings::load(vars, cluster)?);
     let values_file = files_dir(vars, cluster).join("envoy-gateway-values.yaml");
@@ -362,7 +624,144 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
         .after([READY])
         .run(move |ctx| async move { verify(&ctx, &c, &s).await }),
     );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "envoy_gateway/waf_image",
+            "Keep a copy of the Coraza module in the cluster's registry",
+        )
+        .tags(&["envoy_gateway", "edge", "waf"])
+        .after(["registry/*"])
+        .when(
+            settings.registry.is_some(),
+            "no registry_host: the controller pulls the module from ghcr.io",
+        )
+        .when(settings.waf_used(), "envoy_gateway_waf is off")
+        .run(move |ctx| async move { waf_image(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "envoy_gateway/waf",
+            "Put Coraza, the WAF, on every HTTPS Gateway",
+        )
+        .tags(&["envoy_gateway", "edge", "waf"])
+        .after([READY, "envoy_gateway/waf_image"])
+        .after(SITE_ROLES)
+        .run(move |ctx| async move { waf(&ctx, &c, &s).await }),
+    );
     Ok(())
+}
+
+/// Copies the pinned coraza-proxy-wasm into `registry_host`, unless it is
+/// there already.
+async fn waf_image(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let Some(registry) = &s.registry else {
+        return Ok(Outcome::Ok);
+    };
+    let digest = format!("sha256:{CORAZA_DIGEST}");
+    let Some(login) = registry_auth(cluster).await else {
+        if ctx.check() {
+            return Ok(Outcome::Changed);
+        }
+        bail!(
+            "the registry has no login yet: run `uc kube sync -t registry` first, \
+             or leave registry_host out to pull the module from {CORAZA_SOURCE}"
+        );
+    };
+    let mut to = Repo::new(registry, CORAZA_REPO, Some(login));
+    if to.has_manifest(&digest).await? {
+        return Ok(Outcome::Ok);
+    }
+    ctx.log(&format!(
+        "copying {CORAZA_SOURCE}/{CORAZA_REPO}:{CORAZA_VERSION} to {registry}"
+    ));
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let mut from = Repo::new(CORAZA_SOURCE, CORAZA_REPO, None);
+    oci::copy(&mut from, &mut to, &digest, CORAZA_VERSION).await?;
+    Ok(Outcome::Changed)
+}
+
+/// Puts a WAF policy on every HTTPS Gateway of the class whose mode isn't
+/// `off`, and takes the role's policies off the rest.
+async fn waf(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    // Under --check the CRDs may not be there to look at yet.
+    if ctx.check() && ctx.deps_changed() {
+        return Ok(Outcome::Changed);
+    }
+    let gateways = https_gateways(&get_json(ctx, cluster, &["get", "gateways", "-A"]).await?);
+    let mut policies = Vec::new();
+    let mut covered = Vec::new();
+    for (ns, name) in &gateways {
+        if let Some(policy) = s.waf_policy(ns, name) {
+            covered.push(format!("{ns}/{name} ({})", s.waf_for(ns, name).name()));
+            policies.push(policy);
+            policies.push(waf_buffer(ns, name));
+        }
+    }
+    let mut changed = false;
+
+    let namespaces: BTreeSet<&str> = policies
+        .iter()
+        .filter_map(|p| p["metadata"]["namespace"].as_str())
+        .collect();
+    let mut items = policies.clone();
+    if let Some(grant) = s.waf_grant(&namespaces) {
+        let registry = s.registry.as_deref().unwrap_or_default();
+        let login = registry_login(ctx, cluster, NAMESPACE, WAF_PULL, registry).await?;
+        changed |= matches!(login, Outcome::Changed);
+        items.push(grant);
+    }
+    if !items.is_empty() {
+        let list = json!({"apiVersion": "v1", "kind": "List", "items": items});
+        let applied = apply(ctx, cluster, &list.to_string()).await?;
+        changed |= matches!(applied, Outcome::Changed);
+    }
+
+    // The role's policies on Gateways that are gone or turned off.
+    let key = |p: &Value| {
+        let meta = &p["metadata"];
+        Some((
+            p["kind"].as_str()?.to_string(),
+            meta["namespace"].as_str()?.to_string(),
+            meta["name"].as_str()?.to_string(),
+        ))
+    };
+    let wanted: BTreeSet<_> = policies.iter().filter_map(key).collect();
+    for kind in ["envoyextensionpolicies", "backendtrafficpolicies"] {
+        let have = get_json(ctx, cluster, &["get", kind, "-A", "-l", WAF_LABEL]).await?;
+        for policy in have["items"].as_array().into_iter().flatten() {
+            let Some(found) = key(policy) else { continue };
+            if wanted.contains(&found) {
+                continue;
+            }
+            let (kind, ns, name) = found;
+            ctx.log(&format!("removing the WAF from {ns}: {kind}/{name}"));
+            changed = true;
+            if ctx.check() {
+                continue;
+            }
+            kubectl(ctx, cluster)
+                .args(["-n", &ns, "delete", &kind, &name, "--ignore-not-found"])
+                .output()
+                .await?;
+        }
+    }
+
+    if covered.is_empty() {
+        ctx.log("no HTTPS Gateway has the WAF on");
+    } else {
+        ctx.log(&format!(
+            "Coraza {CORAZA_VERSION} from {} on {}",
+            s.registry.as_deref().unwrap_or(CORAZA_SOURCE),
+            covered.join(", ")
+        ));
+    }
+    Ok(Outcome::changed(changed))
 }
 
 async fn report(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
@@ -1170,6 +1569,7 @@ mod tests {
                 vec![]
             },
             traefik,
+            ..Settings::default()
         }
     }
 
@@ -1353,5 +1753,147 @@ spec: {group: gateway.networking.k8s.io}
         assert_eq!(token_problems(&pod(true, ok)).len(), 1);
         assert_eq!(token_problems(&pod(false, API_AUDIENCES[0])).len(), 1);
         assert_eq!(token_problems(&pod(false, "")).len(), 1);
+    }
+
+    #[test]
+    fn the_waf_is_coraza_pinned_by_digest_and_never_skipped() {
+        let s = settings(false, false);
+        let p = s.waf_policy("forgejo", "forgejo").unwrap();
+        assert_eq!(p["metadata"]["name"], "waf-forgejo");
+        assert_eq!(p["metadata"]["namespace"], "forgejo");
+        assert_eq!(p["metadata"]["labels"][WAF_LABEL], "detect");
+        assert_eq!(
+            p["spec"]["targetRefs"][0],
+            json!({"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "forgejo"})
+        );
+        let wasm = &p["spec"]["wasm"][0];
+        assert_eq!(wasm["failOpen"], false);
+        let image = &wasm["code"]["image"];
+        assert_eq!(wasm["code"]["type"], "Image");
+        assert_eq!(
+            image["url"],
+            format!("ghcr.io/corazawaf/coraza-proxy-wasm@sha256:{CORAZA_DIGEST}")
+        );
+        assert_eq!(image["sha256"], CORAZA_DIGEST);
+        assert!(image.get("pullSecretRef").is_none());
+        assert_eq!(
+            wasm["config"]["directives_map"]["default"],
+            json!([
+                "Include @recommended-conf",
+                "SecRuleEngine DetectionOnly",
+                "SecResponseBodyAccess Off",
+                "Include @crs-setup-conf",
+                "Include @owasp_crs/*.conf",
+            ])
+        );
+        assert_eq!(wasm["config"]["default_directives"], "default");
+
+        let buffer = waf_buffer("forgejo", "forgejo");
+        assert_eq!(buffer["kind"], "BackendTrafficPolicy");
+        assert_eq!(buffer["spec"]["targetRefs"], p["spec"]["targetRefs"]);
+        assert_eq!(
+            buffer["spec"]["requestBuffer"],
+            json!({"limit": WAF_BUFFER, "mode": "LimitOnly"})
+        );
+        assert!(buffer["metadata"]["labels"].get(WAF_LABEL).is_some());
+    }
+
+    #[test]
+    fn a_site_can_have_a_mode_of_its_own() {
+        let mut s = settings(false, false);
+        s.waf = Waf::Block;
+        s.waf_sites = [
+            ("forgejo".to_string(), Waf::Detect),
+            ("rustfs".to_string(), Waf::Off),
+            ("console/api".to_string(), Waf::Off),
+            ("api".to_string(), Waf::Detect),
+        ]
+        .into();
+        let engine = |p: Option<Value>| {
+            p.unwrap()["spec"]["wasm"][0]["config"]["directives_map"]["default"][1].clone()
+        };
+        assert_eq!(
+            engine(s.waf_policy("console", "console")),
+            "SecRuleEngine On"
+        );
+        assert_eq!(
+            engine(s.waf_policy("forgejo", "forgejo")),
+            "SecRuleEngine DetectionOnly"
+        );
+        assert!(s.waf_policy("rustfs", "rustfs").is_none());
+        // namespace/name wins over the name alone.
+        assert!(s.waf_policy("console", "api").is_none());
+        assert_eq!(
+            engine(s.waf_policy("other", "api")),
+            "SecRuleEngine DetectionOnly"
+        );
+        assert!(s.waf_used());
+        s.waf = Waf::Off;
+        s.waf_sites.clear();
+        assert!(!s.waf_used());
+        assert!(s.waf_policy("console", "console").is_none());
+    }
+
+    #[test]
+    fn with_a_registry_the_module_comes_from_its_copy() {
+        let mut s = settings(false, false);
+        s.registry = Some("registry.example.com".into());
+        let p = s.waf_policy("rustfs", "rustfs").unwrap();
+        let image = &p["spec"]["wasm"][0]["code"]["image"];
+        assert_eq!(
+            image["url"],
+            format!("registry.example.com/corazawaf/coraza-proxy-wasm@sha256:{CORAZA_DIGEST}")
+        );
+        assert_eq!(
+            image["pullSecretRef"],
+            json!({"kind": "Secret", "name": WAF_PULL, "namespace": NAMESPACE})
+        );
+        let grant = s.waf_grant(&["console", "rustfs"].into()).unwrap();
+        assert_eq!(grant["metadata"]["namespace"], NAMESPACE);
+        assert_eq!(
+            grant["spec"]["from"][1],
+            json!({"group": "gateway.envoyproxy.io", "kind": "EnvoyExtensionPolicy", "namespace": "rustfs"})
+        );
+        assert_eq!(grant["spec"]["to"][0]["name"], WAF_PULL);
+        assert!(s.waf_grant(&BTreeSet::new()).is_none());
+        assert!(
+            settings(false, false)
+                .waf_grant(&["rustfs"].into())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_waf_covers_the_https_gateways_of_the_class() {
+        let list = json!({"items": [
+            {"metadata": {"namespace": "forgejo", "name": "forgejo"},
+             "spec": {"gatewayClassName": CLASS, "listeners": [{"protocol": "HTTPS"}]}},
+            {"metadata": {"namespace": NAMESPACE, "name": EDGE},
+             "spec": {"gatewayClassName": CLASS, "listeners": [{"protocol": "HTTP"}]}},
+            {"metadata": {"namespace": "dns", "name": "pdns"},
+             "spec": {"gatewayClassName": CLASS, "listeners": [{"protocol": "UDP"}, {"protocol": "TCP"}]}},
+            {"metadata": {"namespace": "other", "name": "web"},
+             "spec": {"gatewayClassName": "traefik", "listeners": [{"protocol": "HTTPS"}]}},
+            {"metadata": {"namespace": "default", "name": "nginx"},
+             "spec": {"gatewayClassName": CLASS, "listeners": [{"protocol": "HTTP"}, {"protocol": "HTTPS"}]}},
+        ]});
+        assert_eq!(
+            https_gateways(&list),
+            [
+                ("forgejo".to_string(), "forgejo".to_string()),
+                ("default".to_string(), "nginx".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_waf_mode_reads_off_detect_and_block() {
+        assert_eq!(Waf::parse(&json!("off")).unwrap(), Waf::Off);
+        assert_eq!(Waf::parse(&json!(false)).unwrap(), Waf::Off);
+        assert_eq!(Waf::parse(&json!("Detect")).unwrap(), Waf::Detect);
+        assert_eq!(Waf::parse(&json!("block")).unwrap(), Waf::Block);
+        assert!(Waf::parse(&json!("on")).is_err());
+        assert!(Waf::parse(&json!(true)).is_err());
+        assert_eq!(Waf::default(), Waf::Detect);
     }
 }

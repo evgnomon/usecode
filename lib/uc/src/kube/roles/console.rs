@@ -80,7 +80,7 @@ use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_K
 use crate::kube::roles::registry::{AUTH_SECRET, NAMESPACE as REGISTRY_NAMESPACE};
 use crate::kube::{apply, get_json, kubectl, restricted_container, restricted_pod, unset, var};
 use crate::password::{self, Charset};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -947,11 +947,34 @@ async fn pull_secret(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outco
     let Some(registry) = s.pull_registry() else {
         return Ok(Outcome::Ok);
     };
+    registry_login(ctx, cluster, NAMESPACE, PULL_SECRET, registry)
+        .await
+        .context("or set console_image to an image the cluster can pull without a login")
+}
+
+/// The registry's login (`registry/registry-auth`), when it has one yet.
+pub(super) async fn registry_auth(cluster: &Cluster) -> Option<(String, String)> {
     let field = |key: &'static str| secret_field(cluster, REGISTRY_NAMESPACE, AUTH_SECRET, key);
-    let (Some(user), Some(password)) = (field("username").await, field("password").await) else {
+    match (field("username").await, field("password").await) {
+        (Some(user), Some(password)) => Some((user, password)),
+        _ => None,
+    }
+}
+
+/// Copies the registry's login into `namespace`/`name`, as the
+/// `.dockerconfigjson` for pulling from `registry`. The secrets are read
+/// straight from kubectl so that what they hold is never logged.
+pub(super) async fn registry_login(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    namespace: &str,
+    name: &str,
+    registry: &str,
+) -> Result<Outcome> {
+    let Some((user, password)) = registry_auth(cluster).await else {
         bail!(
             "{REGISTRY_NAMESPACE}/{AUTH_SECRET} has no login yet: run `uc kube sync -t registry` \
-             first, or set console_image to an image the cluster can pull without one"
+             first"
         );
     };
     use base64::Engine;
@@ -959,7 +982,7 @@ async fn pull_secret(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outco
     let config =
         json!({"auths": {registry: {"username": user, "password": password, "auth": auth}}})
             .to_string();
-    let have = secret_field(cluster, NAMESPACE, PULL_SECRET, ".dockerconfigjson").await;
+    let have = secret_field(cluster, namespace, name, ".dockerconfigjson").await;
     if have.as_deref() == Some(config.as_str()) {
         return Ok(Outcome::Ok);
     }
@@ -970,7 +993,7 @@ async fn pull_secret(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outco
         "apiVersion": "v1",
         "kind": "Secret",
         "type": "kubernetes.io/dockerconfigjson",
-        "metadata": {"name": PULL_SECRET, "namespace": NAMESPACE},
+        "metadata": {"name": name, "namespace": namespace},
         "stringData": {".dockerconfigjson": config},
     });
     // `create` or `replace`, never `apply`, which would keep a copy of the
