@@ -4,6 +4,8 @@
 // The site's copy, as plain data, so the views stay about layout.
 
 export const REPO_URL = "https://github.com/evgnomon/usecode";
+/** The source's home, where it's worked on: the hero's "Modify the code" goes here. */
+export const FORGE_URL = "https://git.usecode.dev/usecode/usecode";
 export const CONTACT = "mailto:hg@evgnomon.org";
 
 // What the hosted plan costs; the Stripe price behind it is STRIPE_PRICE_ID.

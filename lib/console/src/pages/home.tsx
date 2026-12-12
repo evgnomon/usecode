@@ -25,7 +25,7 @@ import {
   TurnSketch,
   WorkSketch,
 } from "@/components/sketches";
-import { FAQS, STORY } from "@/content";
+import { FAQS, FORGE_URL, STORY } from "@/content";
 import { useMe } from "@/lib/api";
 import { Link } from "@/lib/router";
 import { cn } from "@/lib/utils";
@@ -123,6 +123,9 @@ function Hero() {
             See pricing
             <KeyLegend k="p" />
           </Link>
+        </Button>
+        <Button asChild variant="outline">
+          <a href={FORGE_URL}>Modify the code</a>
         </Button>
       </div>
     </Screen>
