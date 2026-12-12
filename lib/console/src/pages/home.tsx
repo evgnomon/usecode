@@ -61,7 +61,7 @@ function useReveal<T extends HTMLElement>() {
 function Screen({ head, children, visual }: { head: ReactNode; children?: ReactNode; visual?: ReactNode }) {
   const ref = useReveal<HTMLElement>();
   return (
-    <section ref={ref} className="flex items-center py-16 md:min-h-[calc(100svh-2.25rem)] md:py-20">
+    <section ref={ref} data-screen className="flex items-center py-16 md:min-h-[calc(100svh-2.25rem)] md:py-20">
       <div className={cn("wrap grid items-center gap-10 md:gap-16", visual && "md:grid-cols-2")}>
         <div>
           {head}

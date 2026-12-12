@@ -239,6 +239,19 @@
   }
 }
 
+/* Where the screens are a screen tall (md and up), the page settles onto the
+   nearest one when a scroll stops close to it, under the sticky top bar (h-9).
+   Proximity, not mandatory: it never stops a scroll or traps you in one. */
+@media (min-width: 48rem) {
+  html:has([data-screen]) {
+    scroll-snap-type: y proximity;
+    scroll-padding-top: 2.25rem;
+  }
+  [data-screen] {
+    scroll-snap-align: start;
+  }
+}
+
 /* Reduced motion keeps the words and drops the movement. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
