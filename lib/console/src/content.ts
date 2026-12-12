@@ -77,7 +77,8 @@ export const STORY = {
     title: "What if it ran on yours?",
     body:
       "Same experience: you talk, it gets built and goes live. But it lives on " +
-      "machines you control.",
+      "machines you control, in a code base you own, with tools that are freely " +
+      "modifiable. No single point of failure.",
   },
   machines: {
     title: "Any machine. Yours.",
