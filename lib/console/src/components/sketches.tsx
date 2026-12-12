@@ -529,7 +529,7 @@ export const AgentSketch = () => (
   </Sketch>
 );
 
-/** Move anytime: the page leaves one server for another, unlocked, and nothing to pay per server. */
+/** Move anytime: the page leaves one server for another, unlocked, and no license fee for any of them. */
 export const FreedomSketch = () => (
   <Sketch id="sk-freedom">
     <Ground y={252} />

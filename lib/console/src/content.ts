@@ -64,7 +64,7 @@ export const STORY = {
     owned: "The rest is yours.",
     sub:
       "The code, the servers it runs on and the harness that built it: all yours to " +
-      "keep and change. No lock-in, no per-server fees.",
+      "keep and change. No lock-in, no license fees.",
   },
   problem: {
     title: "AI builds it, Sure! But you lose it without protection!",
@@ -101,10 +101,11 @@ export const STORY = {
       "handles everything. You own everything.",
   },
   freedom: {
-    title: "Move anytime. Pay nothing per server.",
+    title: "Move anytime. No license fees, however many servers.",
     body:
       "Switch clouds, add machines, bring your own harness. Nothing is rebuilt, " +
-      "and nothing locks you in.",
+      "and nothing locks you in. The machines are yours to buy or rent; the " +
+      "software on them is free under HGL.",
   },
   start: {
     title: "No servers? We'll help you get one.",
