@@ -87,7 +87,7 @@ export const STORY = {
       "however you like, and they all join one private network.",
   },
   work: {
-    title: "You own the servers. We do the work.",
+    title: "You own the servers and the code. We do the work.",
     body:
       "We help you connect them, then set up deploys, databases, DNS, mail, " +
       "secrets and monitoring on every one. No DevOps required. The end goal: " +
