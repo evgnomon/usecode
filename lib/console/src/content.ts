@@ -76,9 +76,6 @@ export const STORY = {
     body:
       "Same experience: you talk, it gets built and goes live. But it lives on " +
       "machines you control.",
-    prompt: "I need a booking page for my studio",
-    lines: ["building…", "deployed"],
-    live: "studio.yourdomain.com",
   },
   machines: {
     title: "Any machine. Yours.",

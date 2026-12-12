@@ -2,23 +2,33 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 // The landing page, a scroll-through presentation: one screen per idea, each
-// adding one thing. The machine is the hero: an outlined box, your server,
-// that keeps coming back, and later more of them on one network. The one
-// accent colour (primary) is only for what's yours: your machines' names,
-// your live URL and "On servers you own."
+// adding one thing. Beside the words, a hand-drawn sketch shows the same idea
+// without any (src/components/sketches.tsx), all of them one story: your
+// studio's booking page, on a server of yours. The one accent colour
+// (primary) is only for what's yours: your machines, your page's booked
+// slots and "On servers you own."
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { KeyLegend } from "@/components/kbd";
 import { Section } from "@/components/layout";
+import {
+  AgentSketch,
+  CloseSketch,
+  DELAY,
+  FreedomSketch,
+  HeroSketch,
+  MachinesSketch,
+  ProblemSketch,
+  StartSketch,
+  TurnSketch,
+  WorkSketch,
+} from "@/components/sketches";
 import { FAQS, STORY } from "@/content";
 import { useMe } from "@/lib/api";
 import { Link } from "@/lib/router";
 import { cn } from "@/lib/utils";
-
-/** The stagger of a screen's new parts, in order; whole classes, so Tailwind sees them. */
-const DELAY = ["delay-0", "delay-200", "delay-400", "delay-600", "delay-800", "delay-1000", "delay-1200"];
 
 /**
  * Marks a screen pending until it scrolls into view, so its .reveal parts
@@ -71,61 +81,11 @@ const Body = ({ children }: { children: ReactNode }) => (
   <p className="mt-5 max-w-[46ch] text-base text-muted-foreground sm:text-lg">{children}</p>
 );
 
-/**
- * A machine: an outlined box with its name on the top edge, in the accent
- * when it's yours. `dashed` for one that's on its way, or on its way out.
- */
-function Machine({
-  name,
-  mine = true,
-  dashed = false,
-  className,
-  children,
-}: {
-  name: string;
-  mine?: boolean;
-  dashed?: boolean;
-  className?: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div
-      className={cn(
-        "relative border border-border-strong bg-background px-4 pt-5 pb-4 font-mono text-xs leading-relaxed sm:text-[13px]",
-        dashed && "border-dashed",
-        className,
-      )}
-    >
-      <span aria-hidden="true" className={cn("absolute -top-2.5 left-3 bg-background px-1.5", mine ? "text-primary" : "text-muted-foreground")}>
-        {name}
-      </span>
-      {children}
-    </div>
-  );
-}
-
-/** Where a screen's machines go: under the words on phones, beside them on wider screens. */
-const Stage = ({ hidden = true, className, children }: { hidden?: boolean; className?: string; children: ReactNode }) => (
-  <div aria-hidden={hidden || undefined} className={cn("w-full max-w-md md:justify-self-end", className)}>
+/** Where a screen's sketch goes: under the words on phones, beside them on wider screens. The words carry the meaning, so it's hidden from screen readers. */
+const Stage = ({ children }: { children: ReactNode }) => (
+  <div aria-hidden="true" className="w-full max-w-md md:justify-self-end">
     {children}
   </div>
-);
-
-/** A shell prompt with the cursor waiting, still. */
-const Prompt = () => (
-  <p className="text-muted-foreground">
-    $ <span className="inline-block w-[1ch] translate-y-[2px] bg-muted-foreground/60">&nbsp;</span>
-  </p>
-);
-
-/** One line of work in a machine, coming in at its turn. */
-const Line = ({ at, className, children }: { at: number; className?: string; children: ReactNode }) => (
-  <p className={cn("reveal", DELAY[at], className)}>{children}</p>
-);
-
-/** A thin line between machines: across beside each other, down when stacked. */
-const Wire = ({ at, down = false, className }: { at: number; down?: boolean; className?: string }) => (
-  <span className={cn("reveal block bg-border-strong", DELAY[at], down ? "mx-auto h-6 w-px" : "h-px w-full self-center", className)} />
 );
 
 function Cta() {
@@ -151,9 +111,7 @@ function Hero() {
       }
       visual={
         <Stage>
-          <Machine name="you@your-server" className="min-h-56">
-            <Prompt />
-          </Machine>
+          <HeroSketch />
         </Stage>
       }
     >
@@ -171,209 +129,11 @@ function Hero() {
   );
 }
 
-function Problem() {
-  const rows: [string, string][] = [
-    ["prices", "theirs"],
-    ["rules", "theirs"],
-    ["off switch", "theirs"],
-  ];
+/** A screen of the story: its title, its words and its sketch. */
+function Slide({ story, sketch }: { story: { title: string; body: string }; sketch: ReactNode }) {
   return (
-    <Screen
-      head={<H2>{STORY.problem.title}</H2>}
-      visual={
-        <Stage>
-          <Machine name="them@their-cloud" mine={false} className="grid grid-cols-[auto_1fr] gap-x-8 gap-y-1 text-muted-foreground">
-            <span>your-app</span>
-            <span>running</span>
-            {rows.map(([what, whose], i) => (
-              <Line key={what} at={i + 1} className="col-span-2 grid grid-cols-subgrid">
-                <span>{what}</span>
-                <span className="text-foreground">{whose}</span>
-              </Line>
-            ))}
-          </Machine>
-        </Stage>
-      }
-    >
-      <Body>{STORY.problem.body}</Body>
-    </Screen>
-  );
-}
-
-function Turn() {
-  const { turn } = STORY;
-  return (
-    <Screen
-      head={<H2>{turn.title}</H2>}
-      visual={
-        // The demo reads as text; only the box's name is decoration.
-        <Stage hidden={false}>
-          <Machine name="you@your-server" className="space-y-1">
-            <Line at={0} className="mb-3 text-foreground">
-              <span aria-hidden="true" className="text-muted-foreground">
-                &gt;{" "}
-              </span>
-              {turn.prompt}
-            </Line>
-            {turn.lines.map((l, i) => (
-              <Line key={l} at={i + 1} className="text-muted-foreground">
-                {l}
-              </Line>
-            ))}
-            <Line at={turn.lines.length + 1} className="text-muted-foreground">
-              live at <span className="text-primary">{turn.live}</span>
-            </Line>
-          </Machine>
-        </Stage>
-      }
-    >
-      <Body>{turn.body}</Body>
-    </Screen>
-  );
-}
-
-/** Four machines of yours on one private network, in a ring; stacked on phones. */
-function Machines() {
-  const nodes = [
-    { name: "you@laptop", at: "md:col-start-1 md:row-start-1" },
-    { name: "you@vps", at: "md:col-start-3 md:row-start-1" },
-    { name: "you@company", at: "md:col-start-1 md:row-start-3" },
-    { name: "you@cloud", at: "md:col-start-3 md:row-start-3" },
-  ];
-  return (
-    <Screen
-      head={<H2>{STORY.machines.title}</H2>}
-      visual={
-        <Stage className="grid md:grid-cols-[1fr_2.5rem_1fr] md:grid-rows-[auto_2.5rem_auto]">
-          {nodes.map((n, i) => (
-            <div key={n.name} className="contents">
-              {i > 0 ? <Wire at={i} down className="md:hidden" /> : null}
-              <div className={cn("reveal", DELAY[i], n.at)}>
-                <Machine name={n.name} className="text-muted-foreground">
-                  10.8.0.{i + 1}
-                </Machine>
-              </div>
-            </div>
-          ))}
-          <Wire at={4} className="max-md:hidden md:col-start-2 md:row-start-1" />
-          <Wire at={4} className="max-md:hidden md:col-start-2 md:row-start-3" />
-          <Wire at={5} down className="h-full max-md:hidden md:col-start-1 md:row-start-2" />
-          <Wire at={5} down className="h-full max-md:hidden md:col-start-3 md:row-start-2" />
-          <span className={cn("reveal self-center text-center font-mono text-[11px] text-muted-foreground max-md:hidden md:col-start-2 md:row-start-2", DELAY[6])}>
-            mesh
-          </span>
-        </Stage>
-      }
-    >
-      <Body>{STORY.machines.body}</Body>
-    </Screen>
-  );
-}
-
-function Work() {
-  const done = ["deploys", "databases", "dns", "mail", "secrets", "monitoring"];
-  return (
-    <Screen
-      head={<H2>{STORY.work.title}</H2>}
-      visual={
-        <Stage>
-          <Machine name="you@your-server" className="grid grid-cols-2 gap-x-6 gap-y-1">
-            {done.map((d, i) => (
-              <Line key={d} at={i}>
-                <span className="text-muted-foreground">✓</span> {d}
-              </Line>
-            ))}
-          </Machine>
-        </Stage>
-      }
-    >
-      <Body>{STORY.work.body}</Body>
-    </Screen>
-  );
-}
-
-function Agent() {
-  const after = ["deployed", "database connected", "a failing job fixed"];
-  return (
-    <Screen
-      head={<H2>{STORY.agent.title}</H2>}
-      visual={
-        <Stage>
-          <Machine name="you@your-server" className="space-y-1">
-            <p>
-              <span className="text-muted-foreground">✓</span> code written
-            </p>
-            <p className="flex items-center gap-2 py-1 text-[11px] text-muted-foreground">
-              <span className="h-px flex-1 border-t border-dashed border-border-strong" />
-              most agents stop here
-              <span className="h-px flex-1 border-t border-dashed border-border-strong" />
-            </p>
-            {after.map((a, i) => (
-              <Line key={a} at={i + 1}>
-                <span className="text-muted-foreground">✓</span> {a}
-              </Line>
-            ))}
-            <Line at={after.length + 1}>
-              <span className="text-muted-foreground">●</span> running
-            </Line>
-          </Machine>
-        </Stage>
-      }
-    >
-      <Body>{STORY.agent.body}</Body>
-    </Screen>
-  );
-}
-
-function Freedom() {
-  const stuff = ["app", "data", "config"];
-  return (
-    <Screen
-      head={<H2>{STORY.freedom.title}</H2>}
-      visual={
-        <Stage className="grid items-center md:grid-cols-[1fr_2.5rem_1fr]">
-          <Machine name="you@cloud-a" dashed className="text-muted-foreground">
-            {stuff.map((s) => (
-              <p key={s}>{s}</p>
-            ))}
-          </Machine>
-          <Wire at={0} down className="md:hidden" />
-          <Wire at={0} className="max-md:hidden" />
-          <div className={cn("reveal", DELAY[1])}>
-            <Machine name="you@cloud-b">
-              {stuff.map((s) => (
-                <p key={s}>{s}</p>
-              ))}
-            </Machine>
-          </div>
-          <Line at={2} className="mt-4 font-mono text-xs text-muted-foreground md:col-span-3 md:text-right">
-            0 rebuilt · $0 per server
-          </Line>
-        </Stage>
-      }
-    >
-      <Body>{STORY.freedom.body}</Body>
-    </Screen>
-  );
-}
-
-function Start() {
-  return (
-    <Screen
-      head={<H2>{STORY.start.title}</H2>}
-      visual={
-        <Stage>
-          <Machine name="you@your-first-server" dashed className="space-y-1 text-muted-foreground">
-            <p>pick a provider, or bring a machine</p>
-            <Line at={1}>setting up…</Line>
-            <Line at={2} className="text-foreground">
-              ready
-            </Line>
-          </Machine>
-        </Stage>
-      }
-    >
-      <Body>{STORY.start.body}</Body>
+    <Screen head={<H2>{story.title}</H2>} visual={<Stage>{sketch}</Stage>}>
+      <Body>{story.body}</Body>
     </Screen>
   );
 }
@@ -402,12 +162,7 @@ function Close() {
       head={<H2>{STORY.close.title}</H2>}
       visual={
         <Stage>
-          <Machine name="you@your-server" className="min-h-56 space-y-1">
-            <p className="text-muted-foreground">
-              <span className="text-primary">{STORY.turn.live}</span> live
-            </p>
-            <Prompt />
-          </Machine>
+          <CloseSketch />
         </Stage>
       }
     >
@@ -442,13 +197,13 @@ export function Home() {
   return (
     <>
       <Hero />
-      <Problem />
-      <Turn />
-      <Machines />
-      <Work />
-      <Agent />
-      <Freedom />
-      <Start />
+      <Slide story={STORY.problem} sketch={<ProblemSketch />} />
+      <Slide story={STORY.turn} sketch={<TurnSketch />} />
+      <Slide story={STORY.machines} sketch={<MachinesSketch />} />
+      <Slide story={STORY.work} sketch={<WorkSketch />} />
+      <Slide story={STORY.agent} sketch={<AgentSketch />} />
+      <Slide story={STORY.freedom} sketch={<FreedomSketch />} />
+      <Slide story={STORY.start} sketch={<StartSketch />} />
       <How />
       <Close />
       <Faqs />
