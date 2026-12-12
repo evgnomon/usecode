@@ -69,8 +69,9 @@ export const STORY = {
   problem: {
     title: "Today, AI builds it. Someone else owns it.",
     body:
-      "Every AI builder runs your work on its own cloud. Its prices, its rules, " +
-      "its off switch. Leaving means starting over.",
+      "Every AI builder keeps what it makes for you on its own cloud. They don't " +
+      "even need to flip a switch to send you back past the stone age. Keeping " +
+      "it to themselves is enough.",
   },
   turn: {
     title: "What if it ran on yours?",
