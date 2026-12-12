@@ -63,8 +63,9 @@ export const STORY = {
     title: "All you need is the prompt.",
     owned: "The rest is yours.",
     sub:
-      "The code, the servers it runs on and the harness that built it: all yours to " +
-      "keep and change. No lock-in, no license fees.",
+      "You get the code it writes, the servers it runs on and the harness that " +
+      "writes it, and the platform under it all is free software too. Change any " +
+      "of it, keep all of it. No lock-in, no license fees.",
   },
   problem: {
     title: "AI builds it, Sure! But you lose it without protection!",
