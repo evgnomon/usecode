@@ -121,7 +121,27 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-const NAMESPACE: &str = "forgejo";
+pub(super) const NAMESPACE: &str = "forgejo";
+/// What the edge's WAF (Coraza, see [`envoy_gateway`](super::envoy_gateway))
+/// skips on Forgejo, before the Core Rule Set. A forge's bodies are code:
+/// issues, comments, wiki pages, file edits, API calls and git packs read
+/// as shell, SQL and script to the CRS, so only the sign-in forms anyone
+/// can post to keep their bodies checked; URIs, query strings and headers
+/// are checked everywhere. On top of that, in detect on core:
+///
+/// * git over HTTP, LFS, Actions runners and the package registries send
+///   their own content types (920420), LFS and the registries `PUT` and
+///   `PATCH`, and so does the API (911100);
+/// * paths with `.git` in them (930130), and files like `.gitignore` or
+///   `.env` in a repository, in its URLs and in `redirect_to` (930120,
+///   930130, 920440, 920500).
+pub(super) const WAF_DIRECTIVES: &[&str] = &[
+    r#"SecRule REQUEST_FILENAME "!@rx ^/user/(login|sign_up|forgot_password|recover_account)" "id:10400,phase:1,pass,nolog,ctl:requestBodyAccess=Off""#,
+    r#"SecRule REQUEST_FILENAME "@rx ^/[^/]+/[^/]+/(info/refs|git-upload-pack|git-receive-pack|info/lfs/)" "id:10401,phase:1,pass,nolog,ctl:ruleRemoveById=920420,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=930130""#,
+    r#"SecRule REQUEST_FILENAME "@rx ^/(api/|v2/)" "id:10402,phase:1,pass,nolog,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=920420""#,
+    r#"SecRule REQUEST_FILENAME "@rx ^/[^/]+/[^/]+/(src|raw|blame|commits|commit|media|compare|history|tree|blob)/" "id:10403,phase:1,pass,nolog,ctl:ruleRemoveById=930120,ctl:ruleRemoveById=930130,ctl:ruleRemoveById=920440,ctl:ruleRemoveById=920500""#,
+    r#"SecAction "id:10404,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:redirect_to,ctl:ruleRemoveTargetById=930130;ARGS:redirect_to,ctl:ruleRemoveTargetById=932235;ARGS:redirect_to""#,
+];
 const RELEASE: &str = "forgejo";
 const CHART: &str = "oci://code.forgejo.org/forgejo-helm/forgejo";
 /// The chart version this role was written against (Forgejo 15.0.13).

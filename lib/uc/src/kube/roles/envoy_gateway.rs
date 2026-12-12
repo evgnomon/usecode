@@ -267,6 +267,7 @@ impl Settings {
         let builtin: &[&str] = match namespace {
             super::console::NAMESPACE => super::console::WAF_DIRECTIVES,
             super::mail::NAMESPACE => super::mail::WAF_DIRECTIVES,
+            super::forgejo::NAMESPACE => super::forgejo::WAF_DIRECTIVES,
             _ => &[],
         };
         builtin
@@ -2149,6 +2150,8 @@ spec: {group: gateway.networking.k8s.io}
             mail.iter()
                 .any(|d| d.contains("/dav/") && d.contains("911100"))
         );
+        let forgejo = directives("forgejo");
+        assert!(forgejo.iter().any(|d| d.contains("git-receive-pack")));
         let clusterlean = directives("clusterlean");
         assert_eq!(
             clusterlean[clusterlean.len() - 2],
