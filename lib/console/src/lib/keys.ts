@@ -29,6 +29,8 @@ export type Hotkey = {
 export const HOTKEYS: Hotkey[] = [
   { key: "h", label: "Home", href: "/", keywords: "start landing usecode" },
   { key: "p", label: "Pricing", href: "/pricing", keywords: "plans price cost" },
+  { key: "d", label: "Docs", href: "/docs", keywords: "how it works under the hood uc usecoded commands" },
+  { key: "y", label: "Why", href: "/why", keywords: "agi hgl hglz btc principles" },
   { key: "o", label: "Hosts", href: "/hosts", for: "members", keywords: "machines servers nodes" },
   { key: "w", label: "Workspaces", href: "/workspaces", for: "members", keywords: "shells terminal ws" },
   { key: "a", label: "Account", href: "/account", for: "members", keywords: "profile settings billing" },

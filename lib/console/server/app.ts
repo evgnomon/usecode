@@ -16,7 +16,7 @@ import { join } from "node:path";
 import type { Config } from "./config.js";
 
 /** The pages the app in src/ has; any other path gets it with a 404. */
-export const PAGES = ["/", "/pricing", "/login", "/signup", "/forgot", "/account", "/hosts", "/workspaces"];
+export const PAGES = ["/", "/pricing", "/why", "/docs", "/login", "/signup", "/forgot", "/account", "/hosts", "/workspaces"];
 
 /** Pages for the logged in, and the ones for the logged out. */
 const MEMBERS = ["/account", "/hosts", "/workspaces"];

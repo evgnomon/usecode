@@ -53,14 +53,86 @@ export const PLANS = {
 };
 
 /**
- * A journey reads "From here to there", then what you don't have to do. The
- * prompt is what you'd ask the agent, the steps what it does about it.
+ * The landing page, one screen per idea: ownership first, then the magic.
+ * The screens' visuals (src/pages/home.tsx) are drawn around this copy.
  */
-export type Journey = { from: string; without: string; prompt: string; steps: string[] };
+export const STORY = {
+  hero: {
+    title: "Say what you want. We make it real.",
+    owned: "On servers you own.",
+    sub:
+      "Our agent writes it, deploys it and keeps it running, with databases, DNS, " +
+      "mail and secrets included. Already have an agent you like? Bring it. No " +
+      "lock-in, no per-server fees.",
+  },
+  problem: {
+    title: "Today, AI builds it. Someone else owns it.",
+    body:
+      "Every AI builder runs your work on its own cloud. Its prices, its rules, " +
+      "its off switch. Leaving means starting over.",
+  },
+  turn: {
+    title: "What if it ran on yours?",
+    body:
+      "Same experience: you talk, it gets built and goes live. But it lives on " +
+      "machines you control.",
+    prompt: "I need a booking page for my studio",
+    lines: ["building…", "deployed"],
+    live: "studio.yourdomain.com",
+  },
+  machines: {
+    title: "Any machine. Yours.",
+    body:
+      "Your laptop. A $5 VPS. Your company's hardware. Any cloud. Mix them " +
+      "however you like, and they all join one private network.",
+  },
+  work: {
+    title: "You own the servers. We do the work.",
+    body:
+      "We help you connect them, then set up deploys, databases, DNS, mail, " +
+      "secrets and monitoring on every one. No DevOps required.",
+  },
+  agent: {
+    title: "It knows your servers, so it finishes the job.",
+    body:
+      "Most agents write code and stop there. Ours set up your machines, so it " +
+      "can also deploy, connect, fix and keep things running. It handles " +
+      "everything. You own everything.",
+  },
+  freedom: {
+    title: "Move anytime. Pay nothing per server.",
+    body:
+      "Switch clouds, add machines, bring your own agent. Nothing is rebuilt, " +
+      "and nothing locks you in.",
+  },
+  start: {
+    title: "No servers? We'll help you get one.",
+    body:
+      "Pick a provider, or use a machine you already have. In a few minutes " +
+      "it's yours, set up and ready.",
+  },
+  how: {
+    eyebrow: "Ownership first. Then the magic.",
+    steps: [
+      "Create a free account.",
+      "Bring a server, and we'll help you set it up.",
+      "Say what you want, with our agent or yours.",
+    ],
+  },
+  close: {
+    title: "Your code. Your servers. Your call.",
+  },
+  hglz: "Part of HGL/z — open AI owned by everyone →",
+};
 
-// The opening of the landing page. The hero rolls the journeys three at a
-// time, and plays the one in the middle in a console underneath.
-export const MOTIVATION = {
+const BLOG = "https://evgnomon.org/posts";
+
+/**
+ * /why: why "Use Code and/or Make AGI.": where AI stands now, where it goes,
+ * who may own it, and the principles HGL/z is built on. From the blog at
+ * evgnomon.org, linked in `reading`.
+ */
+export const AGI = {
   tagline: "Use Code and/or Make AGI.",
   intro: [
     "usecode is part of HGL/z: one platform as code, under HGL, that every " +
@@ -70,117 +142,16 @@ export const MOTIVATION = {
       "build, test, deploy, hosting, scaling and free license, already wired in. Nothing to install. " +
       "Open a browser, say what you want, and get an app that’s live today and ready for whatever comes next.",
   ],
-  // Highlighted above the pillars, a link to the code.
+  // Highlighted under the intro, a link to the code.
   openSource: "Freely distributed.",
-  // The three things that set it apart, as a row under the intro.
-  pillars: ["Batteries included.", "Runs entirely in your browser.", "Convention over configuration."],
-  journeys: [
-    {
-      from: "From one agent to a team,",
-      without: "without relearning what’s known.",
-      prompt: "give the new agent what we know",
-      steps: ["Shared the workspace and its notes", "Same nodes, same keys, scoped", "Second agent picked up the queue", "2 agents, 0 repeated work"],
-    },
-    {
-      from: "From your first user to your billionth,",
-      without: "without starting over.",
-      prompt: "we're on the front page, hold on",
-      steps: ["Traffic up 40x in 6 minutes", "Joined 4 nodes to the mesh", "Database read replicas added", "Holding, errors at 0.01%"],
-    },
-    {
-      from: "From our servers to yours,",
-      without: "without lock-in.",
-      prompt: "move everything onto my own servers",
-      steps: ["Your 3 servers joined the mesh", "Copied the data, checksums match", "DNS switched over", "Off ours, on yours"],
-    },
-    {
-      from: "From one cloud to the next,",
-      without: "without rewriting a thing.",
-      prompt: "it's cheaper over there, move us",
-      steps: ["New nodes up on the other cloud", "Same config, applied as is", "Traffic moved, no errors", "Old nodes drained and gone"],
-    },
-    {
-      from: "From someone else’s cloud to your own nodes,",
-      without: "without handing over your data.",
-      prompt: "keep the data on our own hardware",
-      steps: ["The rack in the office joined the mesh", "Storage pinned to your nodes", "Encrypted between every host", "Your data, on your disks"],
-    },
-    {
-      from: "From a fresh host to a working node,",
-      without: "without a playbook.",
-      prompt: "here's a new box, set it up",
-      steps: ["usecoded installed", "Joined the WireGuard mesh", "kubelet up, node ready", "node-05 settled"],
-    },
-    {
-      from: "From a vulnerable kernel to a patched one,",
-      without: "without downtime.",
-      prompt: "there's a kernel CVE out, patch us",
-      steps: ["3 of 5 nodes affected", "Draining node-02, pods moved", "Patched and rebooted, one at a time", "All 5 nodes patched, 0 requests dropped"],
-    },
-    {
-      from: "From git push to running,",
-      without: "without a rented pipeline.",
-      prompt: "deploy every push to main",
-      steps: ["Watching main on GitHub", "a1f3c9e pushed, building", "Tests green, image pushed", "Rolled out in 48s"],
-    },
-    {
-      from: "From “it’s down?” to “here’s why”,",
-      without: "built in.",
-      prompt: "checkout is failing, why?",
-      steps: ["Read logs across 3 nodes", "500s since 14:02, a bad migration", "Rolled back to v41", "Checkout working, fix in a branch"],
-    },
-    {
-      from: "From a domain name to email and DNS,",
-      without: "without five SaaS bills.",
-      prompt: "set up mail and DNS for shop.dev",
-      steps: ["Zone created, records applied", "Mail server up, DKIM signed", "SPF and DMARC in place", "hello@shop.dev receiving"],
-    },
-    {
-      from: "From any agent to the same machines,",
-      without: "without a new integration.",
-      prompt: "let my other agent use these nodes",
-      steps: ["Issued it an API key", "Same MCP tools, same cluster", "It deployed its first service", "2 agents, one place to run"],
-    },
-    {
-      from: "From a hosted model to your own,",
-      without: "without changing the workflow.",
-      prompt: "run our own model on the GPU box",
-      steps: ["GPU node found, drivers ready", "Model pulled, 40 GB", "Serving on the same API", "Your agents now use it"],
-    },
-    {
-      from: "From side project to paying customers,",
-      without: "without building billing.",
-      prompt: "let people pay for this",
-      steps: ["Plans and prices set up", "Checkout page added", "Receipts and invoices on", "First customer paid"],
-    },
-  ] as Journey[],
-  close: "Built so you never start over.",
-  kicker: "How a prompt gets you there.",
-  body:
-    "Most software gets rebuilt on the way up: the laptop demo moves to a " +
-    "hosting service, that moves to a cloud, and the cloud gets a platform " +
-    "team. usecode skips the rebuilds. From your first prompt, your agent " +
-    "works on what big companies run on: real Linux nodes, a private " +
-    "WireGuard mesh, Kubernetes, databases, DNS, mail and secrets. When you " +
-    "grow, you add nodes. You never have to move to a new stack.",
-  team:
-    "It stays up because every node runs usecoded, a small daemon that keeps " +
-    "its host set up and fixes drift on its own. Your setup is config in your " +
-    "own repo, so moving to another cloud or your own racks means applying " +
-    "the same config somewhere else. And the work adds up: every tool is a uc " +
-    "command that you, your team and your agents share, and when one is " +
-    "missing, the agent adds it, so the next job starts further ahead.",
-  ship: "Not just another coding agent. Everything a company runs on, and an agent that keeps adding to it.",
-};
-
-const BLOG = "https://evgnomon.org/posts";
-
-/**
- * Why "Use Code and/or Make AGI.", under the hero: where AI stands now, where it goes, who
- * may own it, and the principles HGL/z is built on. From the blog at
- * evgnomon.org, linked in `reading`.
- */
-export const AGI = {
+  meaning: {
+    q: "What does “Use Code and/or Make AGI” mean?",
+    a:
+      "HGL/z is AGI: one platform as code that observes, decides and acts, " +
+      "built by everyone who uses it, in one branch everything merges back " +
+      "into. usecode is the part you can use today, and every tool you or " +
+      "your agents add makes it more capable for everyone.",
+  },
   kicker: "Why we make AGI.",
   title: "AGI is coming either way. What matters is whose it is.",
   now: {
@@ -279,7 +250,28 @@ export const AGI = {
   ],
 };
 
-/** A few of uc's commands, shown in the hero's terminal frame. */
+/** /docs: what's under the hood, for whoever wants to know how it works. */
+export const INSIDE = {
+  kicker: "How a prompt gets you there.",
+  close: "Built so you never start over.",
+  body:
+    "Most software gets rebuilt on the way up: the laptop demo moves to a " +
+    "hosting service, that moves to a cloud, and the cloud gets a platform " +
+    "team. usecode skips the rebuilds. From your first prompt, your agent " +
+    "works on what big companies run on: real Linux nodes, a private " +
+    "WireGuard mesh, Kubernetes, databases, DNS, mail and secrets. When you " +
+    "grow, you add nodes. You never have to move to a new stack.",
+  team:
+    "It stays up because every node runs usecoded, a small daemon that keeps " +
+    "its host set up and fixes drift on its own. Your setup is config in your " +
+    "own repo, so moving to another cloud or your own racks means applying " +
+    "the same config somewhere else. And the work adds up: every tool is a uc " +
+    "command that you, your team and your agents share, and when one is " +
+    "missing, the agent adds it, so the next job starts further ahead.",
+  ship: "Not just another coding agent. Everything a company runs on, and an agent that keeps adding to it.",
+};
+
+/** A few of uc's commands, shown on /docs in a terminal frame. */
 export const TOOLS = [
   { cmd: "uc vm", does: "machines on your box or in a cloud" },
   { cmd: "uc net", does: "a private mesh, VPNs and DNS" },
@@ -340,21 +332,7 @@ export const FEATURES = [
   },
 ];
 
-export const STEPS = [
-  { title: "Make an account.", body: "An email and a password. Takes a few seconds, and it's free." },
-  { title: "Put an agent to work.", body: "uc comes with its own agent. Or hand a key to Claude Code, Cursor, Codex or whatever you already use." },
-  { title: "Add your nodes.", body: "Edge boxes or Kubernetes nodes. usecode.dev takes it from there." },
-];
-
 export const FAQS = [
-  {
-    q: "What does “Use Code and/or Make AGI” mean?",
-    a:
-      "HGL/z is AGI: one platform as code that observes, decides and acts, " +
-      "built by everyone who uses it, in one branch everything merges back " +
-      "into. usecode is the part you can use today, and every tool you or " +
-      "your agents add makes it more capable for everyone.",
-  },
   {
     q: "Who owns it?",
     a:

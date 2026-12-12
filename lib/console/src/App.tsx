@@ -6,10 +6,12 @@ import { FillLayout, Layout } from "@/components/layout";
 import { useLocation, useTitle } from "@/lib/router";
 import { Account } from "@/pages/account";
 import { AuthForm } from "@/pages/auth";
+import { Docs } from "@/pages/docs";
 import { Home } from "@/pages/home";
 import { Hosts } from "@/pages/hosts";
 import { NotFound } from "@/pages/not-found";
 import { Pricing } from "@/pages/pricing";
+import { Why } from "@/pages/why";
 import { Workspaces } from "@/pages/workspaces";
 
 export interface Page {
@@ -26,8 +28,10 @@ export interface Page {
 
 // Keep in step with PAGES in server/app.ts.
 export const PAGES: Record<string, Page> = {
-  "/": { title: "Use Code and/or Make AGI.", render: () => <Home />, prerender: true },
+  "/": { title: "On servers you own · usecode.dev", render: () => <Home />, prerender: true },
   "/pricing": { title: "Pricing · usecode.dev", render: () => <Pricing />, prerender: true },
+  "/why": { title: "Use Code and/or Make AGI. · usecode.dev", render: () => <Why />, prerender: true },
+  "/docs": { title: "Under the hood · usecode.dev", render: () => <Docs />, prerender: true },
   "/login": { title: "Log in · usecode.dev", render: () => <AuthForm key="login" mode="login" /> },
   "/signup": { title: "Sign up · usecode.dev", render: () => <AuthForm key="signup" mode="signup" /> },
   "/forgot": { title: "Forgot your password · usecode.dev", render: () => <AuthForm key="reset" mode="reset" /> },

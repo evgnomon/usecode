@@ -7,7 +7,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Kbd, KeyLegend } from "@/components/kbd";
 import { CommandPalette } from "@/components/palette";
-import { REPO_URL } from "@/content";
+import { REPO_URL, STORY } from "@/content";
 import { post, useMe } from "@/lib/api";
 import { forWho, HOTKEYS, useHotkeys } from "@/lib/keys";
 import { Link, navigate, useLocation } from "@/lib/router";
@@ -205,9 +205,18 @@ export function TopBar({
 
 function Footer() {
   const { me } = useMe();
+  const { path } = useLocation();
   const keys = HOTKEYS.filter((k) => forWho(k, me ? Boolean(me.user) : null));
   return (
     <footer className="border-t py-5 text-xs">
+      {/* The landing page's one way to the why: HGL/z and AGI live on /why. */}
+      {path === "/" ? (
+        <div className="wrap mb-3">
+          <Link href="/why" className="-my-1 inline-block py-1 text-foreground hover:underline">
+            {STORY.hglz}
+          </Link>
+        </div>
+      ) : null}
       <div className="wrap flex flex-wrap justify-between gap-4">
         <span className="text-muted-foreground">usecode, intelligence without overhead</span>
         <a href={REPO_URL} className="-my-1 inline-block py-1 text-primary hover:underline">
