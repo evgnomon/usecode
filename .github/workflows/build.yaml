@@ -33,6 +33,13 @@ jobs:
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.3.0
+      # The console builds with node 24 and the pnpm its package.json names.
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          package_json_file: lib/console/package.json
       - name: Set up the dist tools
         run: ./scripts/ci_dist_setup.sh
       - name: Build
