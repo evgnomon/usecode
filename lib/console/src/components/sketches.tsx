@@ -349,32 +349,6 @@ const Barrier = ({ x, y }: { x: number; y: number }) => (
 
 // The screens' sketches, in the page's order.
 
-/** All you need is a prompt: you ask for a booking page, and it's there, on your server. */
-export const HeroSketch = () => (
-  <Sketch id="sk-hero">
-    <Ground y={272} />
-    <Part at={0}>
-      <Person x={60} y={222} />
-      <Bubble cx={118} cy={88} rx={64} ry={44} tx={72} ty={196}>
-        {[0, 1].map((r) =>
-          [0, 1, 2].map((c) => <path key={`${r}${c}`} d={box(89 + c * 21, 74 + r * 17, 16, 12)} strokeWidth={1.5} className={r === 0 && c === 1 ? "text-primary" : "text-muted-foreground"} />),
-        )}
-      </Bubble>
-    </Part>
-    <Part at={1}>
-      <Arrow x1={186} y1={92} cx={226} cy={52} x2={236} y2={108} />
-    </Part>
-    <Part at={2}>
-      <Server x={258} y={170} w={100} h={100} />
-    </Part>
-    <Part at={3}>
-      <App x={245} y={86} w={125} h={80} />
-      <Sparkle x={236} y={186} />
-      <Sparkle x={384} y={98} s={0.8} />
-    </Part>
-  </Sketch>
-);
-
 /** Someone else owns it: your page sits in their cloud, behind their lock, their prices and their off switch. */
 export const ProblemSketch = () => (
   <Sketch id="sk-problem">

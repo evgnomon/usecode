@@ -18,7 +18,6 @@ import {
   CloseSketch,
   DELAY,
   FreedomSketch,
-  HeroSketch,
   MachinesSketch,
   ProblemSketch,
   StartSketch,
@@ -101,23 +100,22 @@ function Cta() {
   );
 }
 
+/**
+ * The first screen, a screen tall everywhere: the words across the middle
+ * 80% of the page, centred over the glyphs, and the buttons in its bottom
+ * eighth.
+ */
 function Hero() {
   const { hero } = STORY;
   return (
-    <Screen
-      head={
-        <h1 className="text-[clamp(30px,5.4vw,52px)] leading-[1.1] font-semibold tracking-[-0.02em]">
+    <section data-screen className="flex min-h-[calc(100svh-2.25rem)] flex-col">
+      <div className="mx-auto flex w-[80%] flex-1 flex-col justify-center py-12 text-center">
+        <h1 className="text-[clamp(28px,4.9vw,140px)] leading-[1.1] font-semibold tracking-[-0.02em]">
           {hero.title} <span className="block text-primary">{hero.owned}</span>
         </h1>
-      }
-      visual={
-        <Stage>
-          <HeroSketch />
-        </Stage>
-      }
-    >
-      <Body>{hero.sub}</Body>
-      <div className="mt-8 flex flex-wrap gap-3">
+        <p className="mt-6 text-[clamp(16px,1.5vw,26px)] text-muted-foreground">{hero.sub}</p>
+      </div>
+      <div className="flex min-h-[calc((100svh-2.25rem)/8)] flex-wrap items-center justify-center gap-3 px-4 pb-4">
         <Cta />
         <Button asChild variant="outline" aria-keyshortcuts="p">
           <Link href="/pricing">
@@ -129,7 +127,7 @@ function Hero() {
           <a href={FORGE_URL}>Modify the code</a>
         </Button>
       </div>
-    </Screen>
+    </section>
   );
 }
 
