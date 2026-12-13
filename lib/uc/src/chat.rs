@@ -3070,6 +3070,10 @@ impl Session {
         let effort = exported.effort.clone();
         let lines = exported.asked.len();
         self.import(exported);
+        // A tab of `uc --tui` reopening it shows what was said before.
+        if headless::on() {
+            headless::replay(&self.messages, &self.asked);
+        }
         if usable {
             self.set_model(choice);
         }

@@ -199,6 +199,12 @@ impl Hub {
                 Some("ready")
             }
             Some("question" | "ask") => Some("waiting"),
+            // A reopened session's earlier lines: the first names it again.
+            Some("user") if session.title.is_empty() => {
+                session.title = title(event["text"].as_str().unwrap_or_default());
+                self.broadcast(&json!({"ev": "session", "session": session.meta(id)}));
+                None
+            }
             // Where it's saved isn't something to show either.
             Some("saved") => {
                 session.file = event["path"].as_str().unwrap_or_default().into();

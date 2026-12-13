@@ -147,6 +147,46 @@ pub(super) fn read(event: Value) -> anyhow::Result<Option<String>> {
     }
 }
 
+/// The conversation of a session checked out, as the events it was shown
+/// by: the lines typed and the model's replies, so a reopened session's tab
+/// shows what was said before. `asked` are the typed lines by the index of
+/// their message.
+pub(super) fn replay(messages: &[Value], asked: &[(usize, String)]) {
+    for event in transcript(messages, asked) {
+        emit(event);
+    }
+}
+
+fn transcript(messages: &[Value], asked: &[(usize, String)]) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (i, message) in messages.iter().enumerate() {
+        match message["role"].as_str() {
+            Some("user") => {
+                if let Some((_, line)) = asked.iter().find(|(at, _)| *at == i) {
+                    out.push(json!({"type": "user", "text": line, "by": ""}));
+                }
+            }
+            Some("assistant") => {
+                let text = match &message["content"] {
+                    Value::String(s) => s.clone(),
+                    Value::Array(parts) => parts
+                        .iter()
+                        .filter_map(|p| p["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    _ => String::new(),
+                };
+                if !text.trim().is_empty() {
+                    out.push(json!({"type": "text", "text": text.trim()}));
+                    out.push(json!({"type": "reply_end"}));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The prompt's words without their colors.
 pub fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -183,5 +223,26 @@ mod tests {
     #[test]
     fn plain_drops_colors() {
         assert_eq!(plain("a \x1b[1;94mdir \x1b[0m₿\r"), "a dir ₿");
+    }
+
+    #[test]
+    fn transcript_has_lines_and_replies() {
+        let messages = vec![
+            json!({"role": "system", "content": "be nice"}),
+            json!({"role": "user", "content": "hi"}),
+            json!({"role": "assistant", "content": null, "tool_calls": []}),
+            json!({"role": "tool", "content": "ok"}),
+            json!({"role": "user", "content": "[an image]"}),
+            json!({"role": "assistant", "content": "hello"}),
+        ];
+        let got = transcript(&messages, &[(1, "hi".into())]);
+        assert_eq!(
+            got,
+            vec![
+                json!({"type": "user", "text": "hi", "by": ""}),
+                json!({"type": "text", "text": "hello"}),
+                json!({"type": "reply_end"}),
+            ]
+        );
     }
 }
