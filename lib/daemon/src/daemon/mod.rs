@@ -24,6 +24,7 @@ pub mod control;
 pub mod firewall;
 pub mod host;
 pub mod kube;
+pub mod legacy;
 pub mod mesh;
 pub mod relay;
 pub mod ssh;
@@ -105,6 +106,7 @@ pub fn run() -> Result<()> {
         eprintln!("control: {e}; reload with SIGHUP only");
     }
 
+    legacy::move_config();
     let mut modules = modules();
     eprintln!(
         "usecoded {} running: {}",
@@ -117,9 +119,13 @@ pub fn run() -> Result<()> {
     );
 
     let mut force = true;
+    let mut first = true;
     let mut clients = Vec::new();
     loop {
         let report = reconcile(&mut modules, force);
+        if std::mem::take(&mut first) {
+            legacy::drop_old_chains();
+        }
         for client in clients.drain(..) {
             control::reply(client, &report);
         }

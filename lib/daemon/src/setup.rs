@@ -21,7 +21,7 @@
 use std::fs;
 
 use crate::bundle::Bundle;
-use crate::daemon::{control, host, mesh};
+use crate::daemon::{control, host, legacy, mesh};
 use crate::error::{Context, Result};
 use crate::{callhome, firewall, kube};
 
@@ -32,7 +32,7 @@ const UNIT: &str = include_str!("../init/systemd/usecode.service");
 
 /// The unit's name before it became usecode.service. Left behind, it
 /// would be a second unit driving the same interface.
-const OLD_UNIT: &str = "uz-daemon";
+const OLD_UNIT: &str = "uc-daemon";
 
 /// Install the daemon on this host.
 pub fn run() -> Result<()> {
@@ -42,6 +42,13 @@ pub fn run() -> Result<()> {
     let binary = fs::read(&exe).with_ctx(|| format!("read {}", exe.display()))?;
     restart |= host::put(BINARY_PATH, &binary, 0o755)?;
 
+    // The old daemon is stopped first: running on while its settings are
+    // gone, it would take them for "off" and stop k3s and the mesh.
+    if legacy::has_old_config() {
+        let _ = host::systemctl(&["stop", "usecode"]);
+        legacy::move_config();
+        restart = true;
+    }
     host::ensure_dir(CONFIG_DIR, 0o750)?;
 
     restart |= remove_old_unit()?;
