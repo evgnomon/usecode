@@ -205,6 +205,12 @@ impl Hub {
                 self.broadcast(&json!({"ev": "session", "session": session.meta(id)}));
                 None
             }
+            // A cleared context is a new chat: its next line names it.
+            Some("clear") => {
+                session.title.clear();
+                self.broadcast(&json!({"ev": "session", "session": session.meta(id)}));
+                None
+            }
             // Where it's saved isn't something to show either.
             Some("saved") => {
                 session.file = event["path"].as_str().unwrap_or_default().into();
