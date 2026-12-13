@@ -101,15 +101,22 @@ function Cta() {
 }
 
 /**
- * The first screen, a screen tall everywhere: the words across the middle
- * 80% of the page, centred over the glyphs, and the buttons in its bottom
- * eighth.
+ * The first screen, a screen tall everywhere: the icon over the words
+ * across the middle 80% of the page, centred over the glyphs, and the
+ * buttons in its bottom eighth.
  */
 function Hero() {
   const { hero } = STORY;
   return (
     <section data-screen className="flex min-h-[calc(100svh-2.25rem)] flex-col">
       <div className="mx-auto flex w-[80%] flex-1 flex-col justify-center py-12 text-center">
+        <img
+          src="/icon.svg"
+          alt="usecode"
+          width={160}
+          height={160}
+          className="mx-auto mb-[clamp(16px,2.5vw,48px)] size-[clamp(72px,9vw,200px)]"
+        />
         <h1 className="text-[clamp(28px,4.9vw,140px)] leading-[1.1] font-semibold tracking-[-0.02em]">
           {hero.title} <span className="block text-primary">{hero.owned}</span>
         </h1>
