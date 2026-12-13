@@ -54,6 +54,14 @@ enum Command {
         /// The contents to remove [default: all of them].
         contents: Vec<String>,
     },
+    /// Make each zone's SOA name its first name server.
+    Soa {
+        /// Only these zones [default: all of them].
+        zones: Vec<String>,
+        /// Show what would change, change nothing.
+        #[arg(short = 'C', long)]
+        check: bool,
+    },
     /// Make the other name servers the same as one of them.
     Sync {
         /// The name server whose zones are right, e.g. pdns-1.
@@ -123,6 +131,7 @@ Examples:
   uz dns rm example.com www CNAME
   uz dns list example.com
   uz dns sync --from pdns-1 -C                what pdns-2 is missing
+  uz dns soa -C                               zones whose SOA names another server
 
 A name without a dot is in the zone (`mail` is mail.example.com), one with
 dots is a full name. TXT contents are quoted for you.
@@ -161,6 +170,7 @@ fn main() -> ExitCode {
                     kind,
                     contents,
                 } => dns::change(c, &zone, &name, &kind, &contents, None, Mode::Remove).await,
+                Command::Soa { zones, check } => dns::fix_soa(c, &zones, check).await,
                 Command::Sync {
                     from,
                     zones,

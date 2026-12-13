@@ -105,9 +105,11 @@ impl Pdns {
         Ok(Some(z))
     }
 
-    /// Makes `zone` with `records` (which hold its NS records).
+    /// Makes `zone` with `records` (which hold its NS records), and an SOA
+    /// naming its first name server: without one, PowerDNS puts in its
+    /// own `a.misconfigured.dns.server.invalid`.
     pub async fn create_zone(&self, zone: &str, records: &Records) -> Result<()> {
-        let rrsets: Vec<Value> = records
+        let mut rrsets: Vec<Value> = records
             .iter()
             .map(|((name, kind), set)| {
                 json!({
@@ -118,6 +120,14 @@ impl Pdns {
                 })
             })
             .collect();
+        if let Some(soa) = soa(zone, records) {
+            rrsets.push(json!({
+                "name": zone,
+                "type": "SOA",
+                "ttl": SOA_TTL,
+                "records": [{"content": soa, "disabled": false}],
+            }));
+        }
         let body = json!({
             "name": zone,
             "kind": "Native",
@@ -184,6 +194,56 @@ impl Pdns {
     }
 }
 
+/// The TTL of the SOA records `uz` makes.
+const SOA_TTL: u32 = 3600;
+
+/// The SOA a new zone gets: its first name server as the primary and
+/// `hostmaster` in the zone as the contact. The serial starts at 0, for
+/// PowerDNS's `soa_edit_api` to set. None without NS records.
+pub fn soa(zone: &str, records: &Records) -> Option<String> {
+    let ns = primary(zone, records)?;
+    Some(format!("{ns} hostmaster.{zone} 0 10800 3600 604800 3600"))
+}
+
+/// The zone's first name server, as an SOA names it.
+fn primary<'a>(zone: &str, records: &'a Records) -> Option<&'a String> {
+    records
+        .get(&(zone.to_string(), "NS".to_string()))?
+        .records
+        .first()
+}
+
+/// The zone's SOA from the API: its TTL and content.
+pub fn parse_soa(zone: &Value) -> Option<(u32, String)> {
+    let r = zone["rrsets"]
+        .as_array()?
+        .iter()
+        .find(|r| r["type"] == "SOA")?;
+    let content = r["records"].as_array()?.first()?["content"].as_str()?;
+    Some((
+        r["ttl"].as_u64().unwrap_or(SOA_TTL as u64) as u32,
+        content.to_string(),
+    ))
+}
+
+/// `now`, an SOA of `zone`, naming the zone's first name server as its
+/// primary, with the serial one up and the rest kept; None when it names
+/// it already, or the zone has no NS records.
+pub fn fixed_soa(now: &str, zone: &str, records: &Records) -> Option<String> {
+    let ns = primary(zone, records)?;
+    let fields: Vec<&str> = now.split_whitespace().collect();
+    if fields.len() != 7 || fields[0] == ns {
+        return None;
+    }
+    let serial: u64 = fields[2].parse().ok()?;
+    Some(format!(
+        "{ns} {} {} {}",
+        fields[1],
+        serial + 1,
+        fields[3..].join(" ")
+    ))
+}
+
 /// The RRsets of a zone from the API, without the SOA.
 pub fn parse_records(zone: &Value) -> Records {
     zone["rrsets"]
@@ -243,6 +303,42 @@ mod tests {
 
     fn key(name: &str, kind: &str) -> (String, String) {
         (name.into(), kind.into())
+    }
+
+    fn ns(zone: &str, servers: &[&str]) -> Records {
+        Records::from([(key(zone, "NS"), set(3600, servers))])
+    }
+
+    #[test]
+    fn a_new_soa_names_the_first_name_server() {
+        let r = ns("example.com.", &["ns1.usecode.dev.", "ns2.usecode.dev."]);
+        assert_eq!(
+            soa("example.com.", &r).as_deref(),
+            Some("ns1.usecode.dev. hostmaster.example.com. 0 10800 3600 604800 3600")
+        );
+        assert_eq!(soa("example.com.", &Records::new()), None);
+    }
+
+    #[test]
+    fn fixes_the_placeholder_soa_once() {
+        let r = ns("example.com.", &["ns1.usecode.dev.", "ns2.usecode.dev."]);
+        let now = "a.misconfigured.dns.server.invalid. hostmaster.example.com. 2026121301 10800 3600 604800 3600";
+        let fixed = fixed_soa(now, "example.com.", &r).unwrap();
+        assert_eq!(
+            fixed,
+            "ns1.usecode.dev. hostmaster.example.com. 2026121302 10800 3600 604800 3600"
+        );
+        assert_eq!(fixed_soa(&fixed, "example.com.", &r), None);
+        assert_eq!(fixed_soa(now, "example.com.", &Records::new()), None);
+    }
+
+    #[test]
+    fn reads_the_soa() {
+        let z = json!({"rrsets": [
+            {"name": "example.com.", "type": "NS", "ttl": 3600, "records": [{"content": "ns1.example.com.", "disabled": false}]},
+            {"name": "example.com.", "type": "SOA", "ttl": 300, "records": [{"content": "x", "disabled": false}]},
+        ]});
+        assert_eq!(parse_soa(&z), Some((300, "x".to_string())));
     }
 
     #[test]

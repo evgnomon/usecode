@@ -399,6 +399,56 @@ pub async fn remove_zone(context: &str, zone: &str, yes: bool) -> Result<bool> {
     .await)
 }
 
+/// `uz dns soa`: makes the SOA of each zone (or of `zones`) name the
+/// zone's first name server, on every instance, where it names another,
+/// like PowerDNS's own `a.misconfigured.dns.server.invalid`. With
+/// `check`, only says which it would change.
+pub async fn fix_soa(context: &str, zones: &[String], check: bool) -> Result<bool> {
+    let zones: Vec<String> = zones
+        .iter()
+        .map(|z| names::zone(z))
+        .collect::<Result<_>>()?;
+    let fleet = Fleet::connect(context).await?;
+    Ok(each(&fleet, "the SOA records fixed", |p| {
+        let zones = zones.clone();
+        async move {
+            let all = if zones.is_empty() {
+                p.zones().await?
+            } else {
+                zones
+            };
+            let mut fixed = Vec::new();
+            for zone in &all {
+                let z = p
+                    .zone(zone)
+                    .await?
+                    .ok_or_else(|| anyhow!("has no {zone}"))?;
+                let Some((ttl, now)) = pdns::parse_soa(&z) else {
+                    continue;
+                };
+                let Some(soa) = pdns::fixed_soa(&now, zone, &pdns::parse_records(&z)) else {
+                    continue;
+                };
+                if !check {
+                    let key = (zone.clone(), "SOA".to_string());
+                    let set = RRset {
+                        ttl,
+                        records: vec![soa.clone()],
+                    };
+                    p.patch(zone, &BTreeMap::from([(key, Some(set))])).await?;
+                }
+                fixed.push(format!("\n  {zone} SOA {soa}"));
+            }
+            Ok(match (fixed.is_empty(), check) {
+                (true, _) => "every SOA names its zone's first name server".to_string(),
+                (false, true) => format!("would set{}", fixed.concat()),
+                (false, false) => format!("set{}", fixed.concat()),
+            })
+        }
+    })
+    .await)
+}
+
 /// `uz dns list`: the records of `zone`, marking those the instances
 /// disagree on.
 pub async fn list(context: &str, zone: &str) -> Result<bool> {
