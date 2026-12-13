@@ -14,8 +14,8 @@
 //!
 //! Keys: Enter sends, Alt-Enter or Ctrl-J starts a new line, Esc stops the
 //! model, Ctrl-L clears the session's screen and context as in uz, Ctrl-T
-//! opens a session, Ctrl-N one on another remote, Ctrl-W or Ctrl-D closes
-//! one, Ctrl-Shift-T (or Alt-Shift-T) reopens it, Ctrl-Tab and Ctrl-Shift-Tab
+//! opens a session, Ctrl-N one on another remote, Ctrl-D closes one
+//! (Ctrl-W too, after asking), Ctrl-Shift-T (or Alt-Shift-T) reopens it, Ctrl-Tab and Ctrl-Shift-Tab
 //! (or Alt-Up/Down, Ctrl-Up/Down, Alt-1..9) switch, PgUp/PgDn scroll, Up/Down go through what
 //! was sent, Ctrl-C clears the line or quits, Ctrl-Q quits. The sessions go
 //! on on their remotes. A click on a session switches to it, the wheel
@@ -946,7 +946,14 @@ impl App {
             KeyCode::Char('n') if ctrl => self.overlay = Some(Overlay::Pick(0)),
             KeyCode::Tab if ctrl => self.cycle(!shift),
             KeyCode::BackTab if ctrl => self.cycle(false),
-            KeyCode::Char('w') | KeyCode::Char('d') if ctrl => {
+            // Ctrl-D closes the session straight away, as it ends a shell
+            // (Ctrl-Shift-T brings it back); Ctrl-W asks first.
+            KeyCode::Char('d') if ctrl => {
+                if !self.tabs.is_empty() {
+                    self.send_to_current(json!({"op": "close"}));
+                }
+            }
+            KeyCode::Char('w') if ctrl => {
                 if !self.tabs.is_empty() {
                     self.overlay = Some(Overlay::Close);
                 }
@@ -1116,7 +1123,7 @@ impl App {
                 _ => self.overlay = Some(Overlay::Add(text)),
             },
             Overlay::Close => {
-                // Ctrl-D again says yes, as Ctrl-D twice closes it.
+                // Ctrl-D says yes, as Ctrl-D alone closes it.
                 let ctrl_d =
                     key.code == KeyCode::Char('d') && key.modifiers.contains(KeyModifiers::CONTROL);
                 if ctrl_d
