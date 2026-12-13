@@ -76,5 +76,11 @@ rollout() {
 case $step in
 push) push ;;
 rollout) rollout ;;
-all) push && rollout ;;
+# Not `push && rollout`: set -e is off inside a function called from an &&
+# list, so a failed build went on to push the old latest and roll out a tag
+# the registry doesn't have.
+all)
+  push
+  rollout
+  ;;
 esac
