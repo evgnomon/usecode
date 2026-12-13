@@ -332,72 +332,43 @@ const Barrier = ({ x, y }: { x: number; y: number }) => (
 
 // The screens' sketches, in the page's order.
 
-/** A drop of blood, its point up, its round bottom on (x, y). */
-const Drop = ({ x, y, s = 1 }: { x: number; y: number; s?: number }) => (
-  <At x={x} y={y} s={s} className="text-destructive">
-    <path d="M0 -11C2 -6 4 -3 4 0A4 4 0 0 1 -4 0C-4 -3 -2 -6 0 -11Z" fill="currentColor" strokeWidth={1} />
-  </At>
-);
-
-/** A hand coming up out of the ground at (x, y), leaning by tilt degrees. */
-const ZombieHand = ({ x, y, tilt = 0 }: { x: number; y: number; tilt?: number }) => (
-  <g transform={`translate(${x} ${y}) rotate(${tilt})`} className="text-muted-foreground">
-    <path d="M-16 0Q0 -9 16 0" />
-    <path d="M-5 -3L-6 -26Q-9 -34 -7 -40M5 -3L6 -26L7 -38" />
-    <path d="M-7 -40L-11 -50M-3 -41L-4 -55M1 -41L2 -56M5 -39L8 -51M6 -29L13 -35" strokeWidth={1.8} />
-  </g>
-);
-
-/** An umbrella over (cx, top), 144 wide; its canopy spattered and dripping. */
-const Umbrella = ({ cx, top }: { cx: number; top: number }) => {
-  const b = top + 46;
-  const edge = [cx + 72, cx + 36, cx, cx - 36, cx - 72];
-  const canopy =
-    `M${cx - 72} ${b}Q${cx - 72} ${top + 2} ${cx} ${top}Q${cx + 72} ${top + 2} ${cx + 72} ${b}` +
-    edge.slice(1).map((x) => `Q${x + 18} ${b - 10} ${x} ${b}`).join("");
+/** A gas mask hanging by its strap from a nail at (x, y). */
+const GasMask = ({ x, y }: { x: number; y: number }) => {
+  const hatch = useHatch();
+  const face = `M${x - 50} ${y + 55}Q${x} ${y + 35} ${x + 50} ${y + 55}Q${x + 62} ${y + 95} ${x + 38} ${y + 128}Q${x} ${y + 148} ${x - 38} ${y + 128}Q${x - 62} ${y + 95} ${x - 50} ${y + 55}Z`;
   return (
     <g>
-      <path d={canopy} stroke="none" className="fill-background" />
-      <path d={canopy} />
-      <path d={`M${cx} ${top}Q${cx - 22} ${top + 14} ${cx - 36} ${b}M${cx} ${top}Q${cx + 22} ${top + 14} ${cx + 36} ${b}M${cx} ${top}L${cx} ${b}`} strokeWidth={1.5} />
-      <path d={`M${cx} ${top}L${cx} ${top - 9}`} />
-      <path d={`M${cx} ${b}L${cx} ${top + 104}Q${cx} ${top + 116} ${cx - 9} ${top + 116}Q${cx - 18} ${top + 116} ${cx - 18} ${top + 107}`} />
+      <path d={`M${x} ${y + 2}Q${x - 40} ${y + 20} ${x - 50} ${y + 60}M${x} ${y + 2}Q${x + 40} ${y + 20} ${x + 50} ${y + 60}`} strokeWidth={1.8} />
+      <path d={face} stroke="none" className="fill-background" />
+      <path d={face} />
+      {[-22, 22].map((dx) => (
+        <g key={dx}>
+          <ellipse cx={x + dx} cy={y + 80} rx={15} ry={13} stroke="none" fill={hatch.ink} opacity={0.5} />
+          <path d={ellipse(x + dx, y + 80, 15, 13)} />
+        </g>
+      ))}
+      <path d={`M${x - 12} ${y + 122}L${x - 10} ${y + 132}M${x + 12} ${y + 122}L${x + 10} ${y + 132}`} />
+      <circle cx={x} cy={y + 146} r={17} className="fill-background" />
+      <path d={`M${x - 9} ${y + 140}L${x + 9} ${y + 140}M${x - 11} ${y + 146}L${x + 11} ${y + 146}M${x - 9} ${y + 152}L${x + 9} ${y + 152}`} strokeWidth={1.5} />
+      <circle cx={x} cy={y} r={3} fill="currentColor" stroke="none" />
     </g>
   );
 };
 
-/** What's left after: a prototype, or your page up in someone else's cloud, and it's raining blood out there. */
+/** Your hand reaching up from the bottom, its fingertips near (x, y). */
+const ReachingHand = ({ x, y }: { x: number; y: number }) => (
+  <At x={x} y={y} className="text-primary-text">
+    <path d="M-12 80L-10 30M10 80L9 30" />
+    <path d="M-10 30L-15 10M-5 26L-7 2M0 25L1 0M5 26L9 6M9 30L18 22" strokeWidth={1.8} />
+  </At>
+);
+
+/** The protection is there, on someone else's nail, just out of your reach. */
 export const ProblemSketch = () => (
   <Sketch id="sk-problem">
-    <Ground y={272} />
-    <Cloud x={110} y={4} s={1.8} hatched />
-    <App x={150} y={49} w={99} h={52} />
+    <GasMask x={200} y={30} />
     <Part at={1}>
-      {[
-        [146, 128], [176, 140], [198, 124], [232, 136], [262, 126], [120, 158], [292, 162], [104, 210], [312, 222],
-      ].map(([x, y]) => (
-        <Drop key={`${x}-${y}`} x={x!} y={y!} s={0.8} />
-      ))}
-    </Part>
-    <Part at={2}>
-      <Umbrella cx={210} top={148} />
-      <g className="text-destructive" fill="currentColor" stroke="none">
-        <circle cx={192} cy={158} r={4} />
-        <circle cx={200} cy={153} r={2} />
-        <circle cx={236} cy={160} r={3} />
-        <circle cx={226} cy={152} r={1.6} />
-        <circle cx={256} cy={172} r={2.4} />
-      </g>
-    </Part>
-    <Part at={3}>
-      <path d={`M246 194L246 204M282 194L282 210M138 194L138 200`} strokeWidth={1.5} className="text-destructive" />
-      <Drop x={246} y={212} s={0.7} />
-      <Drop x={282} y={218} s={0.7} />
-      <Person x={168} y={218} />
-    </Part>
-    <Part at={4}>
-      <ZombieHand x={64} y={272} tilt={-8} />
-      <ZombieHand x={338} y={272} tilt={10} />
+      <ReachingHand x={200} y={222} />
     </Part>
   </Sketch>
 );
