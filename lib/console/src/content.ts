@@ -60,13 +60,12 @@ export const PLANS = {
  */
 export const STORY = {
   hero: {
-    title: "All you need is the prompt.",
-    owned: "The rest is already yours.",
+    title: "You write the prompt.",
+    owned: "You own everything after it.",
     sub:
-      "You get the code it writes, the servers it runs on and the harness that " +
-      "writes it, and the platform under it all is free software too. Your " +
-      "servers need nothing to function that you don't have the code for. No " +
-      "lock-in, no license fees.",
+      "The code, the servers it runs on, and the agent and platform that build " +
+      "it, all free software. Nothing on your servers runs on code you can't " +
+      "change. No lock-in, no license fees.",
   },
   problem: {
     title: "AI builds it, Sure! But you lose it without protection!",
