@@ -14,7 +14,7 @@ import { GLYPH_SIZES, GLYPH_SPRITE } from "@/lib/glyphs";
 
 const SVG = "http://www.w3.org/2000/svg";
 /** Each glyph comes this many times, turned and sized a little differently. */
-const COPIES = 4;
+const COPIES = 8;
 /** What a click or double-click on these starts nothing for. */
 const INTERACTIVE = "a, button, input, textarea, select, summary, label, details, [role=button], [contenteditable]";
 
@@ -60,13 +60,16 @@ export function GlyphField() {
       });
     layer.replaceChildren(...glyphs.map((g) => g.el));
 
-    // U: the usual spacing between glyphs, which sizes every reach below.
+    // U: the usual spacing between glyphs. R: the pointer's and a click's
+    // reach, which stays the same however dense the glyphs are.
     let U = 0;
+    let R = 0;
     const scatter = () => {
       const W = innerWidth;
       const H = innerHeight;
       svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
       U = Math.sqrt((W * H) / glyphs.length);
+      R = Math.sqrt((W * H) / (GLYPH_SIZES.length * 4));
       const scale = Math.sqrt((W * H) / GLYPH_SIZES.length) / 330 / 4;
       const placed: Glyph[] = [];
       // Biggest first, so they find room.
@@ -139,11 +142,11 @@ export function GlyphField() {
     };
 
     // The background smoulder, and the patterns a click switches it to.
-    const idle: Pattern = { next: () => [pick(glyphs), pick(glyphs)], gap: () => rnd(150, 700) };
+    const idle: Pattern = { next: () => [pick(glyphs), pick(glyphs), pick(glyphs), pick(glyphs)], gap: () => rnd(150, 700) };
     const patterns: ((c: Point) => Pattern)[] = [
       // Haunt: the glyphs near the click keep stirring.
       (c) => {
-        const near = [...glyphs].sort((a, b) => dist(a, c) - dist(b, c)).slice(0, 18);
+        const near = [...glyphs].sort((a, b) => dist(a, c) - dist(b, c)).slice(0, 36);
         return { next: () => [pick(near)], gap: () => rnd(80, 260) };
       },
       // Tide: a band through the click, swept left to right and back.
@@ -177,7 +180,7 @@ export function GlyphField() {
       (c) => {
         const byDist = [...glyphs].sort((a, b) => dist(b, c) - dist(a, c));
         let k = 0;
-        return { next: () => [byDist[k++ % byDist.length]!], gap: () => 25 };
+        return { next: () => [byDist[k++ % byDist.length]!], gap: () => 12 };
       },
     ];
     let pattern = idle;
@@ -197,7 +200,7 @@ export function GlyphField() {
       at = { x: e.clientX, y: e.clientY };
       moved ||= requestAnimationFrame(() => {
         moved = 0;
-        const reach = U * 1.8;
+        const reach = R * 1.8;
         for (const g of glyphs) {
           const d = dist(g, at);
           if (d < reach * 0.45) ignite(g, rnd(900, 1500));
@@ -213,11 +216,11 @@ export function GlyphField() {
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0 || !onBackground(e)) return;
       const c = { x: e.clientX, y: e.clientY };
-      const reach = U * 5;
+      const reach = R * 5;
       const speed = reach / 450;
       for (const g of glyphs) {
         const d = dist(g, c);
-        if (d < reach) later(() => ignite(g, d < U * 1.6 ? 2600 : 900), d / speed);
+        if (d < reach) later(() => ignite(g, d < R * 1.6 ? 2600 : 900), d / speed);
       }
       pattern = patterns[mode++ % patterns.length]!(c);
       clearTimeout(revert);
