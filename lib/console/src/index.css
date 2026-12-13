@@ -240,13 +240,51 @@
 }
 
 /* Behind the front page's first screen, the glyphs of the Devil's letter
-   (public/glyphs.svg, from scripts/glyphs.py) in faint ink of the theme:
-   the field is a mask, so it takes the foreground's colour. The page fades
-   it out as the second screen scrolls in. */
+   (src/components/glyph-field.tsx): faint ink of the theme at rest, embers
+   when they burn. Stroke widths are in the glyphs' own units. */
 @layer components {
   .glyph-field {
-    background-color: color-mix(in srgb, var(--foreground) 7%, transparent);
-    mask: url("/glyphs.svg") center / cover no-repeat;
+    --glyph-ink: color-mix(in srgb, var(--foreground) 22%, transparent);
+    --glyph-lit: #c2410c;
+    --glyph-glow: #f97316;
+    --glyph-halo: #fb923c;
+    --glyph-halo-opacity: 0.35;
+  }
+  .dark .glyph-field {
+    --glyph-ink: color-mix(in srgb, var(--foreground) 20%, transparent);
+    --glyph-lit: #ffe2b0;
+    --glyph-glow: #ffaa3c;
+    --glyph-halo: #ff4d00;
+    --glyph-halo-opacity: 0.85;
+  }
+  .glyph-halo {
+    flood-color: var(--glyph-halo);
+    flood-opacity: var(--glyph-halo-opacity);
+  }
+  .glyph-glow {
+    flood-color: var(--glyph-glow);
+  }
+  .glyph-layer {
+    animation: glyph-in 1.2s ease-out both;
+  }
+  .glyph {
+    color: var(--glyph-ink);
+    stroke-width: 12;
+    transition: color 1.6s ease;
+  }
+  .glyph.lit {
+    color: var(--glyph-lit);
+    filter: url(#glyph-burn);
+    transition: color 0.2s;
+  }
+  .glyph.flicker {
+    animation: glyph-flick 0.11s steps(2) 3;
+  }
+  @keyframes glyph-in {
+    from { opacity: 0; }
+  }
+  @keyframes glyph-flick {
+    50% { opacity: 0.2; }
   }
 }
 
