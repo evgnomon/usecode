@@ -240,41 +240,28 @@
 }
 
 /* Behind the front page's first screen, the glyphs of the Devil's letter
-   (src/components/glyph-field.tsx): faint ink of the theme at rest, embers
-   when they burn. Stroke widths are in the glyphs' own units. */
+   (src/components/glyph-field.tsx): clear at rest, so they show the page's
+   background and hide, and faint grey ink while lit. Clear rather than the
+   background colour, so a hidden glyph never cuts through a lit one.
+   Stroke widths are in the glyphs' own units. */
 @layer components {
   .glyph-field {
-    --glyph-ink: color-mix(in srgb, var(--foreground) 22%, transparent);
-    --glyph-lit: #c2410c;
-    --glyph-glow: #f97316;
-    --glyph-halo: #fb923c;
-    --glyph-halo-opacity: 0.35;
+    --glyph-rest: color-mix(in srgb, var(--foreground) 0%, transparent);
+    --glyph-lit: color-mix(in srgb, var(--foreground) 22%, transparent);
   }
   .dark .glyph-field {
-    --glyph-ink: color-mix(in srgb, var(--foreground) 20%, transparent);
-    --glyph-lit: #ffe2b0;
-    --glyph-glow: #ffaa3c;
-    --glyph-halo: #ff4d00;
-    --glyph-halo-opacity: 0.85;
-  }
-  .glyph-halo {
-    flood-color: var(--glyph-halo);
-    flood-opacity: var(--glyph-halo-opacity);
-  }
-  .glyph-glow {
-    flood-color: var(--glyph-glow);
+    --glyph-lit: color-mix(in srgb, var(--foreground) 20%, transparent);
   }
   .glyph-layer {
     animation: glyph-in 1.2s ease-out both;
   }
   .glyph {
-    color: var(--glyph-ink);
+    color: var(--glyph-rest);
     stroke-width: 12;
     transition: color 1.6s ease;
   }
   .glyph.lit {
     color: var(--glyph-lit);
-    filter: url(#glyph-burn);
     transition: color 0.2s;
   }
   .glyph.flicker {

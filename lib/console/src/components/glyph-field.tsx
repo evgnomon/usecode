@@ -1,11 +1,11 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-// The glyphs of the Devil's letter (1676), scattered faint behind the front
-// page's first screen. They smoulder at random, burn where the pointer
-// passes, a click on the page's background sends a ring of light out and
-// stirs them in one of four patterns for a while, and a double-click lights
-// them all. The field fades as the page scrolls and is gone once the second
+// The glyphs of the Devil's letter (1676), hidden behind the front page's
+// first screen until they light up in faint grey: a few at random, the ones
+// the pointer passes, a ring spreading from a click on the page's
+// background and then one of four patterns for a while, and all of them on
+// a double-click. With reduced motion they stay hidden. The field fades as the page scrolls and is gone once the second
 // screen is in view. The look is .glyph-field in src/index.css; the glyphs
 // are public/glyphs.svg, from scripts/glyphs.py.
 
@@ -250,21 +250,6 @@ export function GlyphField() {
 
   return (
     <svg ref={ref} aria-hidden="true" className="glyph-field pointer-events-none fixed inset-0 -z-10 size-full overflow-visible">
-      <defs>
-        <filter id="glyph-burn" x="-150%" y="-150%" width="400%" height="400%">
-          <feGaussianBlur in="SourceAlpha" stdDeviation="64" result="b1" />
-          <feFlood className="glyph-halo" />
-          <feComposite in2="b1" operator="in" result="g1" />
-          <feGaussianBlur in="SourceAlpha" stdDeviation="16" result="b2" />
-          <feFlood className="glyph-glow" />
-          <feComposite in2="b2" operator="in" result="g2" />
-          <feMerge>
-            <feMergeNode in="g1" />
-            <feMergeNode in="g2" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
       <g className="glyph-layer" />
     </svg>
   );
