@@ -119,7 +119,9 @@ fn main() -> ExitCode {
             has("--ask"),
             has("--output"),
             has("--commands"),
-            !has("--no-shell"),
+            // A session of `uc --remote` is only the chat: a TUI's lines go
+            // to the model, never run as commands.
+            !session && !has("--no-shell"),
             search,
         );
     }

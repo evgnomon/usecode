@@ -10,7 +10,9 @@
 //! Every session is a uc of its own, started in the remote's working
 //! directory (or the one `open` names) with the flags `uc --remote` was
 //! given, talking to it over a socket (see `chat::headless`); what it prints
-//! besides comes in as `raw` events. A session goes on when the TUIs that
+//! besides comes in as `raw` events. A session is only the chat: every line a
+//! TUI sends goes to the model, none runs as a command the way a line starting
+//! with a program does in `uc` on a terminal. A session goes on when the TUIs that
 //! opened it leave, and every paired TUI sees and can type into every one,
 //! like tmux. They end when their uc exits, are closed, or the remote stops.
 
