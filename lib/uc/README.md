@@ -358,8 +358,8 @@ before stay known.
 The TUI is just the chat: sessions are tabs on the left, and each one is a
 whole uc on its remote, doing everything uc does there. Ctrl-T opens a
 session and asks which remote it goes on (or lets you paste a new URL),
-Enter sends, Esc stops the model, Alt-Up/Down switches tabs, Ctrl-W closes a
-session and Ctrl-Q leaves the TUI. Sessions keep going on the remote when you
+Enter sends, Esc stops the model, Alt-Up/Down switches tabs, Ctrl-D (or Ctrl-W)
+closes a session and Ctrl-Q leaves the TUI. Sessions keep going on the remote when you
 leave, and everyone paired sees them all and can type into them, like tmux.
 The remote keeps its keys in `~/.local/state/usecode/remote/<port>`, the TUI in
 `~/.local/state/usecode/tui`, and the TUI's remotes are in `remotes.yaml` in

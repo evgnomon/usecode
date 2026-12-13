@@ -11,7 +11,7 @@
 //! `remotes.yaml` in the user config, and connected to again by themselves.
 //!
 //! Keys: Enter sends, Alt-Enter or Ctrl-J starts a new line, Esc stops the
-//! model, Ctrl-T opens a session, Ctrl-W closes one, Alt-Up/Down (or
+//! model, Ctrl-T opens a session, Ctrl-W or Ctrl-D closes one, Alt-Up/Down (or
 //! Ctrl-Up/Down, Alt-1..9) switch, PgUp/PgDn scroll, Up/Down go through what
 //! was sent, Ctrl-C clears the line or quits, Ctrl-Q quits. The sessions go
 //! on on their remotes. A click on a session switches to it, the wheel
@@ -580,8 +580,8 @@ fn render(entries: &[Entry], width: usize, me: &str) -> Vec<Line<'static>> {
             }
             Entry::Exited(code) => {
                 let text = match code {
-                    Some(0) | None => "the session ended (Ctrl-W closes it)".to_string(),
-                    Some(c) => format!("the session ended with {c} (Ctrl-W closes it)"),
+                    Some(0) | None => "the session ended (Ctrl-D closes it)".to_string(),
+                    Some(c) => format!("the session ended with {c} (Ctrl-D closes it)"),
                 };
                 out.extend(plain_line(
                     "· ",
@@ -872,7 +872,7 @@ impl App {
             KeyCode::Char('t') | KeyCode::Char('n') if ctrl => {
                 self.overlay = Some(Overlay::Pick(0))
             }
-            KeyCode::Char('w') if ctrl => {
+            KeyCode::Char('w') | KeyCode::Char('d') if ctrl => {
                 if !self.tabs.is_empty() {
                     self.overlay = Some(Overlay::Close);
                 }
@@ -1039,10 +1039,15 @@ impl App {
                 _ => self.overlay = Some(Overlay::Add(text)),
             },
             Overlay::Close => {
-                if matches!(
-                    key.code,
-                    KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter
-                ) {
+                // Ctrl-D again says yes, as Ctrl-D twice closes it.
+                let ctrl_d = key.code == KeyCode::Char('d')
+                    && key.modifiers.contains(KeyModifiers::CONTROL);
+                if ctrl_d
+                    || matches!(
+                        key.code,
+                        KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter
+                    )
+                {
                     self.send_to_current(json!({"op": "close"}));
                 }
             }
@@ -1080,7 +1085,7 @@ impl App {
         match &self.overlay {
             Some(Overlay::Pick(sel)) => self.draw_pick(frame, *sel),
             Some(Overlay::Add(text)) => draw_add(frame, text),
-            Some(Overlay::Close) => draw_confirm(frame, "Close this session on its remote? y/N"),
+            Some(Overlay::Close) => draw_confirm(frame, "Close this session on its remote? y/N (^D yes)"),
             None => {}
         }
     }
@@ -1344,7 +1349,7 @@ impl App {
             ));
         }
         let keys =
-            "  Enter send · Esc stop · ^T new · ^W close · Alt-↑↓ switch · PgUp/PgDn · ^Q quit";
+            "  Enter send · Esc stop · ^T new · ^D close · Alt-↑↓ switch · PgUp/PgDn · ^Q quit";
         spans.push(Span::styled(keys, dim));
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
     }
@@ -1469,7 +1474,7 @@ pub fn main(args: &[String]) -> ExitCode {
         println!("a URL, the one `uc --remote` printed, it pairs with that remote first and");
         println!("keeps it in remotes.yaml in the user config, so next time it connects by");
         println!("itself. Sessions are tabs on the left, of every remote; Ctrl-T opens one.");
-        println!("Enter sends, Esc stops the model, Ctrl-W closes a session, Alt-Up/Down");
+        println!("Enter sends, Esc stops the model, Ctrl-D closes a session, Alt-Up/Down");
         println!("switches, Ctrl-Q quits (the sessions go on on their remotes).");
         return ExitCode::SUCCESS;
     }
