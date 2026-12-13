@@ -14,13 +14,15 @@
 //! model, Ctrl-T opens a session, Ctrl-W closes one, Alt-Up/Down (or
 //! Ctrl-Up/Down, Alt-1..9) switch, PgUp/PgDn scroll, Up/Down go through what
 //! was sent, Ctrl-C clears the line or quits, Ctrl-Q quits. The sessions go
-//! on on their remotes.
+//! on on their remotes. A click on a session switches to it, the wheel
+//! scrolls; Shift-drag selects text, as the mouse is the TUI's.
 
 use super::{Identity, MAX_LINE, PairUrl, recv, send};
 use anyhow::{Context, Result, bail};
 use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyCode, KeyEvent,
-    KeyEventKind, KeyModifiers,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+    EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use futures_util::StreamExt;
 use ratatui::Frame;
@@ -628,6 +630,10 @@ struct App {
     tick: usize,
     quit: bool,
     ui: UnboundedSender<Net>,
+    /// Where the list of sessions was last drawn, and the first item shown,
+    /// to tell which one a click is on.
+    sidebar: Rect,
+    sidebar_offset: usize,
 }
 
 impl App {
@@ -1079,7 +1085,7 @@ impl App {
         }
     }
 
-    fn draw_tabs(&self, frame: &mut Frame, area: Rect) {
+    fn draw_tabs(&mut self, frame: &mut Frame, area: Rect) {
         let dim = Style::default().fg(Color::DarkGray);
         let width = area.width.saturating_sub(4) as usize;
         let mut items: Vec<ListItem> = self
@@ -1125,15 +1131,66 @@ impl App {
         if !self.tabs.is_empty() {
             state.select(Some(self.current));
         }
+        let block = Block::default()
+            .borders(Borders::RIGHT)
+            .border_style(dim)
+            .title(" sessions ");
+        self.sidebar = block.inner(area);
         let list = List::new(items)
-            .block(
-                Block::default()
-                    .borders(Borders::RIGHT)
-                    .border_style(dim)
-                    .title(" sessions "),
-            )
+            .block(block)
             .highlight_style(Style::default().bg(Color::Rgb(40, 44, 52)));
         frame.render_stateful_widget(list, area, &mut state);
+        self.sidebar_offset = state.offset();
+    }
+
+    /// The item of the sessions list at row `row` of the screen: a tab, or
+    /// `tabs.len()` for "+ new session".
+    fn sidebar_item(&self, column: u16, row: u16) -> Option<usize> {
+        let area = self.sidebar;
+        if column < area.x
+            || column >= area.x + area.width
+            || row < area.y
+            || row >= area.y + area.height
+        {
+            return None;
+        }
+        let mut y = area.y;
+        for i in self.sidebar_offset..=self.tabs.len() {
+            y += if i < self.tabs.len() { 2 } else { 1 };
+            if row < y {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    fn on_mouse(&mut self, mouse: MouseEvent) {
+        if self.overlay.is_some() {
+            return;
+        }
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                match self.sidebar_item(mouse.column, mouse.row) {
+                    Some(i) if i < self.tabs.len() => {
+                        self.message = None;
+                        self.select(i);
+                    }
+                    Some(_) => self.overlay = Some(Overlay::Pick(0)),
+                    None => {}
+                }
+            }
+            MouseEventKind::ScrollUp => {
+                if let Some(tab) = self.tab() {
+                    tab.scroll += 3;
+                }
+            }
+            MouseEventKind::ScrollDown => {
+                if let Some(tab) = self.tab() {
+                    tab.scroll = tab.scroll.saturating_sub(3);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn input_lines(&self, width: usize) -> (Vec<Line<'static>>, (u16, u16)) {
@@ -1477,12 +1534,14 @@ async fn run(url: Option<&str>) -> Result<()> {
         tick: 0,
         quit: false,
         ui,
+        sidebar: Rect::default(),
+        sidebar_offset: 0,
     };
     for r in 0..app.remotes.len() {
         app.connect(r);
     }
     let mut terminal = ratatui::init();
-    let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
+    let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste, EnableMouseCapture);
     let mut events = EventStream::new();
     let mut ticker = tokio::time::interval(Duration::from_millis(120));
     let result: Result<()> = async {
@@ -1492,6 +1551,7 @@ async fn run(url: Option<&str>) -> Result<()> {
                 Some(event) = events.next() => match event? {
                     Event::Key(key) => app.on_key(key),
                     Event::Paste(text) => app.on_paste(text),
+                    Event::Mouse(mouse) => app.on_mouse(mouse),
                     _ => {}
                 },
                 Some(msg) = net.recv() => {
@@ -1515,7 +1575,7 @@ async fn run(url: Option<&str>) -> Result<()> {
         }
     }
     .await;
-    let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
+    let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste, DisableMouseCapture);
     ratatui::restore();
     result
 }
