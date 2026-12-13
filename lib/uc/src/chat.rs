@@ -203,6 +203,10 @@ static GROUPS: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
 /// line being typed is sent.
 static CLEARED: AtomicBool = AtomicBool::new(false);
 
+/// Set when Ctrl-D was pressed: at the prompt, at a question or while the
+/// model works, it closes the session once the model is stopped.
+static QUIT: AtomicBool = AtomicBool::new(false);
+
 /// The AI is on and typed commands run straight away: what the prompt loop
 /// decides from, kept for the line editor to color the line the same way.
 static AI: AtomicBool = AtomicBool::new(false);
@@ -829,6 +833,10 @@ async fn run(
         // What the last line did is in the session's file before the next.
         session.save();
         follow_session(&session.prompts);
+        if QUIT.swap(false, Ordering::Relaxed) {
+            eprintln!();
+            return Ok(());
+        }
         let Some(line) = read_prompt(&prompt())? else {
             eprintln!();
             return Ok(());
@@ -4212,6 +4220,11 @@ fn watch_escape(stop: &AtomicBool) -> bool {
         if n == 1 && buf[0] == 0x1b {
             break true;
         }
+        // Ctrl-D stops the model like Esc, and closes the session after.
+        if n == 1 && buf[0] == 0x04 {
+            QUIT.store(true, Ordering::Relaxed);
+            break true;
+        }
         if n <= 0 {
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -4886,6 +4899,17 @@ impl ConditionalEventHandler for ClearScreen {
     }
 }
 
+/// Ctrl-D at the prompt or a question: closes the session, whatever is typed
+/// on the line. At a question the model asked it stops the model first.
+struct CloseSession;
+
+impl ConditionalEventHandler for CloseSession {
+    fn handle(&self, _: &Event, _: RepeatCount, _: bool, _: &EventContext) -> Option<Cmd> {
+        QUIT.store(true, Ordering::Relaxed);
+        Some(Cmd::Interrupt)
+    }
+}
+
 impl std::fmt::Display for Stopped {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("stopped")
@@ -5413,6 +5437,10 @@ fn read_line(prompt: &str) -> Result<Option<String>> {
             EventHandler::Conditional(Box::new(ClearScreen)),
         );
         new.bind_sequence(
+            KeyEvent::ctrl('D'),
+            EventHandler::Conditional(Box::new(CloseSession)),
+        );
+        new.bind_sequence(
             KeyEvent::new(' ', Modifiers::NONE),
             EventHandler::Conditional(Box::new(voice::HoldToTalk)),
         );
@@ -5441,6 +5469,12 @@ fn read_line(prompt: &str) -> Result<Option<String>> {
             None => Ok(Some(line)),
         },
         Some(Err(ReadlineError::Eof)) => Ok(None),
+        // Ctrl-D: the session closes once the model, if it works, is stopped.
+        Some(Err(ReadlineError::Interrupted))
+            if QUIT.load(Ordering::Relaxed) && !BUSY.load(Ordering::Relaxed) =>
+        {
+            Ok(None)
+        }
         Some(Err(ReadlineError::Interrupted)) if BUSY.load(Ordering::Relaxed) => {
             Err(Stopped.into())
         }
