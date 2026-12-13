@@ -9,8 +9,8 @@
   --line: #262d38;
   --fg: #e7edf5;
   --muted: #9aa7b8;
-  --accent: #7aa2ff;
-  --accent-soft: rgba(122, 162, 255, 0.12);
+  --accent: #dc9723; /* the icon's amber */
+  --accent-soft: rgba(220, 151, 35, 0.12);
   --radius: 12px;
   --wrap: 1040px;
 }
@@ -40,7 +40,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 /* header */
 .topbar { border-bottom: 1px solid var(--line); position: sticky; top: 0; background: rgba(13, 17, 23, 0.9); backdrop-filter: blur(8px); z-index: 10; }
 .topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 60px; }
-.brand { color: var(--fg); font-weight: 650; font-size: 1.05rem; }
+.brand { color: var(--fg); font-weight: 650; font-size: 1.05rem; display: inline-flex; align-items: center; gap: 10px; }
+.brand:hover { text-decoration: none; }
 .brand span { color: var(--muted); font-weight: 400; }
 .nav { display: flex; gap: 18px; flex-wrap: wrap; }
 .nav a { color: var(--muted); font-size: 0.95rem; }

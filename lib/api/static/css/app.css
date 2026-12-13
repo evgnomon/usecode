@@ -10,11 +10,14 @@
   --text: #16181c;
   --text-muted: #6b7280;
   --border: #e5e7eb;
-  --accent: #5b8def;
-  --accent-text: #ffffff;
+  /* The icon's amber: fills take dark text; text in the accent gets the
+     deeper amber on light, so it keeps its contrast. */
+  --accent: #dc9723;
+  --accent-text: #1a1205;
+  --accent-ink: #845b15;
   --bubble-agent: #f0f1f4;
-  --bubble-user: #5b8def;
-  --bubble-user-text: #ffffff;
+  --bubble-user: #dc9723;
+  --bubble-user-text: #1a1205;
   --online: #34c759;
   --away: #f2a93b;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -29,6 +32,7 @@
     --text-muted: #9aa0aa;
     --border: #2a2c30;
     --bubble-agent: #202226;
+    --accent-ink: #dc9723;
   }
 }
 * {
@@ -94,6 +98,10 @@ button {
   max-width: 340px;
   text-align: center;
 }
+.login-logo {
+  display: block;
+  margin: 0 auto 12px;
+}
 .login-card h1 {
   margin: 0 0 8px;
 }
@@ -129,7 +137,7 @@ button {
 .login-link {
   border: none;
   background: none;
-  color: var(--accent);
+  color: var(--accent-ink);
   cursor: pointer;
 }
 

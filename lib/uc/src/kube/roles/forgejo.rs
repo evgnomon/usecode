@@ -85,7 +85,9 @@
 //!
 //! It wears usecode's colours: the console's icon is the logo and favicon
 //! (from the `forgejo-brand` ConfigMap, over Forgejo's own in
-//! `$GITEA_CUSTOM/public/assets/img`), and someone not logged in lands on
+//! `$GITEA_CUSTOM/public/assets/img`), the icon's amber is the primary
+//! colour of the light, dark and auto themes (`forgejo-theme`, a
+//! `custom/header` template), and someone not logged in lands on
 //! the login page rather than Forgejo's home page. The footer doesn't say
 //! "Powered by Forgejo" or which version it runs.
 //!
@@ -184,6 +186,11 @@ const ICON_SVG: &str = include_str!("../../../../console/public/icon.svg");
 const ICON_192: &[u8] = include_bytes!("../../../../console/public/icon-192.png");
 const ICON_512: &[u8] = include_bytes!("../../../../console/public/icon-512.png");
 const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../../../../console/public/apple-touch-icon.png");
+/// The ConfigMap with the `custom/header` template that puts usecode's
+/// amber over Forgejo's orange, and where Forgejo looks for it.
+const THEME: &str = "forgejo-theme";
+const THEME_DIR: &str = "/data/gitea/templates/custom";
+const HEADER_TMPL: &str = include_str!("forgejo-theme/header.tmpl");
 /// The password of the mail account notifications go out from, its key,
 /// and the environment variable a run takes it from.
 const SMTP_SECRET: &str = "forgejo-smtp";
@@ -210,6 +217,26 @@ fn brand() -> Value {
             "apple-touch-icon.png": b64(APPLE_TOUCH_ICON),
         },
     })
+}
+
+/// The ConfigMap Forgejo takes its `custom/header` template from.
+fn theme() -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": THEME, "namespace": NAMESPACE},
+        "data": {"header.tmpl": HEADER_TMPL},
+    })
+}
+
+/// A short hash of [`HEADER_TMPL`] on the pod: Forgejo reads its templates
+/// once, at start, so a new one restarts it.
+fn theme_version() -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(HEADER_TMPL.as_bytes())[..6]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// What the user decided, from the variables.
@@ -387,7 +414,7 @@ impl Settings {
             Some(port) => server["SSH_PORT"] = json!(port),
             None => server["DISABLE_SSH"] = json!(true),
         }
-        let mut extra = [self.site().objects(), vec![brand()]].concat();
+        let mut extra = [self.site().objects(), vec![brand(), theme()]].concat();
         if !self.traefik {
             if let Some(port) = self.ssh_port {
                 extra.extend(ssh_objects(port));
@@ -414,6 +441,7 @@ impl Settings {
                 ]}]
             }}},
             "gitea": {
+                "podAnnotations": {"usecode.dev/theme": theme_version()},
                 "admin": {
                     "existingSecret": ADMIN_SECRET,
                     "email": self.admin_email,
@@ -432,10 +460,14 @@ impl Settings {
             },
             // The Gateway and its routes, next to the chart's own objects.
             "extraDeploy": extra,
-            // usecode's logo and favicons over Forgejo's.
-            "extraVolumes": [{"name": "brand", "configMap": {"name": BRAND}}],
+            // usecode's logo, favicons and colours over Forgejo's.
+            "extraVolumes": [
+                {"name": "brand", "configMap": {"name": BRAND}},
+                {"name": "theme", "configMap": {"name": THEME}},
+            ],
             "extraContainerVolumeMounts": [
-                {"name": "brand", "mountPath": BRAND_DIR, "readOnly": true}
+                {"name": "brand", "mountPath": BRAND_DIR, "readOnly": true},
+                {"name": "theme", "mountPath": THEME_DIR, "readOnly": true},
             ],
             "resources": {
                 "requests": {"cpu": "100m", "memory": "256Mi"},
@@ -1984,7 +2016,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|o| o["kind"] == "ConfigMap")
+            .find(|o| o["kind"] == "ConfigMap" && o["metadata"]["name"] == BRAND)
             .unwrap();
         assert!(brand["data"]["logo.svg"].as_str().unwrap().contains("<svg"));
         assert_eq!(brand["data"]["favicon.svg"], brand["data"]["logo.svg"]);
@@ -1998,6 +2030,21 @@ mod tests {
         }
         assert_eq!(v["extraVolumes"][0]["configMap"]["name"], BRAND);
         assert_eq!(v["extraContainerVolumeMounts"][0]["mountPath"], BRAND_DIR);
+        let theme = v["extraDeploy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["kind"] == "ConfigMap" && o["metadata"]["name"] == THEME)
+            .unwrap();
+        let header = theme["data"]["header.tmpl"].as_str().unwrap();
+        assert!(header.contains(":root[data-theme=\"forgejo-dark\"]"));
+        assert!(header.contains("--color-primary: #dc9723;"));
+        assert_eq!(v["extraVolumes"][1]["configMap"]["name"], THEME);
+        assert_eq!(v["extraContainerVolumeMounts"][1]["mountPath"], THEME_DIR);
+        assert_eq!(
+            v["gitea"]["podAnnotations"]["usecode.dev/theme"],
+            theme_version()
+        );
     }
 
     #[test]

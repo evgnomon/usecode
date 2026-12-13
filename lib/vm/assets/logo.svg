@@ -10,7 +10,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
         font-family: 'Courier New', monospace;
         font-size: 72px;
         font-weight: bold;
-        fill: #F7A41D;
+        fill: #DC9723;
       }
       .vm-bg {
         fill: #2B2B2B;

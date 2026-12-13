@@ -1,0 +1,96 @@
+{{/*
+License-Identifier: HGL
+Copyright (C) The Usecode Authors (see AUTHORS)
+
+usecode's amber (the icon's, lib/console/art/usecode.svg) as Forgejo's
+primary colour, over its own orange, in the light, dark and auto themes.
+"dark-N" is towards more contrast, "light-N" towards less, as in Forgejo's
+own themes. The light theme takes a deeper amber, so links and white text
+on buttons keep their contrast.
+*/}}
+<style>
+:root[data-theme="forgejo-light"],
+:root[data-theme="forgejo-auto"] {
+  --color-primary: #916417;
+  --color-primary-contrast: #ffffff;
+  --color-primary-dark-1: #845b15;
+  --color-primary-dark-2: #775213;
+  --color-primary-dark-3: #775213;
+  --color-primary-dark-4: #6a4811;
+  --color-primary-dark-5: #6a4811;
+  --color-primary-dark-6: #5d3f0f;
+  --color-primary-dark-7: #4a3211;
+  --color-primary-light-1: #a7731b;
+  --color-primary-light-2: #c2851f;
+  --color-primary-light-3: #dc9723;
+  --color-primary-light-4: #e4b058;
+  --color-primary-light-5: #f1d5a3;
+  --color-primary-light-6: #f5eee1;
+  --color-primary-light-7: #fbf7ef;
+  --color-primary-alpha-10: #91641719;
+  --color-primary-alpha-20: #91641733;
+  --color-primary-alpha-30: #9164174b;
+  --color-primary-alpha-40: #91641766;
+  --color-primary-alpha-50: #91641780;
+  --color-primary-alpha-60: #91641799;
+  --color-primary-alpha-70: #916417b3;
+  --color-primary-alpha-80: #916417cc;
+  --color-primary-alpha-90: #916417e1;
+}
+:root[data-theme="forgejo-dark"] {
+  --color-primary: #dc9723;
+  --color-primary-contrast: #000000;
+  --color-primary-dark-1: #e0a139;
+  --color-primary-dark-2: #e4b058;
+  --color-primary-dark-3: #ebc27e;
+  --color-primary-dark-4: #f1d5a3;
+  --color-primary-dark-5: #f5e4c4;
+  --color-primary-dark-6: #f5eee1;
+  --color-primary-dark-7: #fbf7ef;
+  --color-primary-light-1: #c2851f;
+  --color-primary-light-2: #a7731b;
+  --color-primary-light-3: #916417;
+  --color-primary-light-4: #775213;
+  --color-primary-light-5: #6a4811;
+  --color-primary-light-6: #5d3f0f;
+  --color-primary-light-7: #4a3211;
+  --color-primary-alpha-10: #a7731b19;
+  --color-primary-alpha-20: #a7731b33;
+  --color-primary-alpha-30: #a7731b4b;
+  --color-primary-alpha-40: #a7731b66;
+  --color-primary-alpha-50: #a7731b80;
+  --color-primary-alpha-60: #a7731b99;
+  --color-primary-alpha-70: #a7731bb3;
+  --color-primary-alpha-80: #a7731bcc;
+  --color-primary-alpha-90: #a7731be1;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="forgejo-auto"] {
+    --color-primary: #dc9723;
+    --color-primary-contrast: #000000;
+    --color-primary-dark-1: #e0a139;
+    --color-primary-dark-2: #e4b058;
+    --color-primary-dark-3: #ebc27e;
+    --color-primary-dark-4: #f1d5a3;
+    --color-primary-dark-5: #f5e4c4;
+    --color-primary-dark-6: #f5eee1;
+    --color-primary-dark-7: #fbf7ef;
+    --color-primary-light-1: #c2851f;
+    --color-primary-light-2: #a7731b;
+    --color-primary-light-3: #916417;
+    --color-primary-light-4: #775213;
+    --color-primary-light-5: #6a4811;
+    --color-primary-light-6: #5d3f0f;
+    --color-primary-light-7: #4a3211;
+    --color-primary-alpha-10: #a7731b19;
+    --color-primary-alpha-20: #a7731b33;
+    --color-primary-alpha-30: #a7731b4b;
+    --color-primary-alpha-40: #a7731b66;
+    --color-primary-alpha-50: #a7731b80;
+    --color-primary-alpha-60: #a7731b99;
+    --color-primary-alpha-70: #a7731bb3;
+    --color-primary-alpha-80: #a7731bcc;
+    --color-primary-alpha-90: #a7731be1;
+  }
+}
+</style>

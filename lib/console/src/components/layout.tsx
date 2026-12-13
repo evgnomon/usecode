@@ -134,7 +134,7 @@ function SiteMenu({ hotkeys, onClose, onLogout }: { hotkeys: boolean; onClose?: 
 function Brand({ onClick, className }: { onClick?: () => void; className?: string }) {
   return (
     <Link href="/" onClick={onClick} className={cn("flex items-center gap-2 font-medium text-bar-fg", className)}>
-      <img src="/icon.svg" alt="" width={18} height={18} className="size-4.5 rounded-[4px]" />
+      <img src="/icon.svg" alt="" width={18} height={18} className="size-4.5" />
       <span>
         usecode<span className="font-normal text-bar-muted">.dev</span>
       </span>

@@ -1279,7 +1279,7 @@ impl App {
 
     fn input_lines(&self, width: usize) -> (Vec<Line<'static>>, (u16, u16)) {
         let prompt = Style::default()
-            .fg(Color::Rgb(247, 147, 26))
+            .fg(Color::Rgb(220, 151, 35))
             .add_modifier(Modifier::BOLD);
         let mut lines = Vec::new();
         let mut line: Vec<Span<'static>> = vec![Span::styled("₿ ", prompt)];

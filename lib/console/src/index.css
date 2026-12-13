@@ -7,13 +7,13 @@
  * Declare, then delegate. One token set, two themes, as shadcn/ui variables.
  * Light is the default; .dark on <html> (set by /theme.js before the page
  * paints) switches it, and .light or .dark on any element shows that theme
- * inside. The accent and the states come from one palette, gruvbox's,
- * as the shell bar does. Orange is the accent, for what's yours, the
- * agent's in-progress work, focus and the one primary action: primary for
- * fills, primary-text for text and lines (the light theme needs a deeper
- * one there). The states (desired, reconciling, settled, drift, failed) are
- * the only other colours; drift is gruvbox's yellow and failed its red, made
- * to stay apart from the orange.
+ * inside. The accent is the icon's amber (art/usecode.svg), for what's
+ * yours, the agent's in-progress work, focus and the one primary action:
+ * primary for fills, primary-text for text and lines (the light theme
+ * needs deeper ones of the same hue there, for contrast). The states
+ * (desired, reconciling, settled, drift, failed) are the only other
+ * colours, from gruvbox as the shell bar is; drift is its yellow and failed
+ * its red.
  */
 
 @import "tailwindcss";
@@ -64,9 +64,9 @@
   --card-foreground: #15181d;
   --popover: #ffffff;
   --popover-foreground: #15181d;
-  --primary: #d65d0e;
+  --primary: #b0791c;
   --primary-foreground: #1a1205;
-  --primary-text: #af3a03;
+  --primary-text: #845b15;
   --secondary: #f4f5f7;
   --secondary-foreground: #15181d;
   --muted: #f4f5f7;
@@ -77,9 +77,9 @@
   --border: #e4e6ea;
   --border-strong: #cdd1d8;
   --input: #cdd1d8;
-  --ring: #af3a03;
-  --agent-soft: rgba(214, 93, 14, 0.08);
-  --agent-glow: rgba(214, 93, 14, 0.2);
+  --ring: #845b15;
+  --agent-soft: rgba(176, 121, 28, 0.08);
+  --agent-glow: rgba(176, 121, 28, 0.2);
   --settled: #2f7a55;
   --settled-soft: rgba(47, 122, 85, 0.08);
   --drift: #8f5d10;
@@ -96,9 +96,9 @@
   --card-foreground: #e6e8eb;
   --popover: #16191e;
   --popover-foreground: #e6e8eb;
-  --primary: #fe8019;
+  --primary: #dc9723;
   --primary-foreground: #1a1205;
-  --primary-text: #fe8019;
+  --primary-text: #dc9723;
   --secondary: #1c2026;
   --secondary-foreground: #e6e8eb;
   --muted: #1c2026;
@@ -109,9 +109,9 @@
   --border: #262a31;
   --border-strong: #353a43;
   --input: #353a43;
-  --ring: #fe8019;
-  --agent-soft: rgba(254, 128, 25, 0.1);
-  --agent-glow: rgba(254, 128, 25, 0.26);
+  --ring: #dc9723;
+  --agent-soft: rgba(220, 151, 35, 0.1);
+  --agent-glow: rgba(220, 151, 35, 0.26);
   --settled: #5cc48e;
   --settled-soft: rgba(92, 196, 142, 0.1);
   --drift: #fabd2f;

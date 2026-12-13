@@ -13,3 +13,10 @@ middle of the pen stroke, coloured by `currentColor`.
 
 `scripts/glyphs.py` scatters them into `public/glyphs.svg`, the faint
 backdrop of the front page's first screen. Run it after changing the glyphs.
+
+`usecode.svg` is usecode's icon, as it was drawn. `scripts/icons.sh` makes
+everything else from it: `public/icon.svg` (squared and slimmed), the PNGs,
+and the copies the usecode.dev site serves. Its colours are the accent
+everywhere: amber `#dc9723`, a deeper `#a97218`, cream `#f5eee1` and the
+near-black ink. The deeper amber (`#b0791c` fills, `#845b15` text) is what
+light backgrounds get, so text keeps its contrast.

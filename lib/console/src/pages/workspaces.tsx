@@ -515,9 +515,9 @@ export function Workspaces() {
             </div>
           ) : null}
           {tip ? (
-            <div className="absolute top-3 right-3 z-10 flex max-w-[min(90%,60ch)] items-start gap-3 rounded-md border border-[#d79921]/40 bg-[#1d2021]/95 px-3 py-2 text-sm text-[#d5c4a1] shadow">
+            <div className="absolute top-3 right-3 z-10 flex max-w-[min(90%,60ch)] items-start gap-3 rounded-md border border-[#dc9723]/40 bg-[#1d2021]/95 px-3 py-2 text-sm text-[#d5c4a1] shadow">
               <span role="note">
-                <span className="text-[#fabd2f]">Tip: </span>
+                <span className="text-[#dc9723]">Tip: </span>
                 {tip}
               </span>
               <button
@@ -809,7 +809,7 @@ function NameInput({
         else if (e.key === "Escape") finish(null);
       }}
       onBlur={(e) => finish(e.currentTarget.value)}
-      className="min-w-0 flex-1 rounded border border-[#d79921]/60 bg-[#1d2021] px-1.5 py-0.5 font-mono text-xs text-[#ebdbb2] outline-none"
+      className="min-w-0 flex-1 rounded border border-[#dc9723]/60 bg-[#1d2021] px-1.5 py-0.5 font-mono text-xs text-[#ebdbb2] outline-none"
     />
   );
 }

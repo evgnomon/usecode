@@ -22,7 +22,8 @@
 //! under `uc:`) says otherwise. Anyone who can reach the port drives a shell
 //! as this user, so on any address but loopback it wants a token,
 //! `UC_SERVE_TOKEN`, sent as `Authorization: Bearer <token>` or `?token=`.
-//! `/health` says ok; `/fonts/` has the page's font, Cascadia Mono Nerd Font.
+//! `/health` says ok; `/fonts/` has the page's font, Cascadia Mono Nerd Font;
+//! `/icon.svg` is usecode's icon, the console's.
 
 use anyhow::{Context, Result, bail};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -47,6 +48,8 @@ use tokio::sync::mpsc;
 
 const DEFAULT_LISTEN: &str = "127.0.0.1:4777";
 const PAGE: &str = include_str!("serve.html");
+/// usecode's icon, the page's favicon.
+const ICON: &str = include_str!("../../../console/public/icon.svg");
 /// Cascadia Mono Nerd Font (CaskaydiaMono NF Mono, SIL OFL), the console's
 /// own copy: the letters in three weights and the Nerd Font icons. They are
 /// WOFF2 with no glyf transform (fontTools' `transform_tables=()`): restty
@@ -214,6 +217,7 @@ async fn run(listen: &str, passed: Vec<String>) -> Result<()> {
         .route("/", get(page))
         .route("/health", get(|| async { "ok" }))
         .route("/fonts/{name}", get(font))
+        .route("/icon.svg", get(icon))
         .route("/ws", get(socket))
         .with_state(shared.clone());
     let listener = tokio::net::TcpListener::bind(addr)
@@ -448,6 +452,18 @@ fn fonts_version() -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+/// [`ICON`]; it never changes within a build.
+async fn icon() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        ICON,
+    )
+        .into_response()
 }
 
 /// One of [`FONTS`]; they never change within a build.

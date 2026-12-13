@@ -4295,7 +4295,7 @@ const SPINNER: [char; 8] = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '�
 async fn spin(who: String, since: Instant, stopped: Arc<Mutex<bool>>) {
     for dot in SPINNER.into_iter().cycle() {
         let line = format!(
-            "\x1b[94m{dot}\x1b[0m {}{who}",
+            "\x1b[38;2;220;151;35m{dot}\x1b[0m {}{who}",
             elapsed(since.elapsed().as_secs())
         );
         {
@@ -4566,7 +4566,7 @@ fn short(n: u64) -> String {
 }
 
 /// `user@host dir ₿ `: user and host in the text color, the directory in the
-/// theme's bright blue, and the ₿ in bitcoin orange.
+/// theme's bright blue, and the ₿ in the icon's amber.
 fn prompt() -> String {
     let user = ["USER", "LOGNAME"]
         .into_iter()
@@ -4583,11 +4583,11 @@ fn prompt() -> String {
             .map(|d| d.to_string_lossy().into_owned())
             .unwrap_or_else(|| cwd.display().to_string())
     };
-    // Bitcoin orange (#F7931A) for the mark, red once the last command failed.
+    // The icon's amber (#DC9723) for the mark, red once the last command failed.
     let mark = if FAILED.load(Ordering::Relaxed) {
         "1;91"
     } else {
-        "38;2;247;147;26"
+        "38;2;220;151;35"
     };
     format!("{user}@{host} \x1b[1;94m{dir} \x1b[{mark}m₿\x1b[0m ")
 }

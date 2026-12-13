@@ -109,11 +109,19 @@ async fn health(State(app): State<Arc<App>>) -> Json<Value> {
     Json(json!({"status": "ok", "node": app.settings.node_name}))
 }
 
-const STATIC_FILES: &[(&str, &str, &str)] = &[(
-    "css/app.css",
-    "text/css; charset=utf-8",
-    include_str!("../../static/css/app.css"),
-)];
+const STATIC_FILES: &[(&str, &str, &str)] = &[
+    (
+        "css/app.css",
+        "text/css; charset=utf-8",
+        include_str!("../../static/css/app.css"),
+    ),
+    // usecode's icon, the console's (made by lib/console/scripts/icons.sh).
+    (
+        "icon.svg",
+        "image/svg+xml",
+        include_str!("../../../console/public/icon.svg"),
+    ),
+];
 
 async fn static_file(Path(path): Path<String>) -> Response {
     match STATIC_FILES.iter().find(|(name, _, _)| *name == path) {
