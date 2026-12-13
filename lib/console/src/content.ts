@@ -76,11 +76,11 @@ export const STORY = {
       "to send you back past the stone age. Keeping it to themselves is enough.",
   },
   turn: {
-    title: "What if it ran on yours?",
+    title: "Same prompt. Your ground.",
     body:
-      "Same experience: you talk, it gets built and goes live. But it lives on " +
-      "machines you control, in a code base you own, with tools that are freely " +
-      "modifiable. No single point of failure.",
+      "Same game, same moves: you talk, it gets built, it goes live. Only the " +
+      "field is yours: your machines, your code, tools you're free to change. " +
+      "Nobody can call the game off.",
   },
   machines: {
     title: "Any machine. Yours.",

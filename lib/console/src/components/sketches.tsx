@@ -373,30 +373,61 @@ export const ProblemSketch = () => (
   </Sketch>
 );
 
-/** What if it ran on yours: the page leaves their cloud for your server; you talk to it as before. */
+/** Their door, small and faded in the back: shut, a padlock on its hasp. */
+const TheirDoor = () => (
+  <g opacity={0.5} className="text-muted-foreground">
+    <rect x={48} y={128} width={76} height={144} stroke="none" className="fill-background" />
+    <path d={box(48, 128, 76, 144)} />
+    <path d={box(58, 142, 46, 56) + box(58, 210, 46, 50)} strokeWidth={1.2} />
+    <circle cx={112} cy={204} r={3} />
+    <Padlock x={118} y={176} s={0.8} />
+  </g>
+);
+
+/** Your front door, in the accent: a frame, a leaf with two panels, a lock plate with its keyhole at (301, 164), a mat. */
+const YourDoor = () => {
+  const hatch = useHatch();
+  return (
+    <g className="text-primary-text">
+      <rect x={196} y={58} width={132} height={214} stroke="none" className="fill-background" />
+      <rect x={206} y={68} width={112} height={204} stroke="none" fill={hatch.mine} opacity={0.35} />
+      <path d={box(196, 58, 132, 214)} />
+      <path d={box(206, 68, 112, 204)} />
+      <path d={box(220, 86, 60, 72) + box(220, 174, 60, 82)} strokeWidth={1.5} />
+      <rect x={293} y={150} width={16} height={42} stroke="none" className="fill-background" />
+      <path d={box(293, 150, 16, 42)} strokeWidth={1.5} />
+      <circle cx={301} cy={182} r={5} />
+      <path d={box(214, 274, 96, 7)} strokeWidth={1.5} />
+    </g>
+  );
+};
+
+/** Your hand coming up from the bottom right, holding the key in your door's keyhole. */
+const KeyInHand = () => (
+  <g className="text-primary-text">
+    <path d={line(302, 164, 330, 164)} strokeWidth={2.5} />
+    <path d={ellipse(339, 164, 9, 10)} />
+    <path d={`M346 180Q362 190 374 300M360 176Q380 182 398 290`} />
+    <path d={`M346 180Q336 166 344 154Q354 146 362 156Q368 168 360 176Z`} className="fill-background" />
+    <path d="M344 160L357 158M344 167L359 166" strokeWidth={1.4} />
+  </g>
+);
+
+/** Same prompt, your ground: their door shut and faded behind; your key turns in your own front door. */
 export const TurnSketch = () => (
   <Sketch id="sk-turn">
     <Ground y={272} />
     <Part at={0}>
-      <g opacity={0.7}>
-        <Cloud x={20} y={60} s={1.4} dashed />
-        <App x={60} y={97} w={66} h={36} ghost />
-      </g>
+      <TheirDoor />
     </Part>
     <Part at={1}>
-      <Arrow x1={150} y1={86} cx={200} cy={20} x2={238} y2={100} />
+      <YourDoor />
     </Part>
     <Part at={2}>
-      <Server x={258} y={176} w={100} h={94} />
-      <App x={245} y={94} w={125} h={78} />
+      <KeyInHand />
     </Part>
     <Part at={3}>
-      <Person x={105} y={216} />
-      <Bubble cx={162} cy={180} rx={27} ry={17} tx={122} ty={204}>
-        {[152, 162, 172].map((x) => (
-          <circle key={x} cx={x} cy={180} r={2} fill="currentColor" stroke="none" />
-        ))}
-      </Bubble>
+      <Arrow x1={318} y1={146} cx={338} cy={116} x2={362} y2={140} />
     </Part>
   </Sketch>
 );
