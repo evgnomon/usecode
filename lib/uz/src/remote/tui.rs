@@ -1217,8 +1217,7 @@ impl App {
         }
         let block = Block::default()
             .borders(Borders::RIGHT)
-            .border_style(dim)
-            .title(" sessions ");
+            .border_style(dim);
         self.sidebar = block.inner(area);
         let list = List::new(items)
             .block(block)
