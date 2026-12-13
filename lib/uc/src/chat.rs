@@ -10,10 +10,9 @@
 //! `--parallel`, `--exa` or `--duckduckgo` picks one) or read a page
 //! (rendered by Cloudflare when it has an account under `fetch:`, else
 //! fetched as is).
-//! Commands, writes, edits and deletions are shown and run straight away,
-//! nothing asks; with `--ask` they are confirmed first (`a` allows the rest of
-//! the session, a line ending in `-y` allows what its answer does), and
-//! deleting files and commands the model marks `ask` are always confirmed.
+//! Commands, writes, edits and deletions are shown and run straight away:
+//! nothing asks. With `--ask`, deleting files and the commands the model
+//! marks `ask` are confirmed first; the rest still runs straight away.
 //! A command still running after its timeout carries on as a job the model
 //! follows and stops itself. Only the model's replies are printed, not what
 //! the commands print, unless `--output` is given. A command the model runs
@@ -157,7 +156,7 @@ const MAX_OUTPUT: usize = 30_000;
 const DEFAULT_TIMEOUT: u64 = 120;
 /// The most of a job's output kept; a server can run for hours.
 const MAX_KEPT: usize = 1 << 20;
-/// Commands that delete files: with `--ask`, the user is always asked before these.
+/// Commands that delete files: with `--ask`, the user is asked before these.
 const DELETES: &[&str] = &["rm", "rmdir", "unlink", "shred", "-delete"];
 /// Always in the system prompt: how commands run, jobs, what needs asking.
 const MAIN_SKILL: &str = include_str!("chat/main.md");
@@ -605,10 +604,6 @@ struct Session {
     /// OpenRouter's reasoning effort: low, medium or high.
     effort: String,
     messages: Vec<Value>,
-    /// Auto mode, or `a` at a confirmation: run everything without asking.
-    allow_all: bool,
-    /// The line ended in `-y`: run what this turn asks for without asking.
-    allow_turn: bool,
     /// Print what commands and jobs print, not only the model's replies.
     show_output: bool,
     /// Print the model's command lines, not the few words on what they do.
@@ -918,11 +913,9 @@ async fn run(
             }
             continue;
         }
-        let (line, approved) = split_approval(line);
         if line.is_empty() {
             continue;
         }
-        session.allow_turn = approved;
         // A typed command runs straight away, without the model: no `· model`
         // print, and nothing about it in the next turn.
         let command = direct_command(line).filter(|_| !(spaced && ai));
@@ -987,7 +980,6 @@ async fn run(
                 eprintln!("· {line}\n");
             }
         }
-        session.allow_turn = false;
         // A tool call may have switched the model or cleared the context
         // without the prompt loop seeing it; what the model last ran on is
         // what the next line starts from.
@@ -2107,16 +2099,6 @@ fn pick(answer: &str, options: &[String]) -> Pick {
     }
 }
 
-/// `ls -y` is `ls`, approved up front.
-fn split_approval(line: &str) -> (&str, bool) {
-    match line.strip_suffix("-y") {
-        Some(rest) if rest.is_empty() || rest.ends_with(char::is_whitespace) => {
-            (rest.trim_end(), true)
-        }
-        _ => (line, false),
-    }
-}
-
 /// The file a directory keeps its instructions for agents in.
 const INSTRUCTIONS: &str = "AGENTS.md";
 /// The most of one instructions file the model is given.
@@ -2236,7 +2218,7 @@ fn system_prompt(
         .map(|d| d.display().to_string())
         .unwrap_or_default();
     let confirms = if ask {
-        "the user confirms commands and changes"
+        "they run without asking, but deletions and `ask: true` ones are confirmed first"
     } else {
         "they run without asking, deletions and `ask: true` ones too, so be careful with \
          anything destructive"
@@ -2284,7 +2266,7 @@ fn all_tools() -> Value {
              closed; returns its exit status and output (stdout and stderr together). Where it \
              leaves the shell carries over to the commands and tools after it: a `cd`, an \
              `export`, a `source`. A command still running after the timeout carries on as a job. In ask mode, deleting files \
-             always asks the user first. The exception is ssh-add: it runs on the user's terminal so they can \
+             asks the user first. The exception is ssh-add: it runs on the user's terminal so they can \
              type the key's passphrase. Several commands in one reply run one after another, \
              so batch the looking around.",
             json!({
@@ -2534,8 +2516,6 @@ impl Session {
             model,
             ask,
             effort,
-            allow_all: !ask,
-            allow_turn: false,
             show_output: output,
             show_commands: commands,
             jobs: BTreeMap::new(),
@@ -3379,10 +3359,10 @@ impl Session {
         }
         note!(
             "{}",
-            if self.allow_all {
-                "auto mode: commands run without asking"
+            if self.ask {
+                "ask mode: deletions and risky commands are confirmed first"
             } else {
-                "ask mode: commands are confirmed first"
+                "auto mode: nothing asks"
             }
         );
         if let Ok(dir) = std::env::current_dir() {
@@ -3531,7 +3511,7 @@ impl Session {
             search: &self.search,
             sub_model: &self.sub_model,
             sub_models: &self.sub_models,
-            allow_all: self.allow_all || self.allow_turn,
+            allow_all: true,
         }
     }
 
@@ -3744,14 +3724,14 @@ impl Session {
         background: bool,
         ask: bool,
     ) -> Result<String> {
-        let asks = self.ask && (ask || deletes(command) || !(self.allow_all || self.allow_turn));
+        let asks = self.ask && (ask || deletes(command));
         let title = title.trim();
         if self.show_commands || title.is_empty() || asks {
             eprintln!("{}{}", prompt(), color_program(command));
         } else {
             note!("{title}");
         }
-        self.confirm("run it?", ask || deletes(command))?;
+        self.confirm("run it?", asks)?;
         if on_terminal(command) {
             return self.run_on_terminal(command).await;
         }
@@ -3960,7 +3940,6 @@ impl Session {
         if let Ok(before) = std::fs::read_to_string(path) {
             out::diff(path, &before, content);
         }
-        self.confirm("write it?", false)?;
         if let Some(dir) = std::path::Path::new(path).parent()
             && !dir.as_os_str().is_empty()
         {
@@ -3980,7 +3959,6 @@ impl Session {
         let edited = text.replacen(old, new, 1);
         note!("edit {path}");
         out::diff(path, &text, &edited);
-        self.confirm("apply it?", false)?;
         std::fs::write(path, edited).context("writing the file")?;
         Ok(format!("edited {path}"))
     }
@@ -4030,20 +4008,16 @@ impl Session {
             .push(json!({"role": "user", "content": "I pressed Esc and stopped you there."}));
     }
 
-    /// Ok to go ahead; an error tells the model the user said no. Without
-    /// `--ask` nothing asks; with it, `always` (a deletion, an `ask: true`
-    /// command) asks even after `a` or `-y`.
-    fn confirm(&mut self, question: &str, always: bool) -> Result<()> {
-        if !self.ask || (!always && (self.allow_all || self.allow_turn)) {
+    /// Ok to go ahead; an error tells the model the user said no. Only
+    /// with `--ask`, and only for a `risky` one (a deletion, an `ask: true`
+    /// command), is the user asked; else nothing asks.
+    fn confirm(&self, question: &str, risky: bool) -> Result<()> {
+        if !(self.ask && risky) {
             return Ok(());
         }
-        let answer = read_line(&format!("{question} [y/N/a] "))?.unwrap_or_default();
+        let answer = read_line(&format!("{question} [y/N] "))?.unwrap_or_default();
         match answer.trim().to_lowercase().as_str() {
             "y" | "yes" => Ok(()),
-            "a" | "all" => {
-                self.allow_all = true;
-                Ok(())
-            }
             _ => bail!("the user declined"),
         }
     }
@@ -6762,19 +6736,10 @@ mod tests {
     }
 
     #[test]
-    fn a_trailing_y_approves() {
-        assert_eq!(split_approval("ls -y"), ("ls", true));
-        assert_eq!(split_approval("-y"), ("", true));
-        assert_eq!(split_approval("ls"), ("ls", false));
-        assert_eq!(split_approval("apt-y"), ("apt-y", false));
-    }
-
-    #[test]
     fn without_ask_nothing_asks() {
         // Not even a deletion or an `ask: true` command: confirm would read
         // stdin otherwise, and the test would get end-of-file, a no.
-        let mut s = session();
-        s.allow_all = false;
+        let s = session();
         assert!(s.confirm("run it?", true).is_ok());
         assert!(s.confirm("run it?", false).is_ok());
     }
@@ -7185,8 +7150,6 @@ mod tests {
             ask: false,
             effort: String::new(),
             messages: Vec::new(),
-            allow_all: true,
-            allow_turn: false,
             show_output: false,
             show_commands: false,
             jobs: BTreeMap::new(),
