@@ -239,6 +239,17 @@
   }
 }
 
+/* Behind the front page's first screen, the glyphs of the Devil's letter
+   (public/glyphs.svg, from scripts/glyphs.py) in faint ink of the theme:
+   the field is a mask, so it takes the foreground's colour. The page fades
+   it out as the second screen scrolls in. */
+@layer components {
+  .glyph-field {
+    background-color: color-mix(in srgb, var(--foreground) 7%, transparent);
+    mask: url("/glyphs.svg") center / cover no-repeat;
+  }
+}
+
 /* Where the screens are a screen tall (md and up), the page settles onto the
    nearest one when a scroll stops close to it, under the sticky top bar (h-9).
    Proximity, not mandatory: it never stops a scroll or traps you in one. */

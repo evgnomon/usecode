@@ -196,9 +196,42 @@ export function Faqs() {
   );
 }
 
+/**
+ * The Devil's letter's glyphs, faint behind the first screen (.glyph-field in
+ * src/index.css). It fades as the page scrolls and is gone once the second
+ * screen is in view. Without JavaScript it just stays faint.
+ */
+function GlyphField() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let frame = 0;
+    const fade = () => {
+      frame = 0;
+      const first = document.querySelector<HTMLElement>("[data-screen]");
+      const span = first?.offsetHeight || innerHeight;
+      el.style.opacity = String(Math.max(0, 1 - scrollY / span));
+    };
+    const onScroll = () => {
+      frame ||= requestAnimationFrame(fade);
+    };
+    fade();
+    addEventListener("scroll", onScroll, { passive: true });
+    addEventListener("resize", onScroll);
+    return () => {
+      cancelAnimationFrame(frame);
+      removeEventListener("scroll", onScroll);
+      removeEventListener("resize", onScroll);
+    };
+  }, []);
+  return <div ref={ref} aria-hidden="true" className="glyph-field pointer-events-none fixed inset-0 -z-10" />;
+}
+
 export function Home() {
   return (
-    <>
+    <div className="relative isolate">
+      <GlyphField />
       <Hero />
       <Slide story={STORY.problem} sketch={<ProblemSketch />} />
       <Slide story={STORY.turn} sketch={<TurnSketch />} />
@@ -210,6 +243,6 @@ export function Home() {
       <How />
       <Close />
       <Faqs />
-    </>
+    </div>
   );
 }
