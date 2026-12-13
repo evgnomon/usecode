@@ -61,7 +61,7 @@ export const PLANS = {
 export const STORY = {
   hero: {
     title: "All you need is the prompt.",
-    owned: "The rest is yours.",
+    owned: "The rest is already yours.",
     sub:
       "You get the code it writes, the servers it runs on and the harness that " +
       "writes it, and the platform under it all is free software too. Your " +
