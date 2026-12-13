@@ -12,7 +12,8 @@
 //!   with `prompt` and `cwd`), `question` (`question`, `options`) and `ask`
 //!   (`prompt`, a yes or no or any other line);
 //! - in: `{"type": "line", "text": ...}`, a line typed at the prompt or the
-//!   answer to what it asks, and `{"type": "stop"}`, Esc.
+//!   answer to what it asks, `{"type": "stop"}`, Esc, and `{"type": "clear"}`,
+//!   Ctrl-L: the screen and the context are cleared, as at uc's prompt.
 //!
 //! Anything else uc prints goes to stdout and stderr, which `uc --remote`
 //! reads too.
@@ -93,6 +94,12 @@ fn read_socket(stream: UnixStream, tx: Sender<Msg>) {
                 if WAITING.load(Ordering::Relaxed) {
                     let _ = tx.send(Msg::Stop);
                 }
+            }
+            // As Ctrl-L at the prompt: the prompt loop drops the context
+            // before the next line, or once the turn on now has ended.
+            Some("clear") => {
+                super::CLEARED.store(true, Ordering::Relaxed);
+                super::out::clear();
             }
             _ => {}
         }

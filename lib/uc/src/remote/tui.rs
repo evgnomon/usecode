@@ -11,7 +11,8 @@
 //! `remotes.yaml` in the user config, and connected to again by themselves.
 //!
 //! Keys: Enter sends, Alt-Enter or Ctrl-J starts a new line, Esc stops the
-//! model, Ctrl-T opens a session, Ctrl-W or Ctrl-D closes one, Alt-Up/Down (or
+//! model, Ctrl-L clears the session's screen and context as in uc, Ctrl-T
+//! opens a session, Ctrl-W or Ctrl-D closes one, Alt-Up/Down (or
 //! Ctrl-Up/Down, Alt-1..9) switch, PgUp/PgDn scroll, Up/Down go through what
 //! was sent, Ctrl-C clears the line or quits, Ctrl-Q quits. The sessions go
 //! on on their remotes. A click on a session switches to it, the wheel
@@ -877,6 +878,16 @@ impl App {
                     self.overlay = Some(Overlay::Close);
                 }
             }
+            // Like Ctrl-L in uc: the screen and the context go, the line
+            // being typed stays. The remote's `clear` clears every TUI's tab.
+            KeyCode::Char('l') if ctrl => {
+                if self.tabs.get(self.current).is_some_and(|t| t.state != "exited")
+                    && self.send_to_current(json!({"op": "clear"}))
+                    && let Some(tab) = self.tab()
+                {
+                    tab.scroll = 0;
+                }
+            }
             KeyCode::Char('j') if ctrl => self.insert('\n'),
             KeyCode::Enter if alt || key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.insert('\n')
@@ -1349,7 +1360,7 @@ impl App {
             ));
         }
         let keys =
-            "  Enter send · Esc stop · ^T new · ^D close · Alt-↑↓ switch · PgUp/PgDn · ^Q quit";
+            "  Enter send · Esc stop · ^L clear · ^T new · ^D close · Alt-↑↓ switch · PgUp/PgDn · ^Q quit";
         spans.push(Span::styled(keys, dim));
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
     }

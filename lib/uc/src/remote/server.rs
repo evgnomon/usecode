@@ -78,6 +78,11 @@ impl Session {
     fn keep(&mut self, event: &Value) {
         let kind = event["type"].as_str().unwrap_or_default();
         let text = event["text"].as_str().unwrap_or_default();
+        // What was before a clear is gone for a TUI that joins later too.
+        if kind == "clear" {
+            self.log.clear();
+            self.size = 0;
+        }
         self.size += text.len() + 32;
         if matches!(kind, "text" | "raw" | "output")
             && let Some(last) = self.log.back_mut()
@@ -232,6 +237,15 @@ impl Hub {
         let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(input) = sessions.get(&id).and_then(|s| s.input.as_ref()) {
             let _ = input.send(json!({"type": "stop"}));
+        }
+    }
+
+    /// Ctrl-L for session `id`: its uc clears its context, and says `clear`
+    /// back, which empties every TUI's tab and the log kept for new ones.
+    fn clear(&self, id: u64) {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(input) = sessions.get(&id).and_then(|s| s.input.as_ref()) {
+            let _ = input.send(json!({"type": "clear"}));
         }
     }
 
@@ -671,6 +685,7 @@ async fn connection(
             }
             Some("line") => hub.line(id, msg["text"].as_str().unwrap_or_default(), &name),
             Some("stop") => hub.stop(id),
+            Some("clear") => hub.clear(id),
             Some("close") => hub.close(id),
             Some("pair") => {}
             other => {
