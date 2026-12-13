@@ -149,8 +149,9 @@ fn print_usage() {
     println!("a model there or in the chat saves it. A model more than one provider serves");
     println!("comes from the one model_providers: names for it, else the first of");
     println!("provider_order: (or `--provider-order claude,openrouter`) that has it.");
-    println!("It runs them straight away; `uc --ask`");
-    println!("confirms each one first.");
+    println!("It runs them straight away, deletions included, and never asks;");
+    println!("`uc --ask` (or UC_ASK=1, or ask: true under uc: in config.yaml) confirms");
+    println!("each one first, and always asks before deleting files.");
     println!("You see its answers; `uc --output` also shows what the commands print.");
     println!("Each command it runs shows as a few words on what it does, like");
     println!("`· list the rust files`; `uc --commands` shows the command line instead.");

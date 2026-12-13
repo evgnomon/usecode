@@ -33,10 +33,11 @@ every tool in `lib/` under one command; see [Command groups](#command-groups).
 
 Run `uc` on its own and you get a prompt: it's a small coding agent. Tell it
 what you want, and it looks around, runs commands and edits files in the
-current directory for you, straight away. If you'd rather okay each command
-or change first, start it with `uc --ask`; answer `a` there and it stops
-asking for the rest of the session. Deleting files always asks, whatever
-mode you're in. Slow builds and servers don't freeze it either: a command
+current directory for you, straight away, without stopping to ask. If you'd
+rather okay each command or change first, start it with `uc --ask` (or set
+`UC_ASK=1`, or `ask: true` under `uc:` in your config); answer `a` there and
+it stops asking for the rest of the session, though deleting files and the
+risky commands it flags still ask every time. Slow builds and servers don't freeze it either: a command
 still going after its timeout keeps running as a job the agent checks on
 and stops by itself. It runs DeepSeek V4.1 Flash with high reasoning effort
 unless you pick something else. You see the commands it runs and its

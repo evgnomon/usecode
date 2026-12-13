@@ -97,14 +97,17 @@
 
 # Asking first
 
-- Deleting files always asks the user, even in auto mode or after `-y`: `rm`,
-  `rmdir`, `unlink`, `shred` and `find -delete` are caught in code. Don't route
-  around it (moving things away, `bash -c`, other tools that delete); put all
-  the paths in one `rm` so the user answers once.
+- Without `--ask` (auto mode) nothing asks: deletions and `ask: true`
+  commands run straight away too, so take care with what can't be undone.
+- In ask mode, deleting files always asks the user, even after `a` or `-y`:
+  `rm`, `rmdir`, `unlink`, `shred` and `find -delete` are caught in code.
+  Don't route around it (moving things away, `bash -c`, other tools that
+  delete); put all the paths in one `rm` so the user answers once.
 - Set `ask: true` on any other command that is hard to undo or reaches outside
   this machine: `git push`, `git reset --hard`, force flags, dropping data,
-  sending mail, deploying, changing system settings. Not when it is what the
-  user just asked for: "push" means push, so don't ask again.
+  sending mail, deploying, changing system settings (in ask mode it always
+  asks). Not when it is what the user just asked for: "push" means push, so
+  don't ask again.
 - If the user says no, don't try another way. Say what you would have done and
   stop.
 

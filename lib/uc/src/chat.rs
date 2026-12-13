@@ -10,9 +10,10 @@
 //! `--parallel`, `--exa` or `--duckduckgo` picks one) or read a page
 //! (rendered by Cloudflare when it has an account under `fetch:`, else
 //! fetched as is).
-//! Commands, writes and edits are shown and run straight away; with `--ask`
-//! they are confirmed first (`a` allows the rest of the session, a line ending
-//! in `-y` allows what its answer does). Deleting files is always confirmed.
+//! Commands, writes, edits and deletions are shown and run straight away,
+//! nothing asks; with `--ask` they are confirmed first (`a` allows the rest of
+//! the session, a line ending in `-y` allows what its answer does), and
+//! deleting files and commands the model marks `ask` are always confirmed.
 //! A command still running after its timeout carries on as a job the model
 //! follows and stops itself. Only the model's replies are printed, not what
 //! the commands print, unless `--output` is given. A command the model runs
@@ -156,7 +157,7 @@ const MAX_OUTPUT: usize = 30_000;
 const DEFAULT_TIMEOUT: u64 = 120;
 /// The most of a job's output kept; a server can run for hours.
 const MAX_KEPT: usize = 1 << 20;
-/// Commands that delete files: the user is always asked before these.
+/// Commands that delete files: with `--ask`, the user is always asked before these.
 const DELETES: &[&str] = &["rm", "rmdir", "unlink", "shred", "-delete"];
 /// Always in the system prompt: how commands run, jobs, what needs asking.
 const MAIN_SKILL: &str = include_str!("chat/main.md");
@@ -2237,7 +2238,8 @@ fn system_prompt(
     let confirms = if ask {
         "the user confirms commands and changes"
     } else {
-        "they run without asking, so be careful with anything destructive"
+        "they run without asking, deletions and `ask: true` ones too, so be careful with \
+         anything destructive"
     };
     let sees = if output {
         "The user sees a command's output on their terminal while it runs, and a job's output \
@@ -2281,8 +2283,8 @@ fn all_tools() -> Value {
             "Run a command with bash in the working directory, without a terminal and with stdin \
              closed; returns its exit status and output (stdout and stderr together). Where it \
              leaves the shell carries over to the commands and tools after it: a `cd`, an \
-             `export`, a `source`. A command still running after the timeout carries on as a job. Deleting files always asks the \
-             user first. The exception is ssh-add: it runs on the user's terminal so they can \
+             `export`, a `source`. A command still running after the timeout carries on as a job. In ask mode, deleting files \
+             always asks the user first. The exception is ssh-add: it runs on the user's terminal so they can \
              type the key's passphrase. Several commands in one reply run one after another, \
              so batch the looking around.",
             json!({
@@ -3742,7 +3744,7 @@ impl Session {
         background: bool,
         ask: bool,
     ) -> Result<String> {
-        let asks = ask || deletes(command) || !(self.allow_all || self.allow_turn);
+        let asks = self.ask && (ask || deletes(command) || !(self.allow_all || self.allow_turn));
         let title = title.trim();
         if self.show_commands || title.is_empty() || asks {
             eprintln!("{}{}", prompt(), color_program(command));
@@ -4028,10 +4030,11 @@ impl Session {
             .push(json!({"role": "user", "content": "I pressed Esc and stopped you there."}));
     }
 
-    /// Ok to go ahead; an error tells the model the user said no. `always`
-    /// asks even in auto mode or after `-y`.
+    /// Ok to go ahead; an error tells the model the user said no. Without
+    /// `--ask` nothing asks; with it, `always` (a deletion, an `ask: true`
+    /// command) asks even after `a` or `-y`.
     fn confirm(&mut self, question: &str, always: bool) -> Result<()> {
-        if !always && (self.allow_all || self.allow_turn) {
+        if !self.ask || (!always && (self.allow_all || self.allow_turn)) {
             return Ok(());
         }
         let answer = read_line(&format!("{question} [y/N/a] "))?.unwrap_or_default();
@@ -6764,6 +6767,16 @@ mod tests {
         assert_eq!(split_approval("-y"), ("", true));
         assert_eq!(split_approval("ls"), ("ls", false));
         assert_eq!(split_approval("apt-y"), ("apt-y", false));
+    }
+
+    #[test]
+    fn without_ask_nothing_asks() {
+        // Not even a deletion or an `ask: true` command: confirm would read
+        // stdin otherwise, and the test would get end-of-file, a no.
+        let mut s = session();
+        s.allow_all = false;
+        assert!(s.confirm("run it?", true).is_ok());
+        assert!(s.confirm("run it?", false).is_ok());
     }
 
     #[test]
