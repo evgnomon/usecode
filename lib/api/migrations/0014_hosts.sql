@@ -4,7 +4,7 @@
 -- hosts: usecoded calling home
 --
 -- A host running usecoded registers itself with a one-time enrollment
--- token `uz daemon install` asked for with the user's API key, and from
+-- token `uc daemon install` asked for with the user's API key, and from
 -- then on says it's alive with a secret of its own. Both tokens are minted
 -- with the owner's virtual shard in front, as web session tokens are, so
 -- both tables live with the user and only their hashes are kept.
