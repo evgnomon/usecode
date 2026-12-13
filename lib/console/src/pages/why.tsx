@@ -26,13 +26,13 @@ function WhyAgi() {
   return (
     <Section className="border-t">
       <div className="wrap">
-        <p className="mb-2 text-sm font-medium text-primary">{AGI.kicker}</p>
+        <p className="mb-2 text-sm font-medium text-primary-text">{AGI.kicker}</p>
         <h2 className="mb-8 max-w-[28ch] text-[clamp(22px,3.4vw,28px)] leading-[1.2] tracking-[-0.02em]">{AGI.title}</h2>
         <div className="mb-10 grid gap-8 md:grid-cols-2">
           {column(AGI.now)}
           {column(AGI.next)}
         </div>
-        <blockquote className="mb-10 border border-primary bg-primary/5 px-5 py-4">
+        <blockquote className="mb-10 border border-primary-text bg-primary/5 px-5 py-4">
           <p className="mb-2 text-[clamp(17px,2.4vw,20px)] leading-snug font-semibold">{AGI.owner}</p>
           <p className="max-w-[70ch] text-sm text-muted-foreground">{AGI.ownerNote}</p>
         </blockquote>
@@ -54,7 +54,7 @@ function WhyAgi() {
           {AGI.reading.map((r, i) => (
             <span key={r.href}>
               {i > 0 && " · "}
-              <a href={r.href} className="text-primary hover:underline">
+              <a href={r.href} className="text-primary-text hover:underline">
                 {r.title}
               </a>
             </span>
@@ -78,7 +78,7 @@ export function Why() {
           </div>
           <a
             href={REPO_URL}
-            className="mb-10 inline-flex items-center gap-2 border border-primary bg-primary/10 px-3 py-1.5 text-sm font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
+            className="mb-10 inline-flex items-center gap-2 border border-primary-text bg-primary/10 px-3 py-1.5 text-sm font-semibold text-primary-text transition-colors hover:bg-primary hover:text-primary-foreground"
           >
             <CodeXml className="size-4" strokeWidth={1.75} />
             {AGI.openSource}

@@ -11,7 +11,7 @@ export function NotFound() {
         <h1 className="mb-3 text-xl">Nothing here</h1>
         <p className="text-muted-foreground">
           That page doesn't exist.{" "}
-          <Link href="/" className="text-primary hover:underline">
+          <Link href="/" className="text-primary-text hover:underline">
             Back home
           </Link>
         </p>

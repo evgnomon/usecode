@@ -152,7 +152,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" | "reset" }) {
               <div className="flex items-baseline justify-between">
                 <Label htmlFor="password">{mode === "reset" ? "New password" : "Password"}</Label>
                 {mode === "login" ? (
-                  <Link href={other("/forgot")} className="text-xs text-primary hover:underline">
+                  <Link href={other("/forgot")} className="text-xs text-primary-text hover:underline">
                     Forgot it?
                   </Link>
                 ) : null}
@@ -175,7 +175,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" | "reset" }) {
         )}
         <p className="mt-5 text-muted-foreground">
           {mode === "login" ? "New here? " : mode === "signup" ? "Already have an account? " : "Remembered it? "}
-          <Link href={other(mode === "login" ? "/signup" : "/login")} className="text-primary hover:underline">
+          <Link href={other(mode === "login" ? "/signup" : "/login")} className="text-primary-text hover:underline">
             {mode === "login" ? "Make an account" : "Log in"}
           </Link>
         </p>

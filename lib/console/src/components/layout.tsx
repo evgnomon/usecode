@@ -219,7 +219,7 @@ function Footer() {
       ) : null}
       <div className="wrap flex flex-wrap justify-between gap-4">
         <span className="text-muted-foreground">usecode, intelligence without overhead</span>
-        <a href={REPO_URL} className="-my-1 inline-block py-1 text-primary hover:underline">
+        <a href={REPO_URL} className="-my-1 inline-block py-1 text-primary-text hover:underline">
           Source on GitHub
         </a>
       </div>

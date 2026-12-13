@@ -80,7 +80,7 @@ function Sketch({ id, children }: { id: string; children: ReactNode }) {
         <pattern id={`${id}-hatch`} width={6} height={6} patternUnits="userSpaceOnUse" patternTransform="rotate(45)" className="text-muted-foreground">
           <line x1={0} y1={0} x2={0} y2={6} stroke="currentColor" strokeWidth={1} />
         </pattern>
-        <pattern id={`${id}-mine`} width={6} height={6} patternUnits="userSpaceOnUse" patternTransform="rotate(45)" className="text-primary">
+        <pattern id={`${id}-mine`} width={6} height={6} patternUnits="userSpaceOnUse" patternTransform="rotate(45)" className="text-primary-text">
           <line x1={0} y1={0} x2={0} y2={6} stroke="currentColor" strokeWidth={1.2} />
         </pattern>
       </defs>
@@ -103,7 +103,7 @@ function Server({ x, y, w, h, bays = 3, mine = true, dashed = false }: { x: numb
   const hatch = useHatch();
   const bay = h / bays;
   return (
-    <g className={mine ? "text-primary" : "text-muted-foreground"} strokeDasharray={dashed ? "6 6" : undefined}>
+    <g className={mine ? "text-primary-text" : "text-muted-foreground"} strokeDasharray={dashed ? "6 6" : undefined}>
       <rect x={x} y={y} width={w} height={h} stroke="none" className="fill-background" />
       {mine ? <rect x={x} y={y} width={w} height={h} stroke="none" fill={hatch.mine} opacity={0.35} /> : null}
       <path d={box(x, y, w, h)} />
@@ -145,7 +145,7 @@ function App({ x, y, w, h, ghost = false }: { x: number; y: number; w: number; h
           const cx = gx + c * (cw + gap);
           const cy = gy + r * (ch + gap);
           return booked(r, c) ? (
-            <g key={`${r}${c}`} className="text-primary">
+            <g key={`${r}${c}`} className="text-primary-text">
               <rect x={cx} y={cy} width={cw} height={ch} stroke="none" fill={hatch.mine} />
               <path d={box(cx, cy, cw, ch)} strokeWidth={1.5} />
             </g>
@@ -186,7 +186,7 @@ const CLOUD = "M18 58C4 58 0 44 10 38C4 26 18 16 28 22C32 6 56 2 64 16C76 8 92 1
 function Cloud({ x, y, s, mine = false, dashed = false, hatched = false }: { x: number; y: number; s: number; mine?: boolean; dashed?: boolean; hatched?: boolean }) {
   const hatch = useHatch();
   return (
-    <g transform={`translate(${x} ${y}) scale(${s})`} className={mine ? "text-primary" : "text-muted-foreground"}>
+    <g transform={`translate(${x} ${y}) scale(${s})`} className={mine ? "text-primary-text" : "text-muted-foreground"}>
       <path d={CLOUD} stroke="none" className="fill-background" />
       {hatched ? <path d={CLOUD} stroke="none" fill={mine ? hatch.mine : hatch.ink} opacity={0.4} /> : null}
       <path d={CLOUD} vectorEffect="non-scaling-stroke" strokeDasharray={dashed ? "6 6" : undefined} />
@@ -199,7 +199,7 @@ function Laptop({ x, y, w, mine = true }: { x: number; y: number; w: number; min
   const hatch = useHatch();
   const h = w * 0.62;
   return (
-    <g className={mine ? "text-primary" : "text-muted-foreground"}>
+    <g className={mine ? "text-primary-text" : "text-muted-foreground"}>
       <rect x={x} y={y} width={w} height={h} stroke="none" className="fill-background" />
       {mine ? <rect x={x} y={y} width={w} height={h} stroke="none" fill={hatch.mine} opacity={0.35} /> : null}
       <path d={box(x, y, w, h)} />
@@ -210,7 +210,7 @@ function Laptop({ x, y, w, mine = true }: { x: number; y: number; w: number; min
 }
 
 /** An arrow from (x1, y1) bending towards (cx, cy) to (x2, y2). */
-function Arrow({ x1, y1, cx, cy, x2, y2, className = "text-primary" }: { x1: number; y1: number; cx: number; cy: number; x2: number; y2: number; className?: string }) {
+function Arrow({ x1, y1, cx, cy, x2, y2, className = "text-primary-text" }: { x1: number; y1: number; cx: number; cy: number; x2: number; y2: number; className?: string }) {
   const a = Math.atan2(y2 - cy, x2 - cx);
   const head = (d: number) => `${r1(x2 - 11 * Math.cos(a + d))} ${r1(y2 - 11 * Math.sin(a + d))}`;
   return (
@@ -229,13 +229,13 @@ const At = ({ x, y, s = 1, className, children }: { x: number; y: number; s?: nu
 );
 
 const Sparkle = ({ x, y, s = 1 }: { x: number; y: number; s?: number }) => (
-  <At x={x} y={y} s={s} className="text-primary">
+  <At x={x} y={y} s={s} className="text-primary-text">
     <path d="M0 -8L1.6 -1.6L8 0L1.6 1.6L0 8L-1.6 1.6L-8 0L-1.6 -1.6Z" strokeWidth={1.5} />
   </At>
 );
 
 const Check = ({ x, y }: { x: number; y: number }) => (
-  <At x={x} y={y} className="text-primary">
+  <At x={x} y={y} className="text-primary-text">
     <path d="M-5 0L-1.5 4L6 -5" />
   </At>
 );
@@ -329,7 +329,7 @@ const NoCoin = ({ x, y }: { x: number; y: number }) => (
 const Flag = ({ x, y }: { x: number; y: number }) => {
   const hatch = useHatch();
   return (
-    <At x={x} y={y} className="text-primary">
+    <At x={x} y={y} className="text-primary-text">
       <path d="M0 -40L28 -32L0 -24Z" stroke="none" fill={hatch.mine} />
       <path d="M0 -40L28 -32L0 -24" />
       <path d={line(0, 0, 0, -42)} />
@@ -422,7 +422,7 @@ export const MachinesSketch = () => {
         <Cloud x={265} y={185} s={1.15} mine hatched />
       </Part>
       <Part at={4}>
-        <g className="text-primary">
+        <g className="text-primary-text">
           {wires.map(([a, b, c, d]) => (
             <path key={a} d={line(a, b, c, d)} strokeWidth={1.5} />
           ))}
@@ -431,7 +431,7 @@ export const MachinesSketch = () => {
       </Part>
       <Part at={5}>
         <App x={176} y={134} w={48} h={32} />
-        <g className="text-primary">
+        <g className="text-primary-text">
           {wires.map(([a, b, c, d]) => (
             <circle key={a} cx={(a + c) / 2} cy={(b + d) / 2} r={3} fill="currentColor" stroke="none" />
           ))}
@@ -495,7 +495,7 @@ export const AgentSketch = () => (
     </Part>
     <Part at={4}>
       <circle cx={354} cy={72} r={12} stroke="none" className="fill-background" />
-      <g className="text-primary">
+      <g className="text-primary-text">
         <path d={ellipse(354, 72, 12, 12)} />
       </g>
       <Check x={354} y={72} />
@@ -535,7 +535,7 @@ export const StartSketch = () => (
       <Laptop x={297} y={38} w={76} mine={false} />
     </Part>
     <Part at={1}>
-      <path d={ellipse(200, 61, 56, 42)} className="text-primary" />
+      <path d={ellipse(200, 61, 56, 42)} className="text-primary-text" />
     </Part>
     <Part at={2}>
       <Arrow x1={200} y1={112} cx={207} cy={132} x2={200} y2={150} />

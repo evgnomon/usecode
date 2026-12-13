@@ -19,7 +19,7 @@ function Toolbox() {
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 px-4 py-3">
         {TOOLS.map((t) => (
           <div key={t.cmd} className="contents">
-            <dt className="text-primary">{t.cmd}</dt>
+            <dt className="text-primary-text">{t.cmd}</dt>
             <dd className="text-muted-foreground">{t.does}</dd>
           </div>
         ))}
@@ -38,7 +38,7 @@ export function Docs() {
       <Section className="border-b bg-card">
         <div className="wrap grid items-center gap-10 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
           <div>
-            <p className="mb-2 text-sm font-medium text-primary">{INSIDE.kicker}</p>
+            <p className="mb-2 text-sm font-medium text-primary-text">{INSIDE.kicker}</p>
             <h2 className="mb-4 text-[clamp(22px,3.4vw,28px)] leading-[1.2] tracking-[-0.02em]">{INSIDE.close}</h2>
             <p className="mb-4 max-w-[60ch] text-base text-muted-foreground">{INSIDE.body}</p>
             <p className="mb-4 max-w-[60ch] text-base">{INSIDE.team}</p>
@@ -63,7 +63,7 @@ export function Docs() {
           </div>
           <p className="mt-8 max-w-[60ch] text-base text-muted-foreground">
             usecode is freely distributed. The full docs are with the code,{" "}
-            <a href={`${REPO_URL}/tree/master/docs`} className="text-primary hover:underline">
+            <a href={`${REPO_URL}/tree/master/docs`} className="text-primary-text hover:underline">
               on GitHub
             </a>
             .

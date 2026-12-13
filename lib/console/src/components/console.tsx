@@ -37,7 +37,7 @@ export function Dot({ state, className }: { state: State; className?: string }) 
 
 const PILL: Record<State, string> = {
   desired: "border-dashed border-border-strong text-muted-foreground",
-  reconciling: "border-primary/30 bg-agent-soft text-primary",
+  reconciling: "border-primary/30 bg-agent-soft text-primary-text",
   settled: "border-transparent bg-settled-soft text-settled",
   drift: "border-drift/35 bg-drift-soft text-drift",
   failed: "border-failed/35 bg-failed-soft text-failed",
@@ -89,7 +89,7 @@ export function NodeRow({ node: n }: { node: Node }) {
     >
       <Dot state={n.state} />
       <div>
-        <span className={cn("font-mono text-[13px]", n.state === "reconciling" && "text-primary")}>{n.name}</span>
+        <span className={cn("font-mono text-[13px]", n.state === "reconciling" && "text-primary-text")}>{n.name}</span>
         <span className="ml-2 text-xs text-muted-foreground">{n.role}</span>
       </div>
       <span className="col-start-2 row-start-2 font-mono text-xs whitespace-nowrap text-muted-foreground sm:col-start-auto sm:row-start-auto">
@@ -143,7 +143,7 @@ export function OptionRow({ option: o }: { option: Option }) {
       <span
         className={cn(
           "min-w-18 text-right text-xs text-muted-foreground",
-          o.state === "reconciling" && "animate-breathe text-primary",
+          o.state === "reconciling" && "animate-breathe text-primary-text",
           o.state === "drift" && "text-drift",
         )}
       >
@@ -156,7 +156,7 @@ export function OptionRow({ option: o }: { option: Option }) {
         className={cn(
           "pointer-events-none",
           o.state === "reconciling" && "animate-breathe data-[state=checked]:bg-primary/55",
-          o.state === "desired" && "outline-1 outline-offset-2 outline-primary outline-dashed",
+          o.state === "desired" && "outline-1 outline-offset-2 outline-primary-text outline-dashed",
         )}
       />
     </li>
@@ -179,7 +179,7 @@ export function OptionSwitch({ name, hint }: { name: string; hint: string }) {
           aria-live="polite"
           className={cn(
             "min-w-18 text-right text-xs text-muted-foreground",
-            phase === "applying" && "animate-breathe text-primary",
+            phase === "applying" && "animate-breathe text-primary-text",
             phase === "on" && "text-settled",
           )}
         >

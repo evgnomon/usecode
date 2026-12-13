@@ -18,7 +18,7 @@ function PlanCard({ plan, period, children }: { plan: Plan; period?: string; chi
   return (
     <Card className="gap-0 rounded-lg py-6 shadow-none">
       <CardContent className="flex h-full flex-col px-6">
-        <div className="font-mono text-xs text-primary">{plan.name}</div>
+        <div className="font-mono text-xs text-primary-text">{plan.name}</div>
         <div className="my-2 text-[32px] font-medium tracking-[-0.02em]">
           {plan.price}{" "}
           {period ? <span className="text-sm font-normal tracking-normal text-muted-foreground">{period}</span> : null}
@@ -126,11 +126,11 @@ export function Pricing() {
           <p className="mb-3 font-semibold">usecode is freely distributed.</p>
           <p className="text-muted-foreground">
             Grab it from{" "}
-            <a href={REPO_URL} className="text-primary hover:underline">
+            <a href={REPO_URL} className="text-primary-text hover:underline">
               GitHub
             </a>
             . Everything we host, you can run yourself. If you'd rather we make sure it doesn't break, we're happy to{" "}
-            <a href={CONTACT} className="text-primary hover:underline">
+            <a href={CONTACT} className="text-primary-text hover:underline">
               talk
             </a>
             .

@@ -7,9 +7,12 @@
  * Declare, then delegate. One token set, two themes, as shadcn/ui variables.
  * Light is the default; .dark on <html> (set by /theme.js before the page
  * paints) switches it, and .light or .dark on any element shows that theme
- * inside. Bitcoin orange is the agent's colour: in-progress work, focus and the one
- * primary action. The states (desired, reconciling, settled, drift, failed)
- * are the only other colours.
+ * inside. Bitcoin orange (#f7931a) is the accent, for what's yours, the
+ * agent's in-progress work, focus and the one primary action: as it is for
+ * fills and big type (primary), a deeper shade for text, lines and focus on
+ * the light theme (primary-text, ring), where the bright one is too faint.
+ * The states (desired, reconciling, settled, drift, failed) are the only
+ * other colours, and drift is yellow, so it never reads as the accent.
  */
 
 @import "tailwindcss";
@@ -62,6 +65,7 @@
   --popover-foreground: #15181d;
   --primary: #f7931a;
   --primary-foreground: #1a1205;
+  --primary-text: #a85a00;
   --secondary: #f4f5f7;
   --secondary-foreground: #15181d;
   --muted: #f4f5f7;
@@ -72,13 +76,13 @@
   --border: #e4e6ea;
   --border-strong: #cdd1d8;
   --input: #cdd1d8;
-  --ring: #f7931a;
+  --ring: #a85a00;
   --agent-soft: rgba(247, 147, 26, 0.08);
   --agent-glow: rgba(247, 147, 26, 0.22);
   --settled: #2f7a55;
   --settled-soft: rgba(47, 122, 85, 0.08);
-  --drift: #8a5a00;
-  --drift-soft: rgba(176, 120, 10, 0.09);
+  --drift: #857100;
+  --drift-soft: rgba(234, 179, 8, 0.12);
   --failed: #b4403f;
   --failed-soft: rgba(180, 64, 63, 0.08);
 }
@@ -93,6 +97,7 @@
   --popover-foreground: #e6e8eb;
   --primary: #f7931a;
   --primary-foreground: #1a1205;
+  --primary-text: #f7931a;
   --secondary: #1c2026;
   --secondary-foreground: #e6e8eb;
   --muted: #1c2026;
@@ -108,8 +113,8 @@
   --agent-glow: rgba(247, 147, 26, 0.26);
   --settled: #5cc48e;
   --settled-soft: rgba(92, 196, 142, 0.1);
-  --drift: #e8b14f;
-  --drift-soft: rgba(232, 177, 79, 0.1);
+  --drift: #facc15;
+  --drift-soft: rgba(250, 204, 21, 0.1);
   --failed: #f2807a;
   --failed-soft: rgba(242, 128, 122, 0.1);
 }
@@ -159,6 +164,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-text: var(--primary-text);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
