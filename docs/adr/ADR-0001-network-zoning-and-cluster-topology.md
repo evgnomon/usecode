@@ -235,23 +235,23 @@ from the ingress proxies, the same as HTTP today.
 
 ## In usecode
 
-Here's how far `uc kube` and the usecode daemon take this today, so you can
+Here's how far `uz kube` and the usecode daemon take this today, so you can
 build the `core` cluster from it without doing the k3s part by hand.
 
 Found the cluster (hardened by default) and add the zones:
 
 ```sh
-uc kube enable cp-1 cp-2 cp-3 --control
-uc kube enable ingress-1 ingress-2 --to cp-1 --zone ingress
-uc kube enable worker-1 worker-2 worker-3 --to cp-1 --zone worker
-uc kube enable workspace-1 --to cp-1 --zone workspace
-uc kube enable ci-1 --to cp-1 --zone ci
+uz kube enable cp-1 cp-2 cp-3 --control
+uz kube enable ingress-1 ingress-2 --to cp-1 --zone ingress
+uz kube enable worker-1 worker-2 worker-3 --to cp-1 --zone worker
+uz kube enable workspace-1 --to cp-1 --zone workspace
+uz kube enable ci-1 --to cp-1 --zone ci
 ```
 
 What that sets up:
 
-- Hardening is on for every new cluster; `--no-harden` (or `UC_NO_HARDEN=1`,
-  or `no_harden: true` under `uc:` in `config.yaml`) founds one without it.
+- Hardening is on for every new cluster; `--no-harden` (or `UZ_NO_HARDEN=1`,
+  or `no_harden: true` under `uz:` in `config.yaml`) founds one without it.
   It's chosen when the cluster is founded and kept by every node that joins
   later. It gives the k3s defaults of "Implementation notes for k3s":
   `secrets-encryption`, `protect-kernel-defaults` (the daemon writes and
@@ -269,12 +269,12 @@ What that sets up:
   (`/var/lib/rancher/k3s/server/manifests/usecode-hardening.yaml`). The
   policy lets a pod tolerate a zone's taint only in a namespace labelled
   `usecode.dev/zone=<zone>`, by value, and refuses any pod outside
-  `kube-system` that tolerates every `NoExecute` taint. `uc kube` applies
+  `kube-system` that tolerates every `NoExecute` taint. `uz kube` applies
   the same policy when it puts a node in a zone, so a cluster founded
   without hardening has it as soon as it has zones.
 - `--zone` labels the node `node-restriction.kubernetes.io/zone=<zone>`,
-  set by `uc kube` as the admin once the node is up (a kubelet can't set it
-  on itself). The zones are `ingress`, `worker`, `workspace` (`uc ws`) and
+  set by `uz kube` as the admin once the node is up (a kubelet can't set it
+  on itself). The zones are `ingress`, `worker`, `workspace` (`uz ws`) and
   `ci` (CI jobs). An `ingress`, `workspace` or `ci` node registers tainted
   `usecode.dev/zone=<zone>:NoExecute`. An `ingress` node gets
   `svccontroller.k3s.cattle.io/enablelb=true`, so ServiceLB (kept, where the
@@ -282,27 +282,27 @@ What that sets up:
   answers on the ingress nodes only.
 - `workspace` and `ci` run code nobody vouched for. Every other node lets
   them in on the API (controllers) and flannel only, not the kubelet or
-  node-exporter (`untrusted` in `kube.toml`, kept by `uc kube enable`,
+  node-exporter (`untrusted` in `kube.toml`, kept by `uz kube enable`,
   `replace`, `remove` and `lock`). obs's collectors stay off them. Once a
-  cluster has a `workspace` node, `uc ws up` puts workspaces there and
+  cluster has a `workspace` node, `uz ws up` puts workspaces there and
   nowhere else.
 - Their pods reach no node at all. Every node's daemon drops new
   connections from their pod ranges to its own addresses (NodePorts
   included), and on their own node whatever they send on to another node
   or to the metadata address (`untrusted_pods` in `kube.toml`, chains
-  `UC_PODS_LOCAL` and `UC_PODS_FORWARD` in the `mangle` table, ahead of
+  `UZ_PODS_LOCAL` and `UZ_PODS_FORWARD` in the `mangle` table, ahead of
   kube-router's accepts). The Hetzner CSI node plugin runs on the host
   network, so it still asks the metadata service which server it is on.
 - No node's NodePorts (30000-32767) take the internet. kube-proxy sends a
   NodePort on to a pod before the host firewall's `INPUT` chain sees it,
   so ServiceLB's `LoadBalancer` would otherwise answer on its NodePorts to
   anyone, beside 80 and 443. With the firewall on, every node's daemon
-  drops new connections to them in `mangle PREROUTING` (`UC_NODEPORTS`)
+  drops new connections to them in `mangle PREROUTING` (`UZ_NODEPORTS`)
   unless they come from its pods (ServiceLB passes the edge's ports on to
   them from a pod), the other trusted nodes, the mesh or an `allow` rule.
-  `uc net firewall status` shows it, and warns about a node that takes
+  `uz net firewall status` shows it, and warns about a node that takes
   SSH, the API or its NodePorts from anyone.
-- `uc kube sync -C -t isolation` proves the untrusted zones are kept out.
+- `uz kube sync -C -t isolation` proves the untrusted zones are kept out.
   `isolation/zones` starts a probe pod in `workspace` (and `ci`) on each of
   the zone's nodes, treated like the workloads there, which tries every
   node's own ports (22, 2379-2380, 5001, 6443, 6444, 9100, 10250, 10256)
@@ -316,8 +316,8 @@ What that sets up:
   own ports and NodePorts on all of them, mail, DNS and the web on the
   nodes that aren't the edge, and the edge's 443 has to answer. SSH and
   6443 aren't probed from there: from a mesh member they go through the
-  bastion. `uc ws check` runs the workspace half on its own.
-- `uc kube sync` runs the edge first (`envoy_gateway`): Envoy Gateway's
+  bastion. `uz ws check` runs the workspace half on its own.
+- `uz kube sync` runs the edge first (`envoy_gateway`): Envoy Gateway's
   controller on the controllers, with a toleration for `CriticalAddonsOnly`;
   one `GatewayClass` (`usecode`) whose `EnvoyProxy` merges every Gateway onto
   one fleet of Envoys, a DaemonSet on the ingress nodes (on the workers when
@@ -337,7 +337,7 @@ What that sets up:
   own ServiceLB `LoadBalancer`. Envoy passes the bytes through, so TLS on
   every mail port ends at Stalwart and no mail key sits on `ingress`.
   A `BackendTrafficPolicy` has Envoy open each mail connection with the
-  PROXY protocol (v2), and `uc mail configure` has Stalwart's mail
+  PROXY protocol (v2), and `uz mail configure` has Stalwart's mail
   listeners take it from the pod networks of the nodes the Envoys run on,
   so Stalwart no longer has to sit on the node that answers. The mail
   name then points at the ingress nodes, while reverse DNS and SPF stay
@@ -357,7 +357,7 @@ What that sets up:
   gets a NetworkPolicy, `from-the-edge`, that only lets in the Envoys and
   the namespace's own pods (and `obs` for rustfs, where it keeps its
   dashboards), once Traefik is off.
-- `uc kube traefik off cp-1 cp-2 cp-3` turns k3s's Traefik off on a
+- `uz kube traefik off cp-1 cp-2 cp-3` turns k3s's Traefik off on a
   cluster founded without hardening, one controller at a time (each
   restarts k3s and serves again before the next), and waits for k3s to
   remove it; new controllers follow.
@@ -370,39 +370,39 @@ What that sets up:
   tunnel, and the bastion passes them on with its own address, so
   that's the address the nodes see.
 - No internet access to the control plane. A new cluster's API is locked
-  from the first boot: `uc kube enable --control` gives every controller
+  from the first boot: `uz kube enable --control` gives every controller
   `api_from` = the bastions that pass 6443 on (none means the nodes only),
-  and controllers that join later take the founder's. `uc kube lock`
+  and controllers that join later take the founder's. `uz kube lock`
   does the same for a cluster founded before, or after a new bastion
-  (`--from` adds more sources; `uc kube unlock` opens it again).
+  (`--from` adds more sources; `uz kube unlock` opens it again).
 - The host firewall lets the nodes in by role: every node takes the
   others on the kubelet (10250), node-exporter (9100, for obs) and
   flannel (UDP 8472, 51820, 51821); a controller takes them on 6443 too,
   and etcd (2379-2380) from the other controllers only. The nodes' kube
   settings say which peers are controllers (`controllers` in
-  `/etc/uc/kube.toml`); `uc kube enable`, `replace` and `remove` keep it,
-  and `uc kube lock` learns it from the cluster for nodes set up before.
+  `/etc/uz/kube.toml`); `uz kube enable`, `replace` and `remove` keep it,
+  and `uz kube lock` learns it from the cluster for nodes set up before.
   A node that doesn't know the roles yet still lets the others in on
-  every port. `uc net firewall status` shows each node's ports.
+  every port. `uz net firewall status` shows each node's ports.
 - kubectl goes through the bastion, never straight to a controller:
-  `uc kube connect` (and `enable --control`) only writes a kubeconfig
+  `uz kube connect` (and `enable --control`) only writes a kubeconfig
   when a bastion passes 6443 on to the controller and this machine is in
   the mesh, so its traffic to 6443 rides the tunnel.
 - The bastion takes WireGuard only from its allow-list:
-  `uc net firewall wg-from bastion home.example.net 198.51.100.0/24`.
+  `uz net firewall wg-from bastion home.example.net 198.51.100.0/24`.
   Addresses, CIDRs and DNS names (a home router's DDNS name); the daemon
   looks the names up again every minute, keeps a name's last addresses
   while it doesn't resolve, and lets the mesh's members with an endpoint
   in either way. `ssh-from` takes DNS names the same way.
 - The bastion's SSH takes the mesh only:
-  `uc net firewall ssh-from bastion --mesh` closes 22 on its public
+  `uz net firewall ssh-from bastion --mesh` closes 22 on its public
   address, once this machine reaches its SSH over the tunnel, and points
   the `bastion` ssh alias at its mesh address (the public one is kept in
   a comment, with the host key under it, for break-glass: give that
   address to a new host).
 - The bastion keeps its firewall when its daemon stops:
-  `uc net firewall keep-on-stop bastion`. A crash or the restart of
-  `uc daemon install` leaves 22 and 51820 closed to everyone off the
+  `uz net firewall keep-on-stop bastion`. A crash or the restart of
+  `uz daemon install` leaves 22 and 51820 closed to everyone off the
   allow-list, and the tunnel up, so SSH over the mesh still works.
   Other hosts open up when their daemon stops, so a dead daemon can't
   lock anyone out. After a reboot the rules are back on the daemon's
@@ -411,7 +411,7 @@ What that sets up:
 - The console and the usecode API mount no Kubernetes token, and reach
   the hosts only through the daemons' outbound relay (each controller
   dials the API; nothing listens on the hosts for it).
-- `uc kube sync -C` proves it (`-t control_plane`): each controller's
+- `uz kube sync -C` proves it (`-t control_plane`): each controller's
   daemon notes on its node whether its API is locked
   (`usecode.dev/api-from: locked|open`; locked takes `api_from` and the
   host firewall on), and the check probes every node's public addresses
@@ -444,5 +444,5 @@ Not done by usecode (yet), and left to the managed services or to you:
   same on every controller, so found a new cluster and move over (and the
   same the other way round: a hardened cluster stays hardened).
 - Turning Traefik back on doesn't move mail and DNS off the edge again:
-  `uc kube sync` gives the HTTP names their Ingresses back, and the mail
+  `uz kube sync` gives the HTTP names their Ingresses back, and the mail
   and DNS `LoadBalancer`s wait for the ports Envoy holds.

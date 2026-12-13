@@ -2,12 +2,12 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! `usecoded`: the usecode daemon, the one binary on every host. See
-//! [`uc_daemon::daemon`] for what `run` does.
+//! [`uz_daemon::daemon`] for what `run` does.
 
 use std::process::ExitCode;
 
-use uc_daemon::daemon::control;
-use uc_daemon::{bail, daemon, error::Result, setup};
+use uz_daemon::daemon::control;
+use uz_daemon::{bail, daemon, error::Result, setup};
 
 const USAGE: &str = "usage: usecoded COMMAND
 
@@ -18,8 +18,8 @@ const USAGE: &str = "usage: usecoded COMMAND
                 and print how each one did
   version       print the version
 
-setup and join are run for you by `uc daemon install` and
-`uc net mesh apply`; they need root. reload talks to the daemon's
+setup and join are run for you by `uz daemon install` and
+`uz net mesh apply`; they need root. reload talks to the daemon's
 control socket, which is root's too, so over ssh it's
 `ssh root@HOST usecoded reload`.";
 

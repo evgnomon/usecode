@@ -3,6 +3,6 @@
 
 [toolchain]
 channel = "stable"
-# uc builds static for musl, on x86_64 and on arm (Lima on Apple Silicon,
+# uz builds static for musl, on x86_64 and on arm (Lima on Apple Silicon,
 # WSL2 on Windows on ARM); rustup adds the targets with the toolchain.
 targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]

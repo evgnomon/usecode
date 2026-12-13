@@ -19,7 +19,7 @@
 //! - `{"type": "closed", "session": 7, "reason": "..."}`: the shell ended;
 //! - `{"type": "workspaces", "cluster_id": "...", "workspaces": [...]}`.
 //!
-//! The browser's side is restty's own PTY protocol, as `uc agent serve`
+//! The browser's side is restty's own PTY protocol, as `uz agent serve`
 //! speaks it: output in binary frames, keys and sizes as JSON text.
 //!
 //! A shell is paid for with a [`Ticket`]: the console asks for one with the

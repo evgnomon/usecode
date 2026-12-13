@@ -10,7 +10,7 @@
 #
 # `push` only builds and pushes, `rollout` only points console/api at the
 # latest push; with neither it does both. console/api is made by
-# `uc kube sync -t console`, which a new cluster needs once, after the
+# `uz kube sync -t console`, which a new cluster needs once, after the
 # first push. The registry host comes from CONTAINER_REGISTRY (or
 # REGISTRY); without one it's the one the registry's Ingress answers on.
 set -euo pipefail
@@ -50,7 +50,7 @@ push() {
 
 rollout() {
   if ! host=$(kubectl -n console get ingress api -o jsonpath='{.spec.rules[0].host}' 2>/dev/null); then
-    echo "console/api isn't on the cluster yet: run \`uc kube sync -t console\` once, then deploy again" >&2
+    echo "console/api isn't on the cluster yet: run \`uz kube sync -t console\` once, then deploy again" >&2
     exit 1
   fi
   live=$(kubectl -n console get statefulset api -o jsonpath='{.spec.template.spec.containers[0].image}')

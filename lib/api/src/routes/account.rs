@@ -5,10 +5,10 @@
 //! email, a password and a mailed code; who's looking; and billing.
 //!
 //! The console's pages call these straight from the browser. Sessions are
-//! cookies: `uc_otp` holds the code's token until it is typed in, on this
-//! host only, and `uc_session` the session, an API key that runs out, set
+//! cookies: `uz_otp` holds the code's token until it is typed in, on this
+//! host only, and `uz_session` the session, an API key that runs out, set
 //! for the console's domain so its own server can render pages for whoever
-//! is logged in. Anything else (`uc`, scripts) sends `X-API-Key`.
+//! is logged in. Anything else (`uz`, scripts) sends `X-API-Key`.
 
 use std::sync::Arc;
 
@@ -34,7 +34,7 @@ use crate::error::{AppError, AppResult};
 use crate::extract::{JsonBody, MaybeClient, SESSION_COOKIE, cookie};
 
 /// The cookie holding the token of the code waiting to be typed in.
-pub const OTP_COOKIE: &str = "uc_otp";
+pub const OTP_COOKIE: &str = "uz_otp";
 const VERIFY_PATH: &str = "/auth/email/verify";
 
 pub fn router() -> Router<Arc<App>> {
@@ -750,7 +750,7 @@ mod tests {
         assert_eq!(mails(&t), 0);
         // Reading is fine; CORS keeps the answer from the page.
         assert_eq!(browser.get("/account").await.status, StatusCode::OK);
-        // No browser, no Origin: uc and scripts.
+        // No browser, no Origin: uz and scripts.
         browser.origin = None;
         let answer = browser
             .post(

@@ -10,7 +10,7 @@ license.workspace = true
 authors.workspace = true
 
 [[bin]]
-name = "uc-agent-mcp"
+name = "uz-agent-mcp"
 path = "src/main.rs"
 
 [dependencies]

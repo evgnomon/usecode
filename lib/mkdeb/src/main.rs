@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! uc-deb-build - package files into a Debian (.deb) package.
+//! uz-deb-build - package files into a Debian (.deb) package.
 
 mod args;
 mod build;

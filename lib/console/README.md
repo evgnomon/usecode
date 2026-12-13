@@ -81,7 +81,7 @@ replicas are Running. Verify with `curl -fsSL https://<host>/ | head` (the landi
 is prerendered, so new copy and fonts show straight away) or
 `kubectl -n console get pods`.
 
-Alternatively `uc kube sync -t console` reconciles the whole role — image,
+Alternatively `uz kube sync -t console` reconciles the whole role — image,
 Postgres, Gateway, certificate — and pins a build with
 `-e console_image=$CONTAINER_REGISTRY/usecode-console:<sha>`.
 
@@ -89,7 +89,7 @@ The `console` role runs it next to its own Postgres on a Hetzner Volume,
 behind the edge (Envoy Gateway) with a Let's Encrypt certificate, on the name your config
 gives as `console_host` under `kube.<context>`, e.g. `console_host: usecode.dev`
 (`console_image` goes there too). Without it the role leaves the cluster be;
-see `lib/uc/src/kube/roles/console.rs` for the rest.
+see `lib/uz/src/kube/roles/console.rs` for the rest.
 
 Copy lives in `src/content.ts` and the pages are in `src/pages/`. The API
 they call is `lib/api`, through `src/lib/api.tsx`.

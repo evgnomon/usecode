@@ -3,7 +3,7 @@
 
 //! The release version for `--version`, shared by the crates' build
 //! scripts (`#[path = "../version.rs"] mod version;`). The .deb takes its
-//! version from the git tag (see lib/uc/Makefile), so the binaries do too:
+//! version from the git tag (see lib/uz/Makefile), so the binaries do too:
 //! `version::emit()` sets `USECODE_VERSION` to `git describe --tags --match
 //! 'v*'` without the `v` (`0.4.3` on the tag, `0.4.3-21-g9ada515` after
 //! it), or to the crate's version outside a git checkout.

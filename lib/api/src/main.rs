@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! uc-agent-api: the HTTP backend for usecode agent.
+//! uz-agent-api: the HTTP backend for usecode agent.
 
 mod accounts;
 mod billing;
@@ -108,9 +108,9 @@ async fn shutdown_signal() {
     }
 }
 
-const USAGE: &str = "usage: uc-agent-api [serve]
-       uc-agent-api migrate [--status]
-       uc-agent-api import-console POSTGRES_URL
+const USAGE: &str = "usage: uz-agent-api [serve]
+       uz-agent-api migrate [--status]
+       uz-agent-api import-console POSTGRES_URL
 
   serve             migrate every database, then serve the API (the default)
   migrate           bring every database up to date and exit

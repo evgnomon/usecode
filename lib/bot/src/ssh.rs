@@ -16,7 +16,7 @@ use crate::config::Settings;
 
 /// First line of every entry the bot writes. A file without it belongs to
 /// someone else and is never overwritten or removed.
-const MARKER: &str = "# Written by uc-agent-mcp";
+const MARKER: &str = "# Written by uz-agent-mcp";
 
 pub const DEFAULT_USER: &str = "root";
 
@@ -94,7 +94,7 @@ pub fn write(dir: &Path, entry: &Entry) -> io::Result<PathBuf> {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             format!(
-                "{} exists and wasn't written by uc-agent-mcp",
+                "{} exists and wasn't written by uz-agent-mcp",
                 path.display()
             ),
         ));
@@ -157,7 +157,7 @@ pub async fn write_when_ready(
     }
     let servers = match client.list_servers(api_key).await {
         Ok(body) => body,
-        Err(error) => return eprintln!("uc-agent-mcp: ssh config for {name}: {error}"),
+        Err(error) => return eprintln!("uz-agent-mcp: ssh config for {name}: {error}"),
     };
     let entry = servers
         .get("servers")
@@ -175,8 +175,8 @@ pub async fn write_when_ready(
         });
     match entry.map(|entry| write(&config_dir(&settings), &entry)) {
         Some(Ok(_)) => {}
-        Some(Err(error)) => eprintln!("uc-agent-mcp: ssh config for {name}: {error}"),
-        None => eprintln!("uc-agent-mcp: ssh config for {name}: server has no address yet"),
+        Some(Err(error)) => eprintln!("uz-agent-mcp: ssh config for {name}: {error}"),
+        None => eprintln!("uz-agent-mcp: ssh config for {name}: server has no address yet"),
     }
 }
 
@@ -186,7 +186,7 @@ mod tests {
     use serde_json::json;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("uc-agent-mcp-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("uz-agent-mcp-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -205,7 +205,7 @@ mod tests {
     fn renders_user_key_and_bastion() {
         assert_eq!(
             entry(Some("shadow")).render(),
-            "# Written by uc-agent-mcp for usecode server s1\n\
+            "# Written by uz-agent-mcp for usecode server s1\n\
              Host web\n  Hostname 1.2.3.4\n  IdentityFile ~/.ssh/id_ed25519\n  User root\n  ProxyJump shadow\n"
         );
         assert!(!entry(None).render().contains("ProxyJump"));

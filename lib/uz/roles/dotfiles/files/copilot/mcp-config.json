@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "usecode": {
+      "tools": [
+        "*"
+      ],
+      "type": "local",
+      "command": "uz-agent-mcp",
+      "args": []
+    }
+  }
+}

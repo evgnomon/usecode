@@ -3,8 +3,8 @@
 
 //! Runs things on another host: a [`Target`] stages files in a private
 //! directory there and runs commands against them, as root when they
-//! need it. `uc daemon install` uses it to copy usecoded to a host
-//! and run `usecoded setup` there; `uc net mesh apply` to hand a
+//! need it. `uz daemon install` uses it to copy usecoded to a host
+//! and run `usecoded setup` there; `uz net mesh apply` to hand a
 //! member its bundle and run `usecoded join`.
 //!
 //! A target reached over ssh takes several ssh invocations (probe, copy,
@@ -54,7 +54,7 @@ pub fn inventory_host(name: &str) -> Option<Host> {
 }
 
 impl Target {
-    /// How to reach `name` the way `uc daemon reload` does: through the
+    /// How to reach `name` the way `uz daemon reload` does: through the
     /// inventory if it is there, as an ssh destination if not.
     pub fn reach(name: &str) -> Result<Target> {
         Target::reach_within(name, None)
@@ -109,7 +109,7 @@ impl Target {
     /// (see [`Target::reach_unattended`]).
     fn ssh_within(host: &str, deadline: Option<Duration>) -> Result<Target> {
         let dir = tempfile::Builder::new()
-            .prefix("uc-net-mesh-ssh-")
+            .prefix("uz-net-mesh-ssh-")
             .tempdir()
             .ctx("create control directory")?;
         let ctl = dir.path().join("ctl");
@@ -219,7 +219,7 @@ impl Target {
     /// Run `argv` on the target and return what it printed, trimmed:
     /// directly if already root, otherwise through non-interactive sudo
     /// (so a prompt is a failure, not a hang). For commands whose output
-    /// is the point, e.g. `uc net firewall status`.
+    /// is the point, e.g. `uz net firewall status`.
     pub fn output_as_root(&self, argv: &[String]) -> Result<String> {
         let cmd = quote_args(argv);
         let remote =
@@ -246,7 +246,7 @@ impl Target {
     /// /tmp could be pre-created or symlinked by another local user.
     pub fn stage(&self, files: &[(&str, &Path)]) -> Result<String> {
         let dir = self
-            .output(r#"d=$(mktemp -d "${TMPDIR:-/tmp}/uc-net-mesh.XXXXXXXX") && printf %s "$d""#)?;
+            .output(r#"d=$(mktemp -d "${TMPDIR:-/tmp}/uz-net-mesh.XXXXXXXX") && printf %s "$d""#)?;
         if dir.is_empty() {
             bail!("the target did not report a staging directory");
         }

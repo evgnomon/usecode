@@ -35,33 +35,33 @@ logout). It talks to the hosted API at `https://usecode.dev/api` by default; set
 `USECODE_MCP_API_BASE_URLS` to point it at your own `lib/api` instead.
 
 ```sh
-cd lib/bot && make install && uc-agent-mcp   # starts an MCP server over stdio
+cd lib/bot && make install && uz-agent-mcp   # starts an MCP server over stdio
 ```
 
 Add it to Claude Code:
 
 ```sh
-claude mcp add usecode -- uc-agent-mcp
+claude mcp add usecode -- uz-agent-mcp
 ```
 
 See `lib/bot/README.md` for configuration and the full tool list.
 
 ## Container registry
 
-`uc image push` and `uc image pull` (from `lib/uc`) push/pull container images to the registry. The registry host is only
+`uz image push` and `uz image pull` (from `lib/uz`) push/pull container images to the registry. The registry host is only
 reachable through the `shadow` bastion, so both commands open a local SSH tunnel before logging in.
 
 ```sh
 # push a local image
-uc image push myimage:latest
+uz image push myimage:latest
 
 # pull an image, optionally stripping the registry host from the resulting tag
-uc image pull myimage:latest
-uc image pull --strip-host myimage:latest
+uz image pull myimage:latest
+uz image pull --strip-host myimage:latest
 ```
 
 Both commands read the registry password from `deploy/vault.yaml` of the current git
-checkout (decrypted by uc itself, no ansible needed; the vault password is found the way
+checkout (decrypted by uz itself, no ansible needed; the vault password is found the way
 `ansible-vault` would find it) unless `REGISTRY_PASSWORD` is set (or `--vault-file` points
-elsewhere), and require an SSH host entry (or DNS-resolvable name) for the bastion. Run `uc image push -h` for the
+elsewhere), and require an SSH host entry (or DNS-resolvable name) for the bastion. Run `uz image push -h` for the
 other settings; each has a matching environment variable.

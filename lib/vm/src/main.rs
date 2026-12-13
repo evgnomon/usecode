@@ -22,7 +22,7 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &[String]) -> Result<()> {
-    let prog_name = args.first().map(String::as_str).unwrap_or("uc-vm-local");
+    let prog_name = args.first().map(String::as_str).unwrap_or("uz-vm-local");
 
     let Some(command) = args.get(1).map(String::as_str) else {
         print_usage(prog_name);
@@ -42,7 +42,7 @@ fn run(args: &[String]) -> Result<()> {
         _ => {}
     }
 
-    // Asking a command for help never runs it: `uc vm remove -h` must not
+    // Asking a command for help never runs it: `uz vm remove -h` must not
     // take `-h` for a VM's name.
     if wants_help(&args[2..]) {
         match command_help(command) {
@@ -76,25 +76,25 @@ fn run(args: &[String]) -> Result<()> {
             let all = rest.iter().any(|arg| arg == "-a" || arg == "--all");
             vm::list_vms(&conn, all)
         }
-        "info" => vm::show_vm_info(&conn, domain_arg(rest, "uc vm info <name>")),
-        "inspect" => vm::inspect_vm(&conn, domain_arg(rest, "uc vm inspect <name>")),
-        "start" => vm::start_vm(&conn, &cfg, domain_arg(rest, "uc vm start <name>")),
+        "info" => vm::show_vm_info(&conn, domain_arg(rest, "uz vm info <name>")),
+        "inspect" => vm::inspect_vm(&conn, domain_arg(rest, "uz vm inspect <name>")),
+        "start" => vm::start_vm(&conn, &cfg, domain_arg(rest, "uz vm start <name>")),
         "stop" => {
-            let name = domain_arg(rest, "uc vm stop <name> [--force]");
+            let name = domain_arg(rest, "uz vm stop <name> [--force]");
             let force = parse_force(&rest[1..]);
             vm::stop_vm(&conn, name, force)
         }
         "restart" => {
-            let name = domain_arg(rest, "uc vm restart <name> [--force]");
+            let name = domain_arg(rest, "uz vm restart <name> [--force]");
             let force = parse_force(&rest[1..]);
             vm::restart_vm(&conn, &cfg, name, force)
         }
         "remove" => {
-            let name = domain_arg(rest, "uc vm remove <name> [--force]");
+            let name = domain_arg(rest, "uz vm remove <name> [--force]");
             let force = parse_force(&rest[1..]);
             vm::delete_vm(&conn, &cfg, name, force)
         }
-        "ip" => vm::get_vm_ip(&conn, &cfg, domain_arg(rest, "uc vm ip <name>")),
+        "ip" => vm::get_vm_ip(&conn, &cfg, domain_arg(rest, "uz vm ip <name>")),
         "snapshot" => cmd_snapshot(rest, &conn),
         "fork" => cmd_fork(rest, &conn, &cfg),
         "mount" => cmd_mount(rest, &conn),
@@ -157,12 +157,12 @@ fn wants_help(args: &[String]) -> bool {
     args.iter().any(|arg| arg == "-h" || arg == "--help")
 }
 
-/// The help of one command, for `uc vm <command> -h`.
+/// The help of one command, for `uz vm <command> -h`.
 fn command_help(command: &str) -> Option<&'static str> {
     Some(match command {
         "create" => {
             "\
-Usage: uc vm create <name> [options]
+Usage: uz vm create <name> [options]
 
 Create a new VM from the base image, with cloud-init, start it and wait for
 its IP. An ssh_config entry makes `ssh <name>` reach it.
@@ -179,78 +179,78 @@ Options:
                                      (tag defaults to the basename); repeatable
 
 Examples:
-  uc vm create myvm
-  uc vm create myvm --memory 2GiB --vcpus 4 --disk-size 20G
-  uc vm create myvm --mount /home/user/projects:src
+  uz vm create myvm
+  uz vm create myvm --memory 2GiB --vcpus 4 --disk-size 20G
+  uz vm create myvm --mount /home/user/projects:src
 "
         }
         "list" => {
             "\
-Usage: uc vm list [-a|--all]
+Usage: uz vm list [-a|--all]
 
 List the running VMs, or all of them with -a.
 "
         }
         "info" => {
             "\
-Usage: uc vm info <name>
+Usage: uz vm info <name>
 
 Show a VM's information.
 "
         }
         "inspect" => {
             "\
-Usage: uc vm inspect <name>
+Usage: uz vm inspect <name>
 
 Show a VM's details: memory, disk and IP.
 "
         }
         "start" => {
             "\
-Usage: uc vm start <name>
+Usage: uz vm start <name>
 
 Start a VM.
 "
         }
         "stop" => {
             "\
-Usage: uc vm stop <name> [--force]
+Usage: uz vm stop <name> [--force]
 
 Shut a VM down; --force powers it off.
 "
         }
         "restart" => {
             "\
-Usage: uc vm restart <name> [--force]
+Usage: uz vm restart <name> [--force]
 
 Restart a VM; --force powers it off first.
 "
         }
         "remove" => {
             "\
-Usage: uc vm remove <name> [--force]
+Usage: uz vm remove <name> [--force]
 
 Remove a VM and its disk; --force also removes a running one.
 "
         }
         "ip" => {
             "\
-Usage: uc vm ip <name>
+Usage: uz vm ip <name>
 
 Print a VM's IP address.
 "
         }
         "snapshot" => {
             "\
-Usage: uc vm snapshot create <name> <snap>      Create a snapshot
-       uc vm snapshot list <name>               List a VM's snapshots
-       uc vm snapshot restore <name> <snap>     Revert a VM to a snapshot
-       uc vm snapshot remove <name> <snap>      Remove a snapshot
+Usage: uz vm snapshot create <name> <snap>      Create a snapshot
+       uz vm snapshot list <name>               List a VM's snapshots
+       uz vm snapshot restore <name> <snap>     Revert a VM to a snapshot
+       uz vm snapshot remove <name> <snap>      Remove a snapshot
 "
         }
         "fork" => {
             "\
-Usage: uc vm fork <source> <new-name> [options]
+Usage: uz vm fork <source> <new-name> [options]
 
 Make a new VM from an external snapshot of <source>'s disk.
 
@@ -261,13 +261,13 @@ Options:
   --no-wait-ip                       Don't wait for the IP address
 
 Examples:
-  uc vm fork myvm myvm-copy
-  uc vm fork myvm myvm-copy --memory 2GiB --vcpus 4
+  uz vm fork myvm myvm-copy
+  uz vm fork myvm myvm-copy --memory 2GiB --vcpus 4
 "
         }
         "mount" => {
             "\
-Usage: uc vm mount <name> <host-path> [--tag <tag>]
+Usage: uz vm mount <name> <host-path> [--tag <tag>]
 
 Share a host directory into a VM over virtiofs. Inside the VM:
   sudo mkdir -p /mnt/<tag> && sudo mount -t virtiofs <tag> /mnt/<tag>
@@ -278,7 +278,7 @@ Options:
         }
         "config" => {
             "\
-Usage: uc vm config <name> --memory <size>
+Usage: uz vm config <name> --memory <size>
 
 Reconfigure an existing VM.
 
@@ -302,8 +302,8 @@ fn print_help() {
 vm - A lightweight KVM/QEMU virtual machine creation tool
 
 Usage:
-  uc vm <command> [options]
-  uc vm <domain-name>                    (legacy mode: create VM)
+  uz vm <command> [options]
+  uz vm <domain-name>                    (legacy mode: create VM)
 
 Commands:
   create <name> [options]            Create a new VM
@@ -350,25 +350,25 @@ Global Options:
   --version, -v                      Show version information
 
 Examples:
-  uc vm create myvm
-  uc vm create myvm --memory 2GiB --vcpus 4 --disk-size 20G
-  uc vm create myvm --mount /home/user/projects
-  uc vm create myvm --mount /home/user/projects:src
-  uc vm create myvm --no-start
-  uc vm fork myvm myvm-copy
-  uc vm fork myvm myvm-copy --memory 2GiB --vcpus 4
-  uc vm mount myvm /home/user/projects
-  uc vm mount myvm /home/user/projects --tag src
-  uc vm list
-  uc vm start myvm
-  uc vm ip myvm
+  uz vm create myvm
+  uz vm create myvm --memory 2GiB --vcpus 4 --disk-size 20G
+  uz vm create myvm --mount /home/user/projects
+  uz vm create myvm --mount /home/user/projects:src
+  uz vm create myvm --no-start
+  uz vm fork myvm myvm-copy
+  uz vm fork myvm myvm-copy --memory 2GiB --vcpus 4
+  uz vm mount myvm /home/user/projects
+  uz vm mount myvm /home/user/projects --tag src
+  uz vm list
+  uz vm start myvm
+  uz vm ip myvm
 "#
     );
 }
 
 fn print_version() {
     print!(
-        "uc vm version {VERSION}\n\
+        "uz vm version {VERSION}\n\
          Copyright (C) 2022-26 evgnomon.org by Hamed Ghasemzadeh. All rights reserved.\n\
          License: HGL General License <https://evgnomon.org/docs/hgl>\n\
          There is NO warranty expressed or implied; to the extent permitted by law.\n"
@@ -376,7 +376,7 @@ fn print_version() {
 }
 
 fn cmd_create(args: &[String], conn: &Connection, cfg: &Config) -> Result<()> {
-    let domain_name = domain_arg(args, "uc vm create <name> [options]");
+    let domain_name = domain_arg(args, "uz vm create <name> [options]");
     let mut specs = VmSpecs::default();
 
     let mut i = 1;
@@ -433,7 +433,7 @@ fn cmd_fork(args: &[String], conn: &Connection, cfg: &Config) -> Result<()> {
     if args.len() < 2 {
         fail_usage(
             "Error: source and destination names required",
-            "uc vm fork <source> <new-name> [options]",
+            "uz vm fork <source> <new-name> [options]",
         );
     }
 
@@ -476,7 +476,7 @@ fn cmd_mount(args: &[String], conn: &Connection) -> Result<()> {
     if args.len() < 2 {
         fail_usage(
             "Error: domain name and host path required",
-            "uc vm mount <name> <host-path> [--tag <tag>]",
+            "uz vm mount <name> <host-path> [--tag <tag>]",
         );
     }
 
@@ -509,7 +509,7 @@ fn cmd_mount(args: &[String], conn: &Connection) -> Result<()> {
 }
 
 fn cmd_config(args: &[String], conn: &Connection) -> Result<()> {
-    let domain_name = domain_arg(args, "uc vm config <name> --memory <size>");
+    let domain_name = domain_arg(args, "uz vm config <name> --memory <size>");
     let mut memory_kib: Option<u64> = None;
 
     let mut i = 1;
@@ -536,7 +536,7 @@ fn cmd_config(args: &[String], conn: &Connection) -> Result<()> {
 }
 
 fn cmd_snapshot(args: &[String], conn: &Connection) -> Result<()> {
-    const USAGE: &str = "uc vm snapshot <create|list|restore|remove> <name> [snapshot-name]";
+    const USAGE: &str = "uz vm snapshot <create|list|restore|remove> <name> [snapshot-name]";
 
     let Some(subcmd) = args.first().map(String::as_str) else {
         fail_usage("Error: snapshot subcommand required", USAGE);
@@ -551,21 +551,21 @@ fn cmd_snapshot(args: &[String], conn: &Connection) -> Result<()> {
 
     match subcmd {
         "create" => {
-            let (name, snap) = domain_and_snapshot("uc vm snapshot create <name> <snapshot-name>");
+            let (name, snap) = domain_and_snapshot("uz vm snapshot create <name> <snapshot-name>");
             vm::create_snapshot(conn, name, snap)
         }
         "list" => {
             if args.len() < 2 {
-                fail_usage("Error: domain name required", "uc vm snapshot list <name>");
+                fail_usage("Error: domain name required", "uz vm snapshot list <name>");
             }
             vm::list_snapshots(conn, args[1].as_str())
         }
         "restore" => {
-            let (name, snap) = domain_and_snapshot("uc vm snapshot restore <name> <snapshot-name>");
+            let (name, snap) = domain_and_snapshot("uz vm snapshot restore <name> <snapshot-name>");
             vm::restore_snapshot(conn, name, snap)
         }
         "remove" => {
-            let (name, snap) = domain_and_snapshot("uc vm snapshot remove <name> <snapshot-name>");
+            let (name, snap) = domain_and_snapshot("uz vm snapshot remove <name> <snapshot-name>");
             vm::delete_snapshot(conn, name, snap)
         }
         other => {

@@ -29,7 +29,7 @@ const fakeApi: Fetch = async (url, init) => {
   if (!apiUp) throw new Error("connection refused");
   const cookie = new Headers(init?.headers).get("cookie") ?? "";
   if (url === "http://api.internal/account") {
-    return json({ user: cookie.includes("uc_session=good") ? { email: "ada@example.com" } : null, billing: false, subscription: null, subscribed: false });
+    return json({ user: cookie.includes("uz_session=good") ? { email: "ada@example.com" } : null, billing: false, subscription: null, subscribed: false });
   }
   if (url === "http://api.internal/stripe/webhook") return json({ received: true });
   return json({ detail: "Not Found" }, 404);
@@ -58,7 +58,7 @@ test("pages are prerendered when they can be, and know where the API is", async 
   assert.equal(home.status, 200);
   const html = await home.text();
   assert.match(html, /home, prerendered/);
-  assert.match(html, /<meta name="uc-api" content="http:\/\/api.test" \/>/);
+  assert.match(html, /<meta name="uz-api" content="http:\/\/api.test" \/>/);
   assert.match(home.headers.get("content-security-policy") ?? "", /connect-src 'self' http:\/\/api.test/);
 
   const pricing = await get("/pricing");
@@ -84,14 +84,14 @@ test("the account is for the logged in, the login for the others", async () => {
   assert.equal(visitor.headers.get("location"), "/login?next=/account");
   assert.equal(calls.length, 0, "no session cookie, no need to ask");
 
-  const expired = await get("/account", "uc_session=old");
+  const expired = await get("/account", "uz_session=old");
   assert.equal(expired.headers.get("location"), "/login?next=/account");
   assert.equal(calls.length, 1, "asked the API inside the cluster");
-  assert.equal(new Headers(calls[0]!.init?.headers).get("cookie"), "uc_session=old");
+  assert.equal(new Headers(calls[0]!.init?.headers).get("cookie"), "uz_session=old");
 
-  assert.equal((await get("/account", "uc_session=good")).status, 200);
+  assert.equal((await get("/account", "uz_session=good")).status, 200);
   assert.equal((await get("/hosts")).headers.get("location"), "/login?next=/hosts");
-  assert.equal((await get("/hosts", "uc_session=good")).status, 200);
+  assert.equal((await get("/hosts", "uz_session=good")).status, 200);
   assert.equal((await get("/workspaces")).headers.get("location"), "/login?next=/workspaces");
   assert.equal(
     (await get("/workspaces?host=h&ws=dev")).headers.get("location"),
@@ -101,14 +101,14 @@ test("the account is for the logged in, the login for the others", async () => {
   const moved = await get("/shell?host=h&ws=dev");
   assert.equal(moved.status, 301);
   assert.equal(moved.headers.get("location"), "/workspaces?host=h&ws=dev", "old shell links still open their shells");
-  const member = await get("/login", "uc_session=good");
+  const member = await get("/login", "uz_session=good");
   assert.equal(member.status, 302);
   assert.equal(member.headers.get("location"), "/account");
   assert.equal((await get("/signup")).status, 200);
 });
 
 test("only the shells' page may run WebAssembly and inline styles", async () => {
-  const csp = async (path: string) => (await get(path, "uc_session=good")).headers.get("content-security-policy") ?? "";
+  const csp = async (path: string) => (await get(path, "uz_session=good")).headers.get("content-security-policy") ?? "";
   const shell = await csp("/workspaces?host=h&ws=dev");
   assert.match(shell, /script-src 'self' 'wasm-unsafe-eval'/);
   assert.match(shell, /style-src 'self' 'unsafe-inline'/);
@@ -122,8 +122,8 @@ test("only the shells' page may run WebAssembly and inline styles", async () => 
 test("when the API is down, nobody is sent anywhere", async () => {
   apiUp = false;
   try {
-    assert.equal((await get("/account", "uc_session=good")).status, 200);
-    assert.equal((await get("/login", "uc_session=good")).status, 200);
+    assert.equal((await get("/account", "uz_session=good")).status, 200);
+    assert.equal((await get("/login", "uz_session=good")).status, 200);
   } finally {
     apiUp = true;
   }

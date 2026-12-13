@@ -2,18 +2,18 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 // /docs: what's under the hood, for whoever wants to know how it works: the
-// uc commands the agent runs, and usecoded on every node.
+// uz commands the agent runs, and usecoded on every node.
 
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHead, Section } from "@/components/layout";
 import { FEATURES, INSIDE, REPO_URL, TOOLS } from "@/content";
 
-/** The uc commands the agent reaches for, in a terminal frame. */
+/** The uz commands the agent reaches for, in a terminal frame. */
 function Toolbox() {
   return (
     <div className="border bg-background font-mono text-xs leading-normal">
       <div className="flex items-center justify-between border-b px-4 py-2 text-muted-foreground">
-        <span>$ uc help</span>
+        <span>$ uz help</span>
         <span>one tool, the whole team</span>
       </div>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 px-4 py-3">
@@ -32,7 +32,7 @@ export function Docs() {
   return (
     <>
       <PageHead title="Under the hood.">
-        Here's how usecode does it, if you'd like to know: the uc commands your agent runs, and the small daemon on
+        Here's how usecode does it, if you'd like to know: the uz commands your agent runs, and the small daemon on
         every node that keeps it all set up.
       </PageHead>
       <Section className="border-b bg-card">

@@ -8,7 +8,7 @@
 //! are on which - so the same set is applied to each, taken from static
 //! configuration since the shard map can't be read before it exists.
 //!
-//! They run on every start, and on their own with `uc-agent-api migrate`
+//! They run on every start, and on their own with `uz-agent-api migrate`
 //! (`--status` only says where each database is). What has been applied is
 //! the `migrations` ledger: one row per migration with the checksum of the
 //! file it ran, when, and which instance ran it.

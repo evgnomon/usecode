@@ -3,7 +3,7 @@
 
 //! /hosts: usecoded calling home.
 //!
-//! `uc daemon install` asks for a one-time enrollment token with the
+//! `uz daemon install` asks for a one-time enrollment token with the
 //! user's API key and hands it to the host. The daemon there registers
 //! with it (`POST /hosts/register`) and gets a secret of its own, which it
 //! sends with a heartbeat every few minutes (`POST /hosts/heartbeat`). The
@@ -106,7 +106,7 @@ async fn register(
         .ok_or_else(|| {
             AppError::unauthorized(
                 "That enrollment token is unknown, used or ran out; \
-                 `uc daemon install` hands the host a new one.",
+                 `uz daemon install` hands the host a new one.",
             )
         })?;
     tracing::info!(host = %row.id, name = %row.name, "host registered");

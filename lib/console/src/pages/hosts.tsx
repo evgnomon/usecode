@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 // Your hosts: every machine running the usecode daemon that calls home
-// (`uc daemon register`). Made for many: the API pages, filters and
+// (`uz daemon register`). Made for many: the API pages, filters and
 // searches, so a thousand hosts are fifty rows at a time, and the counts
 // on top say where to look first.
 
@@ -317,11 +317,11 @@ function Connect({ first = false }: { first?: boolean }) {
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const command = `export UC_USECODE_API_KEY=${key || "<your API key>"}\nuc daemon register --all`;
+  const command = `export UZ_USECODE_API_KEY=${key || "<your API key>"}\nuz daemon register --all`;
 
   const makeKey = async () => {
     try {
-      const made = await post<{ api_key: string }>("/auth/api-keys", { label: "uc daemon register" });
+      const made = await post<{ api_key: string }>("/auth/api-keys", { label: "uz daemon register" });
       setKey(made.api_key);
     } catch (err) {
       setError((err as Error).message);
@@ -347,10 +347,10 @@ function Connect({ first = false }: { first?: boolean }) {
       ) : null}
       <ol className="mb-4 list-decimal space-y-2 pl-5 text-muted-foreground">
         <li>
-          Put the daemon on your hosts, if it isn't there yet: <code className="font-mono text-foreground">uc daemon install NAME</code>
+          Put the daemon on your hosts, if it isn't there yet: <code className="font-mono text-foreground">uz daemon install NAME</code>
         </li>
         <li>Make an API key for it. It stays on your machine; each host gets a one-time token instead.</li>
-        <li>Run this where you run uc. Hosts show up within a minute.</li>
+        <li>Run this where you run uz. Hosts show up within a minute.</li>
       </ol>
       {error ? <ErrorNote>{error}</ErrorNote> : null}
       <div className="relative mb-3 rounded-lg border bg-background px-4 py-3 pr-12 font-mono text-xs break-all whitespace-pre-wrap">

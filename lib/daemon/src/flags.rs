@@ -1,10 +1,10 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! A tiny command-line flag parser with the same surface uc net mesh's users
+//! A tiny command-line flag parser with the same surface uz net mesh's users
 //! already type: single-dash long flags (`-config PATH`, `-force`),
 //! `-flag=value` too, and parsing that stops at the first non-flag
-//! argument so `uc net mesh forward NAME tcp 443` works unchanged.
+//! argument so `uz net mesh forward NAME tcp 443` works unchanged.
 
 use std::collections::HashMap;
 
@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn separate_and_inline_values_both_work() {
         let mut fs = FlagSet::new("t");
-        fs.string("config", "/etc/uc/config.toml")
+        fs.string("config", "/etc/uz/config.toml")
             .int("listen-port", 51820);
         fs.parse(&argv(&["-config", "/tmp/c.toml", "--listen-port=1234"]))
             .unwrap();

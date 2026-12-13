@@ -5378,82 +5378,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
-name = "uc"
-version = "0.1.0"
-dependencies = [
- "aes 0.9.3",
- "ansible_vault",
- "anyhow",
- "async-imap",
- "axum",
- "base64 0.23.1",
- "cbc 0.2.1",
- "chrono",
- "clap",
- "crossterm",
- "flate2",
- "futures-util",
- "getrandom 0.3.4",
- "hmac 0.13.0",
- "html2text",
- "ignore",
- "libc",
- "mail-parser",
- "mail-send",
- "md-5",
- "mime_guess",
- "minijinja",
- "minijinja-contrib",
- "p256",
- "pbkdf2 0.13.0",
- "picker",
- "pulseaudio",
- "ratatui",
- "rcgen",
- "regex",
- "repofqn",
- "reqwest",
- "roxmltree",
- "rpassword",
- "rustls",
- "rustls-graviola",
- "rustls-platform-verifier",
- "rustyline",
- "secret-service",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.11.0",
- "tar",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "unicode-width",
- "zeroize",
-]
-
-[[package]]
-name = "uc-daemon"
-version = "0.1.0"
-dependencies = [
- "ansible_vault",
- "base64 0.23.1",
- "cel",
- "libc",
- "reqwest",
- "rustls",
- "rustls-graviola",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.11.0",
- "tempfile",
- "toml",
- "tungstenite",
- "x25519-dalek",
-]
-
-[[package]]
 name = "uds_windows"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5636,6 +5560,82 @@ dependencies = [
  "js-sys",
  "serde_core",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "uz"
+version = "0.1.0"
+dependencies = [
+ "aes 0.9.3",
+ "ansible_vault",
+ "anyhow",
+ "async-imap",
+ "axum",
+ "base64 0.23.1",
+ "cbc 0.2.1",
+ "chrono",
+ "clap",
+ "crossterm",
+ "flate2",
+ "futures-util",
+ "getrandom 0.3.4",
+ "hmac 0.13.0",
+ "html2text",
+ "ignore",
+ "libc",
+ "mail-parser",
+ "mail-send",
+ "md-5",
+ "mime_guess",
+ "minijinja",
+ "minijinja-contrib",
+ "p256",
+ "pbkdf2 0.13.0",
+ "picker",
+ "pulseaudio",
+ "ratatui",
+ "rcgen",
+ "regex",
+ "repofqn",
+ "reqwest",
+ "roxmltree",
+ "rpassword",
+ "rustls",
+ "rustls-graviola",
+ "rustls-platform-verifier",
+ "rustyline",
+ "secret-service",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.11.0",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "unicode-width",
+ "zeroize",
+]
+
+[[package]]
+name = "uz-daemon"
+version = "0.1.0"
+dependencies = [
+ "ansible_vault",
+ "base64 0.23.1",
+ "cel",
+ "libc",
+ "reqwest",
+ "rustls",
+ "rustls-graviola",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.11.0",
+ "tempfile",
+ "toml",
+ "tungstenite",
+ "x25519-dalek",
 ]
 
 [[package]]

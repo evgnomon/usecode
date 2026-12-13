@@ -4,7 +4,7 @@
 //! The host firewall: a default-deny inbound policy the daemon owns, and
 //! the settings file on the host that shapes it.
 //!
-//! Everything lives in one chain this module owns (`UC_FIREWALL`), jumped
+//! Everything lives in one chain this module owns (`UZ_FIREWALL`), jumped
 //! to from `INPUT` in both families - IPv4 and IPv6 - so it can be rebuilt
 //! on every converge without touching any other firewall rule on the host.
 //! What is not explicitly allowed - SSH, the loopback interface,
@@ -18,7 +18,7 @@
 //! them on to pods before `INPUT` sees them ([`nodeport_rules`]).
 //!
 //! The settings are an ordinary file on the host, [`SETTINGS_PATH`],
-//! written by `uc net firewall` and read here. No file is not an error: it
+//! written by `uz net firewall` and read here. No file is not an error: it
 //! means the default policy, which is exactly the default-deny inbound the
 //! daemon is supposed to apply.
 
@@ -35,12 +35,12 @@ use crate::net::parse_cidr;
 pub mod report;
 
 /// Where the firewall settings live on a host.
-pub const SETTINGS_PATH: &str = "/etc/uc/firewall.toml";
+pub const SETTINGS_PATH: &str = "/etc/uz/firewall.toml";
 
 /// The chain this module owns in the filter table, in each family. Only
 /// its contents are ever rebuilt, so rules anything else adds (other
 /// chains, the rest of `INPUT`, nat/mangle) are left alone.
-pub const CHAIN: &str = "UC_FIREWALL";
+pub const CHAIN: &str = "UZ_FIREWALL";
 
 /// The address families the policy is applied to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -83,7 +83,7 @@ pub struct Settings {
     /// Who may reach SSH: addresses, CIDRs or DNS names (see
     /// [`Settings::wg_from`]), e.g. a bastion's and your own. Left out
     /// (`None`), anyone may; the mesh and, on a Kubernetes node, the
-    /// other nodes get in either way. Set with `uc net firewall
+    /// other nodes get in either way. Set with `uz net firewall
     /// ssh-from`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_from: Option<Vec<String>>,
@@ -92,11 +92,11 @@ pub struct Settings {
     /// again every minute, so a home whose address changes keeps getting
     /// in. Left out (`None`), anyone may; the mesh's members with an
     /// endpoint get in either way. On a bastion this is the allow-list of
-    /// the engineers' homes. Set with `uc net firewall wg-from`.
+    /// the engineers' homes. Set with `uz net firewall wg-from`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wg_from: Option<Vec<String>>,
     /// The bastions that pass SSH on to this host, by the address their
-    /// traffic leaves with. Not set by hand: `uc net mesh apply` works it
+    /// traffic leaves with. Not set by hand: `uz net mesh apply` works it
     /// out from the bastions' `usecode_gateway` in the inventory. While
     /// there are any, SSH is only let in from them - the way in is the
     /// tunnel - and [`Settings::ssh_from`] is not used.
@@ -112,7 +112,7 @@ pub struct Settings {
     /// tunnel up with them, instead of opening the host. Off by default,
     /// so a host whose daemon won't come back can't lock anyone out; on
     /// for a bastion, whose break-glass is moving its address to a new
-    /// host, not getting into the old one. Set with `uc net firewall
+    /// host, not getting into the old one. Set with `uz net firewall
     /// keep-on-stop`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub keep_on_stop: bool,
@@ -164,11 +164,11 @@ impl Settings {
         self.validate()?;
         let body = toml::to_string(self).ctx("encode firewall settings")?;
         Ok(format!(
-            "# Written by `uc net firewall`; the usecode daemon reads it.\n\
+            "# Written by `uz net firewall`; the usecode daemon reads it.\n\
              #\n\
              # Default-deny inbound, IPv4 and IPv6: only what is listed here\n\
              # (plus SSH, loopback, established traffic and the WireGuard mesh)\n\
-             # gets in. Edit with `uc net firewall`, not by hand.\n\n{body}"
+             # gets in. Edit with `uz net firewall`, not by hand.\n\n{body}"
         ))
     }
 
@@ -511,7 +511,7 @@ fn rule(parts: &[&str]) -> Vec<String> {
 /// each family, that keeps a Kubernetes node's NodePorts to the cluster
 /// ([`nodeport_rules`]). It goes with the inbound policy: on and off with
 /// it, and away with it when the daemon stops (unless kept).
-pub const NODEPORT_CHAIN: &str = "UC_NODEPORTS";
+pub const NODEPORT_CHAIN: &str = "UZ_NODEPORTS";
 
 /// What keeps a Kubernetes node's NodePorts ([`kube::NODE_PORTS`]) from
 /// the internet, as rules for [`NODEPORT_CHAIN`]. kube-proxy sends a
@@ -693,8 +693,8 @@ pub fn flush() -> Result<()> {
 /// The `mangle` chains of the pod guard ([`kube::pod_guard_rules`]), and
 /// the built-in chain each is hooked into, first.
 pub const POD_GUARD: [(&str, &str); 2] = [
-    ("UC_PODS_LOCAL", "PREROUTING"),
-    ("UC_PODS_FORWARD", "FORWARD"),
+    ("UZ_PODS_LOCAL", "PREROUTING"),
+    ("UZ_PODS_FORWARD", "FORWARD"),
 ];
 
 /// Bring the pod guard to match `kube` in both families: its chains made,
@@ -744,7 +744,7 @@ fn unguard(family: Family, chain: &str, hook: &str) {
     }
 }
 
-/// [`CHAIN`] as text for both families, for `uc net firewall status`.
+/// [`CHAIN`] as text for both families, for `uz net firewall status`.
 pub fn ruleset() -> Result<String> {
     let mut out = String::new();
     for family in FAMILIES {
@@ -804,7 +804,7 @@ mod tests {
     fn mesh_config() -> Config {
         Config {
             interface: Interface {
-                name: "wg-uc".into(),
+                name: "wg-uz".into(),
                 address: "10.10.0.2/24".into(),
                 listen_port: 51820,
                 mtu: 0,
@@ -863,7 +863,7 @@ mod tests {
     #[test]
     fn a_rule_is_appended_to_the_chain() {
         let argv = append_args(&rule(&["-i", "lo", "-j", "ACCEPT"]));
-        assert_eq!(argv.join(" "), "-A UC_FIREWALL -i lo -j ACCEPT");
+        assert_eq!(argv.join(" "), "-A UZ_FIREWALL -i lo -j ACCEPT");
     }
 
     #[test]
@@ -890,7 +890,7 @@ mod tests {
                 .any(|r| r.contains("--ctstate ESTABLISHED,RELATED"))
         );
         assert!(rules.iter().any(|r| r.contains("--dport 51820")));
-        assert!(rules.iter().any(|r| r == "-i wg-uc -j ACCEPT"));
+        assert!(rules.iter().any(|r| r == "-i wg-uz -j ACCEPT"));
         assert!(rules.iter().any(|r| r.contains("--dport 2657")));
         assert!(
             rules
@@ -958,7 +958,7 @@ mod tests {
             .unwrap(),
         );
         assert!(!rules.iter().any(|r| r.contains("51820")), "{rules:?}");
-        assert!(!rules.iter().any(|r| r.contains("wg-uc")), "{rules:?}");
+        assert!(!rules.iter().any(|r| r.contains("wg-uz")), "{rules:?}");
         assert!(rules.iter().any(|r| r.contains("--dport 22")));
         assert!(rules.iter().any(|r| r.contains("--sport 67")));
     }
@@ -1130,7 +1130,7 @@ mod tests {
             "{v4:?}"
         );
         // The tunnel itself stays open: the members are in already.
-        assert!(v4.iter().any(|r| r == "-i wg-uc -j ACCEPT"));
+        assert!(v4.iter().any(|r| r == "-i wg-uz -j ACCEPT"));
         let v6 = joined(
             &inbound_rules(Family::V6, &concrete, 22, &cfg, &kube::Settings::default()).unwrap(),
         );
@@ -1215,7 +1215,7 @@ mod tests {
                 "-i cni0 -j RETURN",
                 "-i flannel.1 -j RETURN",
                 "-i flannel-wg -j RETURN",
-                "-i wg-uc -j RETURN",
+                "-i wg-uz -j RETURN",
                 "-s 198.51.100.1 -j RETURN",
                 "-p tcp --dport 30080 -j RETURN",
                 "-p tcp --dport 30000:32767 -m addrtype --dst-type LOCAL \
@@ -1233,7 +1233,7 @@ mod tests {
             v6.contains(&"-p udp --dport 31000 -s 2001:db8::/32 -j RETURN".to_string()),
             "{v6:?}"
         );
-        assert!(!v6.iter().any(|r| r.contains("wg-uc")), "{v6:?}");
+        assert!(!v6.iter().any(|r| r.contains("wg-uz")), "{v6:?}");
         assert!(v6.last().unwrap().ends_with("-j DROP"));
 
         let off = kube::Settings::default();

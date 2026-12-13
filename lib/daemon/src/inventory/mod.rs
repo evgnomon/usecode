@@ -8,7 +8,7 @@
 //! The topology is the single source of truth for who is in the mesh and
 //! what address each host holds. Nothing allocates an address on the
 //! host itself any more, which is what stops two hosts from ever being
-//! handed the same one: `uc net mesh add` looks at every address already
+//! handed the same one: `uz net mesh add` looks at every address already
 //! recorded here and picks the lowest free one in the configured
 //! network.
 //!
@@ -21,15 +21,15 @@
 //! ~/.config/usecode/inventory/host_vars/<host>.yml            one host's unique facts
 //! ```
 //!
-//! Only hosts.yml and host_vars/<host>.yml are written by uc net mesh, and
+//! Only hosts.yml and host_vars/<host>.yml are written by uz net mesh, and
 //! only ever by adding to them: a host file is created once, when the
 //! host is installed or joins, and is yours to hand-edit afterwards. The
 //! one later write is turning the mesh on for an installed host, which
 //! appends its mesh facts to the end of the file.
 //!
-//! A host is in the inventory before it is in the mesh: `uc daemon
+//! A host is in the inventory before it is in the mesh: `uz daemon
 //! install` records it with no address or key, and the mesh only starts
-//! for it once `uc net mesh add` sets `usecode_mesh_enabled`.
+//! for it once `uz net mesh add` sets `usecode_mesh_enabled`.
 
 mod render;
 mod vault;
@@ -48,7 +48,7 @@ use crate::error::{Context, Result};
 use crate::keys;
 use crate::net::{Prefix, next_addr};
 
-/// The inventory group whose members uc net mesh manages.
+/// The inventory group whose members uz net mesh manages.
 pub const GROUP: &str = "usecode";
 
 /// Where the inventory lives, relative to the usecode config directory
@@ -84,8 +84,8 @@ pub struct Settings {
 }
 
 /// One host's unique facts, stored in host_vars/<name>.yml.
-/// Fields uc net mesh does not manage (extra Ansible vars, services added by
-/// hand) are preserved because uc net mesh only ever creates this file,
+/// Fields uz net mesh does not manage (extra Ansible vars, services added by
+/// hand) are preserved because uz net mesh only ever creates this file,
 /// never rewrites it.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Host {
@@ -101,7 +101,7 @@ pub struct Host {
     pub ansible_connection: String,
 
     /// Whether this host is in the mesh. Off for a host that only has
-    /// the daemon installed; `uc net mesh add` turns it on together with
+    /// the daemon installed; `uz net mesh add` turns it on together with
     /// the address and key below.
     #[serde(
         rename = "usecode_mesh_enabled",
@@ -136,7 +136,7 @@ pub struct Host {
     pub endpoint: String,
 
     /// This host's `[[service]]` declarations, filled in by hand (or
-    /// with `uc net mesh forward` on the host itself).
+    /// with `uz net mesh forward` on the host itself).
     #[serde(rename = "usecode_services", default)]
     pub services: Vec<serde_yaml::Value>,
 
@@ -144,7 +144,7 @@ pub struct Host {
     /// `"<tcp|udp>:<port>:<destination>"` (e.g. `"tcp:6443:203.0.113.5"`):
     /// a bastion. The other members steer those ports through it. The
     /// destination may also be `kube-nodes` or `kube-controllers`, every
-    /// such host as `uc kube` keeps them ([`Host::kube`]).
+    /// such host as `uz kube` keeps them ([`Host::kube`]).
     #[serde(
         rename = "usecode_gateway",
         default,
@@ -153,7 +153,7 @@ pub struct Host {
     pub gateway: Vec<String>,
 
     /// The host's part in Kubernetes: `controller`, `worker`, or empty
-    /// for none. Kept by `uc kube` as it adds and takes out nodes, so a
+    /// for none. Kept by `uz kube` as it adds and takes out nodes, so a
     /// bastion's `kube-nodes` / `kube-controllers` gateway follows the
     /// cluster without being edited by hand.
     #[serde(
@@ -163,11 +163,11 @@ pub struct Host {
     )]
     pub kube: String,
 
-    /// The host's firewall settings, as `uc net firewall` last set them:
-    /// the copy kept here, from which the host's /etc/uc/firewall.toml is
-    /// delivered (`uc net firewall apply`). Sources such as a home
+    /// The host's firewall settings, as `uz net firewall` last set them:
+    /// the copy kept here, from which the host's /etc/uz/firewall.toml is
+    /// delivered (`uz net firewall apply`). Sources such as a home
     /// router's DDNS name live here, not only on the host. `ssh_via` is
-    /// never stored: `uc net mesh apply` works it out on the host.
+    /// never stored: `uz net mesh apply` works it out on the host.
     #[serde(
         rename = "usecode_firewall",
         default,
@@ -241,7 +241,7 @@ pub fn init(dir: &Path) -> Result<()> {
 
 /// lib/daemon of the usecode checkout, where ansible.cfg lives: looked
 /// for from the current directory up. None outside a checkout, which is
-/// the usual case for uc installed from its package.
+/// the usual case for uz installed from its package.
 pub fn checkout() -> Option<PathBuf> {
     let mut dir = std::env::current_dir().ok()?;
     loop {
@@ -394,7 +394,7 @@ impl Inventory {
     }
 
     /// Keep `name`'s firewall settings ([`Host::firewall`]) in its
-    /// host_vars file, without `ssh_via`, which `uc net mesh apply` works
+    /// host_vars file, without `ssh_via`, which `uz net mesh apply` works
     /// out on the host. Only that key's lines change. Returns whether
     /// anything changed.
     pub fn set_firewall(&mut self, name: &str, settings: &FirewallSettings) -> Result<bool> {
@@ -465,7 +465,7 @@ impl Inventory {
     /// was given), mint its WireGuard keypair, store the private key in
     /// the vault, and record the rest in host_vars/<name>.yml. A host
     /// that isn't in the inventory yet is added to it; one that already
-    /// is, with the mesh off (installed with `uc daemon install`), has
+    /// is, with the mesh off (installed with `uz daemon install`), has
     /// its mesh facts appended to its host_vars file. Returns the host as
     /// recorded.
     ///
@@ -657,7 +657,7 @@ impl Inventory {
                 "---\n\
                  # {name} - one member of the usecode mesh.\n\
                  #\n\
-                 # Created by `uc net mesh add {name}`, and not touched by uc net mesh again:\n\
+                 # Created by `uz net mesh add {name}`, and not touched by uz net mesh again:\n\
                  # edit it freely. {MESH_NOTE}",
                 name = host.name
             )
@@ -666,7 +666,7 @@ impl Inventory {
                 "---\n\
                  # {name} - a host running the usecode daemon, with the mesh off.\n\
                  #\n\
-                 # Created by `uc daemon install {name}`: edit it freely. `uc net mesh add\n\
+                 # Created by `uz daemon install {name}`: edit it freely. `uz net mesh add\n\
                  # {name}` turns the mesh on for it by appending its address and key here.\n",
                 name = host.name
             )
@@ -706,7 +706,7 @@ impl Inventory {
             text.push('\n');
         }
         text.push_str(&format!(
-            "\n# Mesh turned on by `uc net mesh add {}`. {MESH_NOTE}{body}",
+            "\n# Mesh turned on by `uz net mesh add {}`. {MESH_NOTE}{body}",
             host.name
         ));
         fs::write(&path, text).with_ctx(|| format!("write {}", path.display()))?;
@@ -734,8 +734,8 @@ const MESH_NOTE: &str = "usecode_address was allocated from\n\
 # of usecode_public_key is in group_vars/usecode/secrets.yml under this\n\
 # host's name.\n";
 
-/// The comment `uc kube` puts above [`Host::kube`].
-const KUBE_NOTE: &str = "# Its part in Kubernetes, kept by `uc kube`: a bastion's kube-nodes and\n\
+/// The comment `uz kube` puts above [`Host::kube`].
+const KUBE_NOTE: &str = "# Its part in Kubernetes, kept by `uz kube`: a bastion's kube-nodes and\n\
 # kube-controllers gateway follow it.\n";
 
 /// A host_vars file's text with `usecode_kube` set to `role`, or taken
@@ -748,9 +748,9 @@ fn with_kube(text: &str, role: &str) -> String {
     with_key(text, "usecode_kube", KUBE_NOTE, &block)
 }
 
-/// The comment `uc net firewall` puts above [`Host::firewall`].
-const FIREWALL_NOTE: &str = "# Its firewall, kept by `uc net firewall` and delivered from here to\n\
-# /etc/uc/firewall.toml on the host (`uc net firewall apply`).\n";
+/// The comment `uz net firewall` puts above [`Host::firewall`].
+const FIREWALL_NOTE: &str = "# Its firewall, kept by `uz net firewall` and delivered from here to\n\
+# /etc/uz/firewall.toml on the host (`uz net firewall apply`).\n";
 
 /// A host_vars file's text with the top-level `key` (its line, the
 /// indented lines under it and `note`) taken out, and `block` - the key

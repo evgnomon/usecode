@@ -5,17 +5,17 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 
 # Getting Started
 
-The machine is configured by `uc sync` (see `lib/uc/README.md`); its role
-files and templates live in `lib/uc/roles`. On a fresh machine all
-you need are the `uc` and `uc-sync` binaries:
+The machine is configured by `uz sync` (see `lib/uz/README.md`); its role
+files and templates live in `lib/uz/roles`. On a fresh machine all
+you need are the `uz` and `uz-sync` binaries:
 
 ```bash
-uc sync -t usecode -d   # clones this checkout, builds and installs it
-uc sync                 # everything your config's sync list asks for
-uc sync -C              # dry run; e.g. -t dotfiles,git for just those roles
+uz sync -t usecode -d   # clones this checkout, builds and installs it
+uz sync                 # everything your config's sync list asks for
+uz sync -C              # dry run; e.g. -t dotfiles,git for just those roles
 ```
 
-`uc sync` clones the checkout when it's missing (installing git first if
+`uz sync` clones the checkout when it's missing (installing git first if
 needed). Everything else is opt-in through the `sync` list of your config:
 `usecode` builds the checkout and brings along what that needs (the build
 packages, rustup, mise and its tools), and there's `yubikey` (udev and
@@ -25,7 +25,7 @@ the rest of the roles.
 
 ## Installation profiles
 
-`uc sync` accepts `-p`/`INSTALL_PROFILE` (or `-e install_profile=…`) with these
+`uz sync` accepts `-p`/`INSTALL_PROFILE` (or `-e install_profile=…`) with these
 values:
 
 | Profile | Intended environment | Desktop, fonts, hardware |
@@ -46,9 +46,9 @@ compilers, language servers, CLI tools, and development libraries.
 git clone ssh://git@github.com:YOURUSER/config.git ~/src/github.com/YOURUSER/config
 ```
 
-`config.yaml` in there is read by `uc sync` and `uc kube sync`;
+`config.yaml` in there is read by `uz sync` and `uz kube sync`;
 `include: [more.yaml, conf.d]` pulls in other files (a directory means its
-`*.yaml`), and the including file's own keys win. `uc sync` links
+`*.yaml`), and the including file's own keys win. `uz sync` links
 `~/.config/usecode` to this repository, so the mesh inventory and the
 cluster files it writes are kept there too. Already have a
 `~/.config/usecode` directory? Move what's in it into the repository first.
@@ -56,12 +56,12 @@ cluster files it writes are kept there too. Already have a
 # Dev Container Setup
 
 ```bash
-DEV_CONTAINER=1 uc sync -t usecode -d
+DEV_CONTAINER=1 uz sync -t usecode -d
 ```
 
 ## WSL
 
-Add `wsl_sudo` to your `sync` list and `uc sync` switches `sudo` to the
+Add `wsl_sudo` to your `sync` list and `uz sync` switches `sudo` to the
 Windows-aware `sudo.ws`.
 
 ## Vim Plugins

@@ -2,7 +2,7 @@
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
 NAME := certgen
-BIN := uc-secret-cert-gen
+BIN := uz-secret-cert-gen
 # The old name, kept for a release so scripts calling it carry on working.
 ALIASES := certgen
 

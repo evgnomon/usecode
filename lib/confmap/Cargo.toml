@@ -11,7 +11,7 @@ authors.workspace = true
 publish = false
 
 [[bin]]
-name = "uc-db-resources-configmap"
+name = "uz-db-resources-configmap"
 path = "src/main.rs"
 
 [dependencies]

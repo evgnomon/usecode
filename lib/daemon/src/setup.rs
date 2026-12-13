@@ -7,7 +7,7 @@
 //!
 //! - `usecoded setup` installs the daemon: this binary at [`BINARY_PATH`]
 //!   and usecode.service, enabled and started. It is what
-//!   `uc daemon install` runs on the target after copying the binary
+//!   `uz daemon install` runs on the target after copying the binary
 //!   there, and it needs nothing else on the host.
 //! - `usecoded join BUNDLE` hands each section of a [`Bundle`] to the
 //!   module it belongs to, which puts its files in place, and reloads
@@ -26,13 +26,13 @@ use crate::error::{Context, Result};
 use crate::{callhome, firewall, kube};
 
 pub const BINARY_PATH: &str = "/usr/local/bin/usecoded";
-const CONFIG_DIR: &str = "/etc/uc";
+const CONFIG_DIR: &str = "/etc/uz";
 const UNIT_PATH: &str = "/etc/systemd/system/usecode.service";
 const UNIT: &str = include_str!("../init/systemd/usecode.service");
 
 /// The unit's name before it became usecode.service. Left behind, it
 /// would be a second unit driving the same interface.
-const OLD_UNIT: &str = "uc-daemon";
+const OLD_UNIT: &str = "uz-daemon";
 
 /// Install the daemon on this host.
 pub fn run() -> Result<()> {
@@ -90,7 +90,7 @@ pub fn join(bundle_path: &str) -> Result<()> {
         // reload-or-restart does both, and also starts a stopped unit.
         Err(_) => {
             host::systemctl(&["reload-or-restart", "usecode"]).ctx(
-                "reload usecode (is the daemon installed? `uc daemon install` puts it on the host)",
+                "reload usecode (is the daemon installed? `uz daemon install` puts it on the host)",
             )?;
             println!("{}: delivered; usecode reloaded", bundle.host);
         }

@@ -2,7 +2,7 @@
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
 NAME := sqlize
-BIN := uc-db-migrate
+BIN := uz-db-migrate
 # The old name, kept for a release so scripts calling it carry on working.
 ALIASES := sqlize
 

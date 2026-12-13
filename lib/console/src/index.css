@@ -148,7 +148,7 @@
   --color-bar-menu: var(--bar-menu);
 
   /* Cascadia Mono Nerd Font everywhere: the site reads like a terminal,
-     matching the uc chat box in the hero. */
+     matching the uz chat box in the hero. */
   --font-sans: "CaskaydiaMono NF", "Cascadia Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --font-mono: "CaskaydiaMono NF", "Cascadia Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 

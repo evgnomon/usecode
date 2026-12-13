@@ -75,8 +75,8 @@ up reload down logs:
 build:
 	@MAKE=$(MAKE) SKIP="alacritty python vim $(SKIP)" ./scripts/each_lib.sh $@
 
-# Debian packages into dist/, each lib making its own with uc deb: lib/uc
-# makes one uc package holding uc and every uc-* command. The uc-vim
+# Debian packages into dist/, each lib making its own with uz deb: lib/uz
+# makes one uz package holding uz and every uz-* command. The uz-vim
 # package is left out with vim's build, make -C lib/vim dist makes it.
 dist:
 	@MAKE=$(MAKE) SKIP="vim $(SKIP)" ./scripts/each_lib.sh $@

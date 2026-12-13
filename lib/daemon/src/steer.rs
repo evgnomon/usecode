@@ -39,9 +39,9 @@ const PRIORITY: &str = "5100";
 
 /// mangle: marks what goes to a bastion's ports. Hooked into OUTPUT (this
 /// host's own traffic) and PREROUTING (what it routes, e.g. containers).
-const MARK_CHAIN: &str = "UC_DAEMON_STEER";
+const MARK_CHAIN: &str = "UZ_DAEMON_STEER";
 /// nat/POSTROUTING: gives marked traffic the tunnel address.
-const NAT_CHAIN: &str = "UC_DAEMON_STEER_NAT";
+const NAT_CHAIN: &str = "UZ_DAEMON_STEER_NAT";
 
 /// Bring the marking, the table and the rule to what `cfg`'s peers
 /// pass on; with nothing to steer, take them away.
@@ -235,22 +235,22 @@ mod tests {
             parse_gateway("tcp:22:203.0.113.5").unwrap(),
             parse_gateway("tcp:6443:203.0.113.5").unwrap(),
         ];
-        let rules: Vec<String> = rules("wg-uc", &steered)
+        let rules: Vec<String> = rules("wg-uz", &steered)
             .iter()
             .map(|r| r.join(" "))
             .collect();
         assert_eq!(
             rules,
             [
-                "-t mangle -A UC_DAEMON_STEER -j CONNMARK --restore-mark --nfmask 0x10000000 \
+                "-t mangle -A UZ_DAEMON_STEER -j CONNMARK --restore-mark --nfmask 0x10000000 \
                  --ctmask 0x10000000",
-                "-t mangle -A UC_DAEMON_STEER -m conntrack --ctstate NEW -d 203.0.113.5 -p tcp \
+                "-t mangle -A UZ_DAEMON_STEER -m conntrack --ctstate NEW -d 203.0.113.5 -p tcp \
                  --dport 22 -j MARK --set-xmark 0x10000000/0x10000000",
-                "-t mangle -A UC_DAEMON_STEER -m conntrack --ctstate NEW -d 203.0.113.5 -p tcp \
+                "-t mangle -A UZ_DAEMON_STEER -m conntrack --ctstate NEW -d 203.0.113.5 -p tcp \
                  --dport 6443 -j MARK --set-xmark 0x10000000/0x10000000",
-                "-t mangle -A UC_DAEMON_STEER -m mark --mark 0x10000000/0x10000000 -j CONNMARK \
+                "-t mangle -A UZ_DAEMON_STEER -m mark --mark 0x10000000/0x10000000 -j CONNMARK \
                  --save-mark --nfmask 0x10000000 --ctmask 0x10000000",
-                "-t nat -A UC_DAEMON_STEER_NAT -o wg-uc -m mark --mark 0x10000000/0x10000000 -j \
+                "-t nat -A UZ_DAEMON_STEER_NAT -o wg-uz -m mark --mark 0x10000000/0x10000000 -j \
                  MASQUERADE",
             ]
         );
@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn what_comes_out_of_the_tunnel_is_not_steered() {
-        let hooks: Vec<String> = hooks("wg-uc").iter().map(|h| h.join(" ")).collect();
-        assert!(hooks.contains(&"-t mangle -A PREROUTING ! -i wg-uc -j UC_DAEMON_STEER".into()));
+        let hooks: Vec<String> = hooks("wg-uz").iter().map(|h| h.join(" ")).collect();
+        assert!(hooks.contains(&"-t mangle -A PREROUTING ! -i wg-uz -j UZ_DAEMON_STEER".into()));
     }
 }

@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `uc-agent-api import-console URL`: copy what the console kept in its own
+//! `uz-agent-api import-console URL`: copy what the console kept in its own
 //! database, before it used this API, into this one.
 //!
 //! Accounts keep their password hashes, live sessions keep working (a
@@ -207,7 +207,7 @@ mod tests {
         let me = testing::request_app(
             &t.app,
             Request::get("/account")
-                .header("cookie", format!("uc_session={token}"))
+                .header("cookie", format!("uz_session={token}"))
                 .body(axum::body::Body::empty())
                 .unwrap(),
         )

@@ -2,7 +2,7 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 #
-# Starts a workspace: makes the user `uc workspace up` names in
+# Starts a workspace: makes the user `uz workspace up` names in
 # USECODE_USER and USECODE_UID (you, as on your laptop) with sudo, fills its
 # home on a new volume, makes the host keys once, puts the keys mounted at
 # /etc/usecode/authorized_keys where sshd reads them, then runs sshd in the

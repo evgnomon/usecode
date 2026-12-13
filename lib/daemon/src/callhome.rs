@@ -5,7 +5,7 @@
 //! own usecode API) and saying it's alive every few minutes, so it shows
 //! up in the console with its version and how each module is doing.
 //!
-//! It is opt-in. `uc daemon install`, given a usecode.dev API key, asks
+//! It is opt-in. `uz daemon install`, given a usecode.dev API key, asks
 //! the API for a one-time enrollment token and delivers it as the bundle's
 //! `callhome` section ([`Settings`], written to [`SETTINGS_PATH`]). The
 //! daemon's callhome module ([`crate::daemon::callhome`]) registers with
@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{Context, Result};
 
 /// Where the enrollment token waits for the daemon to register with it.
-pub const SETTINGS_PATH: &str = "/etc/uc/callhome.toml";
+pub const SETTINGS_PATH: &str = "/etc/uz/callhome.toml";
 /// Where the daemon keeps the host's id and secret once registered.
 pub const STATE_DIR: &str = "/var/lib/usecode";
 pub const STATE_PATH: &str = "/var/lib/usecode/callhome.toml";
@@ -37,7 +37,7 @@ pub const STATE_PATH: &str = "/var/lib/usecode/callhome.toml";
 /// The usecode API hosts call home to unless told otherwise.
 pub const DEFAULT_ENDPOINT: &str = "https://api.usecode.dev";
 
-/// What `uc daemon install` delivers: where to call and the token to
+/// What `uz daemon install` delivers: where to call and the token to
 /// register with.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -61,7 +61,7 @@ impl Settings {
     pub fn encode(&self) -> Result<String> {
         let body = toml::to_string(self).ctx("encode callhome settings")?;
         Ok(format!(
-            "# Written by `uc daemon install`: a one-time token for the usecode daemon\n\
+            "# Written by `uz daemon install`: a one-time token for the usecode daemon\n\
              # to register this host with. The daemon removes it once it has.\n\n{body}"
         ))
     }
@@ -264,7 +264,7 @@ pub fn register(settings: &Settings, facts: &Facts) -> Result<Answer<State>> {
     let answer = post(
         &client,
         &url(&settings.endpoint, "/hosts/register"),
-        ("x-uc-host", &facts.name),
+        ("x-uz-host", &facts.name),
         &body,
     )?;
     Ok(match answer {
@@ -367,13 +367,13 @@ mod tests {
         assert_eq!(back.interval(), Duration::from_secs(60));
     }
 
-    /// Against a running usecode API, when UC_CALLHOME_TEST_API and
-    /// UC_CALLHOME_TEST_KEY (an API key there) are set; skipped otherwise.
+    /// Against a running usecode API, when UZ_CALLHOME_TEST_API and
+    /// UZ_CALLHOME_TEST_KEY (an API key there) are set; skipped otherwise.
     #[test]
     fn against_a_live_api() {
         let (Ok(endpoint), Ok(key)) = (
-            std::env::var("UC_CALLHOME_TEST_API"),
-            std::env::var("UC_CALLHOME_TEST_KEY"),
+            std::env::var("UZ_CALLHOME_TEST_API"),
+            std::env::var("UZ_CALLHOME_TEST_KEY"),
         ) else {
             return;
         };

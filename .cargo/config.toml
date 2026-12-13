@@ -3,13 +3,13 @@
 
 # The arm build links with the rust-lld that comes with the toolchain and
 # the musl libc that ships inside the target, so an x86_64 machine builds it
-# without a cross gcc: make -C lib/uc build TARGET=aarch64-unknown-linux-musl
+# without a cross gcc: make -C lib/uz build TARGET=aarch64-unknown-linux-musl
 [target.aarch64-unknown-linux-musl]
 linker = "rust-lld"
 
 # The C some crates build into usecoded (ring, its TLS fallback) needs no
 # libc headers, so the plain gcc builds it for x86_64 musl, and clang (which
-# targets any arch) cross-builds it for arm. uc itself has no C.
+# targets any arch) cross-builds it for arm. uz itself has no C.
 [env]
 CC_x86_64_unknown_linux_musl = "gcc"
 CC_aarch64_unknown_linux_musl = "clang"

@@ -1,0 +1,2214 @@
+// License-Identifier: HGL
+// Copyright (C) The Usecode Authors (see AUTHORS)
+
+//! `forgejo`: your own Git forge on the cluster, through the official chart
+//! (`oci://code.forgejo.org/forgejo-helm/forgejo`).
+//!
+//! Everything Forgejo keeps (repositories, its SQLite database, LFS,
+//! packages, avatars) lives on one Hetzner Cloud Volume from
+//! [`hcloud_csi`](super::hcloud_csi), in the `hcloud-volumes` class, so the
+//! pod can move to any Hetzner worker in the primary location and keep its
+//! data. It runs on worker nodes only, never on a control plane. The volume
+//! survives `helm uninstall`; only deleting the claim
+//! deletes it.
+//!
+//! The web UI is on `https://<forgejo_host>` through the edge
+//! ([`envoy_gateway`](super::envoy_gateway)), with a Let's Encrypt
+//! certificate from its `letsencrypt` ClusterIssuer. With `forgejo_dns_target` the role
+//! keeps the name a CNAME to it on Cloudflare, with `cf`; otherwise point it
+//! at the workers yourself (`lib/infra/dns.sh <forgejo_host>`).
+//!
+//! Variables (`-e` or the user config):
+//!
+//! * `forgejo_host`: the name Forgejo answers on, e.g. `git.example.com`.
+//!   Without it the role does nothing.
+//! * `forgejo_size`: the volume size (default: 10Gi, Hetzner's smallest). It
+//!   can grow later, never shrink: a bigger volume keeps its size.
+//! * `forgejo_storage_class`: (default: `hcloud-volumes`).
+//! * `forgejo_admin`: who runs the site. With `forgejo_oidc`, an account
+//!   from the issuer, e.g. `evgnomon`: once it has logged in for the first
+//!   time, the role makes it the site admin (default: nobody). Without it,
+//!   the local admin login (default: `usecode`).
+//! * `forgejo_admin_email`: the local admin's email, without `forgejo_oidc`
+//!   only (default: `admin@<forgejo_host>`).
+//! * `forgejo_ssh_port`: serve git over SSH on this port of the edge (of
+//!   every node, while Traefik runs), e.g. 2222 (default: off; clone over
+//!   HTTPS). Not 22, which the nodes' own sshd has.
+//! * `forgejo_dns_target`: a name that already points at the workers, e.g.
+//!   `example.com` (as `lib/infra/dns.sh` leaves it); `forgejo_host` becomes
+//!   a CNAME to it, so it follows the workers too. Needs
+//!   `CLOUDFLARE_API_TOKEN` (`source ~/.bashrc.d/cloudflare.sh`).
+//! * `forgejo_dns_zone`: the Cloudflare zone of `forgejo_host` (default: the
+//!   host without its first label).
+//! * `forgejo_version`: the chart version.
+//! * `forgejo_oidc`: an OpenID Connect issuer to log in and sign up with,
+//!   e.g. `https://api.usecode.dev` (the console's API, see
+//!   [`console`](super::console)). Forgejo then has no logins or accounts
+//!   of its own: no password form, no password over HTTP, and a new account
+//!   comes only from a first login there, named by the username there. Git
+//!   over HTTPS takes an access token. There is no local admin then: the
+//!   admin is `forgejo_admin`'s account from the issuer, and the command
+//!   line (`kubectl -n forgejo exec deploy/forgejo -- forgejo admin`) needs
+//!   none. Without it, nobody signs up, and the admin makes the accounts.
+//! * `forgejo_oidc_namespace`: where the issuer reads its clients from, the
+//!   `oidc-clients` secret (default: `console`, on the same cluster).
+//! * `forgejo_name`: the site's name in titles and mails (default: `usecode`).
+//! * `forgejo_mail_from`: the mail account notifications go out from, e.g.
+//!   `git@example.com` (default: `git@<forgejo_dns_zone>`; empty turns mail
+//!   off). Forgejo logs in to it with the password from `FORGEJO_SMTP_PASSWORD`
+//!   in the environment of a run, kept in forgejo/forgejo-smtp; until that is
+//!   there, no mail goes out. Make the account with
+//!   `uz mail account add git@example.com --random`.
+//! * `forgejo_smtp_host`: the server it sends through (default: `mail_host`,
+//!   else `mail.<forgejo_dns_zone>`).
+//! * `forgejo_smtp_port`: 465 for TLS from the first byte, else STARTTLS
+//!   (default: 465).
+//! * `forgejo_repo_limit`: how many repositories an account that isn't an
+//!   admin may own, forks too (default: 5; -1 for no limit). An
+//!   organization's own repositories count against the organization, for
+//!   anyone but an admin.
+//! * `forgejo_quota`: how much an account or organization may keep, all
+//!   told: repositories, LFS, packages, attachments, artifacts (default:
+//!   1GiB; -1 for no limit).
+//! * `forgejo_uncapped`: the accounts and organizations with no quota,
+//!   besides `forgejo_admin` (default: `[usecode]`). The role puts them in
+//!   Forgejo's `uncapped` quota group; one that doesn't exist yet is put
+//!   there on a later run.
+//!
+//! Only an admin makes organizations. With the quota and the repository
+//! limit, a new account can fork and open a pull request, but can't fill
+//! the volume.
+//!
+//! `forgejo/patch` fails when code.forgejo.org has a newer patch release
+//! of the Forgejo that runs (15.0.x for 15.0), so a security release shows
+//! up in `uz kube sync -C -t forgejo`; it names the chart that carries it.
+//!
+//! It wears usecode's colours: the console's icon is the logo and favicon
+//! (from the `forgejo-brand` ConfigMap, over Forgejo's own in
+//! `$GITEA_CUSTOM/public/assets/img`), the icon's amber is the primary
+//! colour of the light, dark and auto themes (`forgejo-theme`, a
+//! `custom/header` template), and someone not logged in lands on
+//! the login page rather than Forgejo's home page. The footer doesn't say
+//! "Powered by Forgejo" or which version it runs.
+//!
+//! Without `forgejo_oidc`, the admin password is made once, at random, and
+//! kept in forgejo/forgejo-admin: the secret is the source of truth, so changing it
+//! is editing the secret and restarting the deployment. So is the client
+//! secret Forgejo logs in to the issuer with, in forgejo/forgejo-oauth-usecode;
+//! the role hands it to the issuer as the `forgejo` key of its
+//! `oidc-clients` secret, with the address to send people back to.
+
+use crate::configure::ctx::Ctx;
+use crate::configure::engine::{Outcome, Plan, Task};
+use crate::configure::modules::copy;
+use crate::configure::vars::Vars;
+use crate::kube::cloudflare::{self, Cloudflare};
+use crate::kube::cluster::{CONTROL_PLANE, Cluster, Node};
+use crate::kube::roles::console::{NAMESPACE as CONSOLE_NAMESPACE, OIDC_CLIENTS, secret_field};
+use crate::kube::roles::envoy_gateway::{
+    self, ISSUER, Leftovers, Passthrough, Port, Site, TRAEFIK_REDIRECT, forget_traefik, release_lb,
+    traefik_redirect,
+};
+use crate::kube::roles::hcloud_csi::{
+    DRIVER, GENERIC_CLASS, LOCATION_LABEL, PROVIDER, PROVIDER_KEY, TOPOLOGY_KEY,
+};
+use crate::kube::{
+    apply, files_dir, get_json, helm, kubectl, restricted_container, restricted_pod, unset, var,
+};
+use crate::password::{self, Charset};
+use anyhow::{Result, bail};
+use serde_json::{Value, json};
+use std::net::{IpAddr, ToSocketAddrs};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub(super) const NAMESPACE: &str = "forgejo";
+/// What the edge's WAF (Coraza, see [`envoy_gateway`](super::envoy_gateway))
+/// skips on Forgejo, before the Core Rule Set. A forge's bodies are code:
+/// issues, comments, wiki pages, file edits, API calls and git packs read
+/// as shell, SQL and script to the CRS, so only the sign-in forms anyone
+/// can post to keep their bodies checked; URIs, query strings and headers
+/// are checked everywhere. On top of that, in detect on core:
+///
+/// * git over HTTP, LFS, Actions runners and the package registries send
+///   their own content types (920420), LFS and the registries `PUT` and
+///   `PATCH`, and so does the API (911100);
+/// * paths with `.git` in them (930130), and files like `.gitignore` or
+///   `.env` in a repository, in its URLs and in `redirect_to` (930120,
+///   930130, 920440, 920500).
+pub(super) const WAF_DIRECTIVES: &[&str] = &[
+    r#"SecRule REQUEST_FILENAME "!@rx ^/user/(login|sign_up|forgot_password|recover_account)" "id:10400,phase:1,pass,nolog,ctl:requestBodyAccess=Off""#,
+    r#"SecRule REQUEST_FILENAME "@rx ^/[^/]+/[^/]+/(info/refs|git-upload-pack|git-receive-pack|info/lfs/)" "id:10401,phase:1,pass,nolog,ctl:ruleRemoveById=920420,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=930130""#,
+    r#"SecRule REQUEST_FILENAME "@rx ^/(api/|v2/)" "id:10402,phase:1,pass,nolog,ctl:ruleRemoveById=911100,ctl:ruleRemoveById=920420""#,
+    r#"SecRule REQUEST_FILENAME "@rx ^/[^/]+/[^/]+/(src|raw|blame|commits|commit|media|compare|history|tree|blob)/" "id:10403,phase:1,pass,nolog,ctl:ruleRemoveById=930120,ctl:ruleRemoveById=930130,ctl:ruleRemoveById=920440,ctl:ruleRemoveById=920500""#,
+    r#"SecAction "id:10404,phase:1,pass,nolog,ctl:ruleRemoveTargetById=930120;ARGS:redirect_to,ctl:ruleRemoveTargetById=930130;ARGS:redirect_to,ctl:ruleRemoveTargetById=932235;ARGS:redirect_to""#,
+];
+const RELEASE: &str = "forgejo";
+const CHART: &str = "oci://code.forgejo.org/forgejo-helm/forgejo";
+/// The chart version this role was written against (Forgejo 15.0.13).
+const CHART_VERSION: &str = "17.3.4";
+/// Where Forgejo's and its chart's releases are published.
+const FORGEJO_RELEASES: &str = "https://code.forgejo.org/api/v1/repos/forgejo/forgejo/releases";
+const CHART_RELEASES: &str =
+    "https://code.forgejo.org/api/v1/repos/forgejo-helm/forgejo-helm/releases";
+const CHART_RAW: &str = "https://code.forgejo.org/forgejo-helm/forgejo-helm/raw/tag";
+/// The quota group with no cap, its one rule, and the ConfigMap that keeps
+/// who the role has put in it.
+const UNCAPPED: &str = "uncapped";
+const UNCAPPED_RULE: &str = "uncapped-all";
+const UNCAPPED_MAP: &str = "forgejo-uncapped";
+const CLAIM: &str = "forgejo-data";
+const ADMIN_SECRET: &str = "forgejo-admin";
+const TLS_SECRET: &str = "forgejo-tls";
+/// The chart's web Service and its port.
+const HTTP_SERVICE: &str = "forgejo-http";
+const HTTP_PORT: u16 = 3000;
+/// The rootless image's `git` user, which owns everything on the volume.
+const UID: u32 = 1000;
+/// The port SSH listens on inside the rootless image.
+const SSH_LISTEN_PORT: u16 = 2222;
+/// The chart's Service for git over SSH, and its Gateway on the edge.
+const SSH_SERVICE: &str = "forgejo-ssh";
+/// The OpenID Connect login source: its name is in the callback's path and
+/// on the button.
+const OIDC_SOURCE: &str = "usecode";
+/// The client id Forgejo has with the issuer, and its key in oidc-clients.
+const OIDC_CLIENT_ID: &str = "forgejo";
+/// The client id and secret, as the chart reads them (`key`, `secret`).
+const OAUTH_SECRET: &str = "forgejo-oauth-usecode";
+/// The ConfigMap with the logo and favicons, and where Forgejo looks for
+/// them (`$GITEA_CUSTOM` is /data/gitea in the chart).
+const BRAND: &str = "forgejo-brand";
+const BRAND_DIR: &str = "/data/gitea/public/assets/img";
+/// The console's icon, built into uz.
+const ICON_SVG: &str = include_str!("../../../../console/public/icon.svg");
+const ICON_192: &[u8] = include_bytes!("../../../../console/public/icon-192.png");
+const ICON_512: &[u8] = include_bytes!("../../../../console/public/icon-512.png");
+const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../../../../console/public/apple-touch-icon.png");
+/// The ConfigMap with the `custom/header` template that puts usecode's
+/// amber over Forgejo's orange, and where Forgejo looks for it.
+const THEME: &str = "forgejo-theme";
+const THEME_DIR: &str = "/data/gitea/templates/custom";
+const HEADER_TMPL: &str = include_str!("forgejo-theme/header.tmpl");
+/// The password of the mail account notifications go out from, its key,
+/// and the environment variable a run takes it from.
+const SMTP_SECRET: &str = "forgejo-smtp";
+const SMTP_KEY: &str = "password";
+const SMTP_PASSWORD: &str = "FORGEJO_SMTP_PASSWORD";
+
+/// The ConfigMap Forgejo takes its logo and favicons from: the SVG for the
+/// header and browsers, PNGs where an SVG won't do (link previews, mails,
+/// home screens).
+fn brand() -> Value {
+    use base64::Engine;
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": BRAND, "namespace": NAMESPACE},
+        "data": {
+            "logo.svg": ICON_SVG,
+            "favicon.svg": ICON_SVG,
+        },
+        "binaryData": {
+            "logo.png": b64(ICON_512),
+            "favicon.png": b64(ICON_192),
+            "apple-touch-icon.png": b64(APPLE_TOUCH_ICON),
+        },
+    })
+}
+
+/// The ConfigMap Forgejo takes its `custom/header` template from.
+fn theme() -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": THEME, "namespace": NAMESPACE},
+        "data": {"header.tmpl": HEADER_TMPL},
+    })
+}
+
+/// A short hash of [`HEADER_TMPL`] on the pod: Forgejo reads its templates
+/// once, at start, so a new one restarts it.
+fn theme_version() -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(HEADER_TMPL.as_bytes())[..6]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// What the user decided, from the variables.
+#[derive(Debug, Clone, Default)]
+pub struct Settings {
+    pub host: Option<String>,
+    pub size: String,
+    pub class: String,
+    /// The local admin's login, or with `oidc` the issuer's account that
+    /// is made the site admin.
+    pub admin: Option<String>,
+    pub admin_email: String,
+    pub ssh_port: Option<u16>,
+    pub version: String,
+    /// k3s's Traefik still runs, so the chart keeps its Ingress for it.
+    pub traefik: bool,
+    /// The CNAME target for `host`, when the role manages its record.
+    pub dns_target: Option<String>,
+    pub dns_zone: String,
+    /// The OpenID Connect issuer that logs people in and makes accounts.
+    pub oidc: Option<String>,
+    /// Where the issuer reads its clients from.
+    pub oidc_namespace: String,
+    /// The site's name (`APP_NAME`).
+    pub name: String,
+    /// The mail account notifications go out from; none turns mail off.
+    pub mail_from: Option<String>,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    /// `FORGEJO_SMTP_PASSWORD` from this run's environment.
+    pub smtp_password: Option<String>,
+    /// How many repositories an account may own (`MAX_CREATION_LIMIT`).
+    pub repo_limit: i64,
+    /// What an account may keep, all told (`[quota.default] TOTAL`).
+    pub quota: String,
+    /// Who has no quota, besides `admin`.
+    pub uncapped: Vec<String>,
+}
+
+impl Settings {
+    pub fn load(vars: &Vars) -> Result<Settings> {
+        let host: Option<String> = var(vars, "forgejo_host")?;
+        let host = host
+            .map(|h| h.trim().trim_end_matches('.').to_lowercase())
+            .filter(|h| !h.is_empty());
+        let name = |v: Option<String>| {
+            v.map(|n| n.trim().trim_end_matches('.').to_lowercase())
+                .filter(|n| !n.is_empty())
+        };
+        let dns_target = name(var(vars, "forgejo_dns_target")?);
+        if dns_target.is_some() && dns_target == host {
+            bail!("forgejo_dns_target can't be forgejo_host itself");
+        }
+        let dns_zone = name(var(vars, "forgejo_dns_zone")?).unwrap_or_else(|| {
+            let host = host.as_deref().unwrap_or_default();
+            host.split_once('.')
+                .map_or(host, |(_, zone)| zone)
+                .to_string()
+        });
+        let oidc: Option<String> = var(vars, "forgejo_oidc")?;
+        let oidc = oidc
+            .map(|u| u.trim().trim_end_matches('/').to_string())
+            .filter(|u| !u.is_empty());
+        if let Some(issuer) = &oidc
+            && !issuer.starts_with("https://")
+        {
+            bail!("forgejo_oidc has to be an https:// URL, not {issuer:?}");
+        }
+        let ssh_port: Option<u16> = var(vars, "forgejo_ssh_port")?;
+        if ssh_port == Some(22) {
+            bail!("forgejo_ssh_port can't be 22: the nodes' own sshd listens there");
+        }
+        let admin: Option<String> = var(vars, "forgejo_admin")?;
+        let admin = admin
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .or_else(|| oidc.is_none().then(|| "usecode".into()));
+        let repo_limit: i64 = var(vars, "forgejo_repo_limit")?.unwrap_or(5);
+        if repo_limit < -1 {
+            bail!("forgejo_repo_limit is a number of repositories, or -1 for no limit");
+        }
+        // A string or a bare -1.
+        let quota = match var::<Value>(vars, "forgejo_quota")? {
+            None => "1GiB".to_string(),
+            Some(Value::String(q)) => q.trim().to_string(),
+            Some(other) => other.to_string(),
+        };
+        if quota.is_empty() {
+            bail!("forgejo_quota is a size like 1GiB, or -1 for no limit");
+        }
+        let uncapped: Vec<String> =
+            var(vars, "forgejo_uncapped")?.unwrap_or_else(|| vec!["usecode".into()]);
+        Ok(Settings {
+            repo_limit,
+            quota,
+            uncapped: uncapped
+                .iter()
+                .map(|u| u.trim().to_string())
+                .filter(|u| !u.is_empty())
+                .collect(),
+            admin,
+            admin_email: var(vars, "forgejo_admin_email")?
+                .unwrap_or_else(|| format!("admin@{}", host.as_deref().unwrap_or("localhost"))),
+            host,
+            size: var(vars, "forgejo_size")?.unwrap_or_else(|| "10Gi".into()),
+            class: var(vars, "forgejo_storage_class")?.unwrap_or_else(|| GENERIC_CLASS.into()),
+            ssh_port: ssh_port.filter(|p| *p != 0),
+            version: var(vars, "forgejo_version")?.unwrap_or_else(|| CHART_VERSION.into()),
+            traefik: false,
+            dns_target,
+            oidc,
+            oidc_namespace: var(vars, "forgejo_oidc_namespace")?
+                .unwrap_or_else(|| CONSOLE_NAMESPACE.into()),
+            name: var(vars, "forgejo_name")?.unwrap_or_else(|| "usecode".into()),
+            mail_from: match var::<String>(vars, "forgejo_mail_from")? {
+                Some(from) => Some(from.trim().to_lowercase()).filter(|f| !f.is_empty()),
+                None => Some(format!("git@{dns_zone}")),
+            },
+            smtp_host: name(var(vars, "forgejo_smtp_host")?)
+                .or(name(var(vars, "mail_host")?))
+                .unwrap_or_else(|| format!("mail.{dns_zone}")),
+            smtp_port: var(vars, "forgejo_smtp_port")?.unwrap_or(465),
+            smtp_password: std::env::var(SMTP_PASSWORD)
+                .ok()
+                .filter(|p| !p.trim().is_empty()),
+            dns_zone,
+        })
+    }
+
+    /// Where the issuer sends people back to after they log in.
+    pub fn callback(&self) -> String {
+        let host = self.host.as_deref().unwrap_or_default();
+        format!("https://{host}/user/oauth2/{OIDC_SOURCE}/callback")
+    }
+
+    /// The `[mailer]` section: off without `mail_from`.
+    pub fn mailer(&self) -> Value {
+        let Some(from) = &self.mail_from else {
+            return json!({"ENABLED": false});
+        };
+        json!({
+            "ENABLED": true,
+            "PROTOCOL": if self.smtp_port == 465 { "smtps" } else { "smtp" },
+            "SMTP_ADDR": self.smtp_host,
+            "SMTP_PORT": self.smtp_port,
+            "USER": from,
+            "FROM": format!("{} <{from}>", self.name),
+        })
+    }
+
+    /// Where the web UI answers on the edge.
+    pub fn site(&self) -> Site<'_> {
+        Site {
+            namespace: NAMESPACE,
+            name: RELEASE,
+            host: self.host.as_deref().unwrap_or_default(),
+            tls_secret: TLS_SECRET,
+            service: HTTP_SERVICE,
+            port: HTTP_PORT,
+        }
+    }
+
+    /// The chart values.
+    pub fn values(&self) -> Value {
+        let host = self.host.as_deref().unwrap_or_default();
+        let mut server = json!({
+            "DOMAIN": host,
+            "ROOT_URL": format!("https://{host}/"),
+            "SSH_DOMAIN": host,
+            "SSH_LISTEN_PORT": SSH_LISTEN_PORT,
+            // Someone not logged in starts at the login page.
+            "LANDING_PAGE": "login",
+        });
+        match self.ssh_port {
+            Some(port) => server["SSH_PORT"] = json!(port),
+            None => server["DISABLE_SSH"] = json!(true),
+        }
+        let mut extra = [self.site().objects(), vec![brand(), theme()]].concat();
+        if !self.traefik {
+            if let Some(port) = self.ssh_port {
+                extra.extend(ssh_objects(port));
+            }
+            extra.push(envoy_gateway::edge_only(NAMESPACE, &[]));
+        }
+        let mut values = json!({
+            "persistence": {
+                "enabled": true,
+                "create": true,
+                "claimName": CLAIM,
+                "size": self.size,
+                "storageClass": self.class,
+                "accessModes": ["ReadWriteOnce"],
+                "annotations": {"helm.sh/resource-policy": "keep"},
+            },
+            // A Hetzner Volume is attached to one node at a time.
+            "strategy": {"type": "Recreate"},
+            // Workers only, and Hetzner Cloud ones, which volumes reach.
+            "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+                "nodeSelectorTerms": [{"matchExpressions": [
+                    {"key": CONTROL_PLANE, "operator": "DoesNotExist"},
+                    {"key": PROVIDER_KEY, "operator": "In", "values": [PROVIDER]},
+                ]}]
+            }}},
+            "gitea": {
+                "podAnnotations": {"usecode.dev/theme": theme_version()},
+                "admin": {
+                    "existingSecret": ADMIN_SECRET,
+                    "email": self.admin_email,
+                    "passwordMode": "keepUpdated",
+                },
+                "config": {
+                    "APP_NAME": self.name,
+                    "server": server,
+                    "service": {"DISABLE_REGISTRATION": true},
+                    // Not the old OpenID 2.0 logins, ever.
+                    "openid": {"ENABLE_OPENID_SIGNIN": false, "ENABLE_OPENID_SIGNUP": false},
+                    // No "Powered by Forgejo" and no version in the footer.
+                    "other": {"SHOW_FOOTER_POWERED_BY": false, "SHOW_FOOTER_VERSION": false},
+                    "mailer": self.mailer(),
+                },
+            },
+            // The Gateway and its routes, next to the chart's own objects.
+            "extraDeploy": extra,
+            // usecode's logo, favicons and colours over Forgejo's.
+            "extraVolumes": [
+                {"name": "brand", "configMap": {"name": BRAND}},
+                {"name": "theme", "configMap": {"name": THEME}},
+            ],
+            "extraContainerVolumeMounts": [
+                {"name": "brand", "mountPath": BRAND_DIR, "readOnly": true},
+                {"name": "theme", "mountPath": THEME_DIR, "readOnly": true},
+            ],
+            "resources": {
+                "requests": {"cpu": "100m", "memory": "256Mi"},
+                "limits": {"memory": "1Gi"},
+            },
+            // Restricted Pod Security; the chart's init containers take the
+            // container's context too.
+            "podSecurityContext": restricted_pod(UID),
+            "containerSecurityContext": restricted_container(),
+        });
+        if self.traefik {
+            values["ingress"] = json!({
+                "enabled": true,
+                "className": "traefik",
+                "annotations": {
+                    "cert-manager.io/cluster-issuer": ISSUER,
+                    "traefik.ingress.kubernetes.io/router.middlewares":
+                        format!("{NAMESPACE}-{TRAEFIK_REDIRECT}@kubernetescrd"),
+                },
+                "hosts": [{"host": host, "paths": [
+                    {"path": "/", "pathType": "Prefix", "port": "http"}
+                ]}],
+                "tls": [{"secretName": TLS_SECRET, "hosts": [host]}],
+            });
+        } else {
+            values["ingress"] = json!({"enabled": false});
+        }
+        if let Some(port) = self.ssh_port {
+            // On the edge once Traefik is off; until then a LoadBalancer of
+            // its own, on every node.
+            let kind = if self.traefik {
+                "LoadBalancer"
+            } else {
+                "ClusterIP"
+            };
+            values["service"] = json!({"ssh": {"type": kind, "port": port}});
+        }
+        if self.mail_from.is_some() {
+            // The password from forgejo-smtp, into app.ini without being in
+            // the values; without the secret, Forgejo starts all the same.
+            values["gitea"]["additionalConfigFromEnvs"] = json!([{
+                "name": "FORGEJO__MAILER__PASSWD",
+                "valueFrom": {"secretKeyRef": {
+                    "name": SMTP_SECRET, "key": SMTP_KEY, "optional": true,
+                }},
+            }]);
+        }
+        if let Some(issuer) = &self.oidc {
+            let gitea = &mut values["gitea"];
+            // No local admin: the site admin is an account from the issuer.
+            gitea["admin"] = json!({"existingSecret": null, "username": "", "email": ""});
+            gitea["oauth"] = json!([{
+                "name": OIDC_SOURCE,
+                "provider": "openidConnect",
+                "existingSecret": OAUTH_SECRET,
+                "autoDiscoverUrl": format!("{issuer}/.well-known/openid-configuration"),
+            }]);
+            // Logins and accounts come only from the issuer.
+            gitea["config"]["service"] = json!({
+                "DISABLE_REGISTRATION": false,
+                "ALLOW_ONLY_EXTERNAL_REGISTRATION": true,
+                "SHOW_REGISTRATION_BUTTON": false,
+                // No password form on the login page,
+                "ENABLE_INTERNAL_SIGNIN": false,
+                // nor passwords over HTTP Basic; access tokens still work.
+                "ENABLE_BASIC_AUTHENTICATION": false,
+            });
+            gitea["config"]["oauth2_client"] = json!({
+                "ENABLE_AUTO_REGISTRATION": true,
+                // The issuer's username, which never changes there.
+                "USERNAME": "nickname",
+                // The issuer checked the email already.
+                "REGISTER_EMAIL_CONFIRM": false,
+                // A name or email Forgejo has already: log in to that
+                // account to link it, rather than taking it over.
+                "ACCOUNT_LINKING": "login",
+                "OPENID_CONNECT_SCOPES": "email profile",
+            });
+        }
+        let config = &mut values["gitea"]["config"];
+        // Mail watchers about issues, pull requests and comments.
+        config["service"]["ENABLE_NOTIFY_MAIL"] = json!(self.mail_from.is_some());
+        // Only an admin makes organizations: a new account can't, and
+        // neither can one from before this was set.
+        config["service"]["DEFAULT_ALLOW_CREATE_ORGANIZATION"] = json!(false);
+        config["admin"] = json!({"DISABLE_REGULAR_ORG_CREATION": true});
+        // A few repositories each, forks too; admins aren't capped.
+        config["repository"] = json!({"MAX_CREATION_LIMIT": self.repo_limit});
+        // And not much room for them: nobody fills the volume.
+        config["quota"] = json!({"ENABLED": true});
+        config["quota.default"] = json!({"TOTAL": self.quota});
+        values
+    }
+
+    /// Who the role puts in the quota group without a cap.
+    pub fn uncapped(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.admin.iter().chain(&self.uncapped).cloned().collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup_by_key(|n| n.to_lowercase());
+        names
+    }
+}
+
+pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()> {
+    let settings = Arc::new(Settings {
+        traefik: cluster.traefik(),
+        ..Settings::load(vars)?
+    });
+    let start = plan.tasks().len();
+    let values_file = files_dir(vars, cluster).join("forgejo-values.yaml");
+    let values_yaml = format!(
+        "# Written by `uz kube sync -t forgejo` for context {}.\n\
+         # It is rewritten on every run: change the variables, not this file.\n{}",
+        cluster.context,
+        serde_yaml::to_string(&settings.values())?
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new("forgejo/report", "Plan Forgejo: its name, volume and login")
+            .tags(&["git"])
+            .run(move |ctx| async move { report(&ctx, &c, &s).await }),
+    );
+
+    let c = cluster.clone();
+    let namespace = json!({
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": {"name": NAMESPACE},
+    })
+    .to_string();
+    plan.add(
+        Task::new("forgejo/namespace", "Create the forgejo namespace")
+            .tags(&["git"])
+            .after(["forgejo/report"])
+            .run(move |ctx| async move { apply(&ctx, &c, &namespace).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "forgejo/admin",
+            "Keep the admin login in forgejo/forgejo-admin",
+        )
+        .tags(&["git"])
+        .after(["forgejo/namespace"])
+        .when(
+            settings.oidc.is_none(),
+            "with forgejo_oidc there is no local admin",
+        )
+        .run(move |ctx| async move { admin(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "forgejo/oidc",
+            "Give the OpenID Connect issuer Forgejo's client",
+        )
+        .tags(&["git"])
+        .after(["forgejo/namespace"])
+        .when(
+            settings.oidc.is_some(),
+            "forgejo_oidc is not set; Forgejo keeps to its own logins",
+        )
+        .run(move |ctx| async move { oidc_client(&ctx, &c, &s).await }),
+    );
+
+    let s = settings.clone();
+    plan.add(
+        Task::new("forgejo/dns", "Point the name at the workers on Cloudflare")
+            .tags(&["git", "dns"])
+            .after(["forgejo/report"])
+            .when(
+                settings.dns_target.is_some(),
+                "forgejo_dns_target is not set; the name is yours to point at the workers",
+            )
+            .run(move |ctx| async move {
+                let host = s.host.as_deref().unwrap_or_default();
+                let target = s.dns_target.as_deref().unwrap_or_default();
+                dns(&ctx, host, target, &s.dns_zone).await
+            }),
+    );
+
+    let vf = values_file.clone();
+    plan.add(
+        Task::new("forgejo/files", "Write the chart values")
+            .tags(&["git"])
+            .after(["forgejo/report"])
+            .run(move |ctx| async move {
+                let outcome = copy::content(&ctx, &values_yaml, &vf, Some(0o644), false).await?;
+                ctx.log(&vf.display().to_string());
+                Ok(outcome)
+            }),
+    );
+
+    // Before the chart drops its Ingress: deleting it here touches the
+    // Gateway, so cert-manager moves the certificate over.
+    let c = cluster.clone();
+    plan.add(
+        Task::new("forgejo/traefik", "Delete what Traefik served Forgejo with")
+            .tags(&["git"])
+            .after(["forgejo/report"])
+            .when(
+                !cluster.traefik(),
+                "Traefik still runs, and serves Forgejo until it is off",
+            )
+            .run(move |ctx| async move {
+                let left = Leftovers {
+                    namespace: NAMESPACE,
+                    ingresses: &[RELEASE],
+                    traefik: &[("middleware.traefik.io", TRAEFIK_REDIRECT)],
+                    gateways: &[RELEASE],
+                };
+                forget_traefik(&ctx, &c, &left).await
+            }),
+    );
+
+    let (c, s, vf) = (cluster.clone(), settings.clone(), values_file);
+    plan.add(
+        Task::new("forgejo/install", "Install Forgejo with helm")
+            .tags(&["git"])
+            .after([
+                "forgejo/admin",
+                "forgejo/oidc",
+                "forgejo/files",
+                "forgejo/traefik",
+                // cert-manager asks Let's Encrypt as soon as the Gateway is
+                // there, so the name has to resolve by then.
+                "forgejo/dns",
+                // Its volume needs the driver and the storage class.
+                "hcloud_csi/storage-classes",
+                // Its Gateway needs the class.
+                envoy_gateway::READY,
+            ])
+            .run(move |ctx| async move { install(&ctx, &c, &s, &vf).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "forgejo/verify",
+            "Check Forgejo runs on its Hetzner Volume and has its certificate",
+        )
+        .tags(&["git"])
+        .after(["forgejo/install"])
+        .run(move |ctx| async move { verify(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "forgejo/smtp",
+            "Keep the password of the mail account notifications go out from in forgejo/forgejo-smtp",
+        )
+        .tags(&["git"])
+        .after(["forgejo/install"])
+        .when(
+            settings.mail_from.is_some() && settings.smtp_password.is_some(),
+            "FORGEJO_SMTP_PASSWORD is not set; the mail password stays as it is",
+        )
+        .run(move |ctx| async move { smtp(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "forgejo/site-admin",
+            "Make forgejo_admin's account from the issuer the site admin",
+        )
+        .tags(&["git"])
+        .after(["forgejo/verify"])
+        .when(
+            settings.oidc.is_some() && settings.admin.is_some(),
+            "forgejo_oidc or forgejo_admin is not set",
+        )
+        .run(move |ctx| async move { site_admin(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "forgejo/uncapped",
+            "Give forgejo_admin and forgejo_uncapped no quota",
+        )
+        .tags(&["git"])
+        // A new admin's account is in the group as soon as it is an admin.
+        .after(["forgejo/site-admin"])
+        .when(
+            !settings.uncapped().is_empty(),
+            "forgejo_admin and forgejo_uncapped are empty",
+        )
+        .run(move |ctx| async move { uncap(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "forgejo/patch",
+            "Check Forgejo runs the latest patch release of its version",
+        )
+        .tags(&["git"])
+        .after(["forgejo/verify"])
+        .run(move |ctx| async move { patch(&ctx, &c, &s).await }),
+    );
+
+    plan.gate(
+        start,
+        settings.host.is_some(),
+        &unset(cluster, "forgejo_host", "git.example.com"),
+    );
+    Ok(())
+}
+
+async fn report(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let host = s.host.clone().unwrap_or_default();
+    ctx.note(&format!(
+        "https://{host}, {} on {} (claim {NAMESPACE}/{CLAIM})",
+        s.size, s.class
+    ));
+    let admin = s.admin.as_deref().unwrap_or_default();
+    ctx.note(&match &s.oidc {
+        Some(issuer) if s.admin.is_some() => format!(
+            "logins and accounts come only from {issuer}; its account {admin} is the site admin"
+        ),
+        Some(issuer) => format!(
+            "logins and accounts come only from {issuer}; nobody is the site admin \
+             (set forgejo_admin to an account there)"
+        ),
+        None => format!(
+            "nobody signs up; the admin {admin} <{}> makes the accounts (or set forgejo_oidc)",
+            s.admin_email
+        ),
+    });
+    let limit = match s.repo_limit {
+        -1 => "any number of repositories".to_string(),
+        n => format!("{n} repositories"),
+    };
+    ctx.note(&format!(
+        "an account has {limit} and {} quota; only admins make organizations; \
+         no quota for {}",
+        s.quota,
+        s.uncapped().join(", ")
+    ));
+    ctx.note(&match s.ssh_port {
+        Some(port) => format!("git over SSH: ssh://git@{host}:{port}/<owner>/<repo>.git"),
+        None => "git over SSH is off; set forgejo_ssh_port to turn it on".into(),
+    });
+
+    match &s.mail_from {
+        None => ctx.note("mail is off: no notifications (set forgejo_mail_from)"),
+        Some(from) => {
+            let have = s.smtp_password.is_some()
+                || secret_field(cluster, NAMESPACE, SMTP_SECRET, SMTP_KEY)
+                    .await
+                    .is_some();
+            ctx.note(&if have {
+                format!(
+                    "mails go out from {from} through {}:{}",
+                    s.smtp_host, s.smtp_port
+                )
+            } else {
+                format!(
+                    "no mail goes out until {NAMESPACE}/{SMTP_SECRET} has the password of {from}: \
+                     run again with {SMTP_PASSWORD}"
+                )
+            });
+        }
+    }
+
+    let mut problems = Vec::new();
+    let class_known = cluster.storage_classes.iter().any(|c| c.name == s.class);
+    // hcloud_csi makes `hcloud-volumes` in the same run.
+    if !class_known && s.class != GENERIC_CLASS {
+        problems.push(format!("the storage class {} does not exist", s.class));
+    }
+    if let Some(class) = cluster.storage_classes.iter().find(|c| c.name == s.class)
+        && class.provisioner != DRIVER
+    {
+        ctx.note(&format!(
+            "{} is provisioned by {}, not the Hetzner CSI driver",
+            s.class, class.provisioner
+        ));
+    }
+
+    let (usable, place) = volume_workers(ctx, cluster, &s.class, class_known).await?;
+    match usable.len() {
+        0 => problems.push(format!(
+            "Forgejo runs on Hetzner Cloud workers only, and there is none{place}: \
+             add a worker there, or pick a class in a location that has one \
+             (forgejo_storage_class)"
+        )),
+        1 => ctx.note(&format!(
+            "warning: {} is the only worker{place}: if it goes down, Forgejo waits for it, \
+             since its volume never leaves that location",
+            usable[0]
+        )),
+        _ => ctx.note(&format!(
+            "runs on the workers{place}: {}",
+            usable.join(", ")
+        )),
+    }
+
+    let issuer = kubectl(ctx, cluster)
+        .args(["get", "clusterissuer", ISSUER, "-o", "name"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if !issuer.success() {
+        ctx.note(&format!(
+            "there is no ClusterIssuer {ISSUER} yet, so no certificate until there is \
+             (lib/infra/bootstrap.sh adds it)"
+        ));
+    }
+
+    // forgejo/dns sees to the name when it manages the record.
+    if s.dns_target.is_none() {
+        check_resolves(ctx, cluster, &host).await?;
+    }
+
+    if problems.is_empty() {
+        return Ok(Outcome::Ok);
+    }
+    bail!("fix these first:\n- {}", problems.join("\n- "))
+}
+
+/// The Hetzner Cloud workers a pod with a volume in `class` can run on, and
+/// " in <location>" when the class keeps its volumes in one.
+pub(super) async fn volume_workers(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    class: &str,
+    class_known: bool,
+) -> Result<(Vec<String>, String)> {
+    // The location the class keeps its volumes in; on the first run
+    // hcloud-volumes doesn't exist yet, and the scheduler picks a worker in
+    // the primary location.
+    let class_location = if class_known {
+        let class = get_json(ctx, cluster, &["get", "storageclass", class]).await?;
+        class["allowedTopologies"][0]["matchLabelExpressions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|e| e["key"] == TOPOLOGY_KEY)
+            .and_then(|e| e["values"][0].as_str())
+            .map(str::to_string)
+    } else {
+        None
+    };
+    let usable = cluster
+        .nodes
+        .iter()
+        // The ingress zone runs the Envoys alone.
+        .filter(|n| !n.control_plane && !n.ingress() && n.label(PROVIDER_KEY) == Some(PROVIDER))
+        .filter(|n| match &class_location {
+            Some(loc) => worker_location(n) == Some(loc.as_str()),
+            None => true,
+        })
+        .map(|n| n.name.clone())
+        .collect();
+    let place = class_location
+        .as_deref()
+        .map(|l| format!(" in {l}"))
+        .unwrap_or_default();
+    Ok((usable, place))
+}
+
+/// Notes when `host` does not resolve to a node.
+pub(super) async fn check_resolves(ctx: &Ctx, cluster: &Cluster, host: &str) -> Result<()> {
+    let lookup = host.to_string();
+    let resolved: Vec<IpAddr> = tokio::task::spawn_blocking(move || {
+        (lookup.as_str(), 443)
+            .to_socket_addrs()
+            .map(|addrs| addrs.map(|a| a.ip()).collect())
+            .unwrap_or_default()
+    })
+    .await?;
+    let node_ips: Vec<&str> = cluster
+        .nodes
+        .iter()
+        .flat_map(|n| n.addresses.iter().map(String::as_str))
+        .collect();
+    if resolved.is_empty() {
+        ctx.note(&format!(
+            "{host} does not resolve; point it at the workers: lib/infra/dns.sh {host}"
+        ));
+    } else if !resolved
+        .iter()
+        .any(|ip| node_ips.contains(&ip.to_string().as_str()))
+    {
+        ctx.note(&format!(
+            "{host} resolves to {}, none of them a node; lib/infra/dns.sh {host} fixes it \
+             (unless a proxy is in front)",
+            resolved
+                .iter()
+                .map(IpAddr::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// Keeps `host` a CNAME to `target` on Cloudflare, the only record for
+/// that name in `zone`, then waits until public DNS follows it.
+pub(super) async fn dns(ctx: &Ctx, host: &str, target: &str, zone: &str) -> Result<Outcome> {
+    let cf = Cloudflare::from_env()?;
+    // A CNAME to a name that resolves nowhere would only take the host down.
+    let want = cloudflare::resolve(target).await?;
+    if want.is_empty() {
+        bail!("{target} does not resolve, so neither would {host}; lib/infra/dns.sh {target}");
+    }
+
+    let zone_id = cf.zone_id(zone).await?;
+    let records = cf.records(&zone_id, host).await?;
+    let wanted = |r: &Value| {
+        r["type"] == "CNAME"
+            && r["proxied"] == false
+            && r["content"]
+                .as_str()
+                .is_some_and(|c| c.trim_end_matches('.').eq_ignore_ascii_case(target))
+    };
+    let keep = records.iter().find(|r| wanted(r)).cloned();
+    // A CNAME can't share its name, and the old ones point elsewhere.
+    let stale: Vec<&Value> = records
+        .iter()
+        .filter(|r| matches!(r["type"].as_str(), Some("A" | "AAAA" | "CNAME")))
+        .filter(|r| keep.as_ref().is_none_or(|k| k["id"] != r["id"]))
+        .collect();
+
+    let mut outcome = Outcome::Ok;
+    for r in &stale {
+        let id = r["id"].as_str().unwrap_or_default();
+        let what = format!(
+            "{} {host} -> {}",
+            r["type"].as_str().unwrap_or("?"),
+            r["content"].as_str().unwrap_or("?")
+        );
+        if !ctx.check() {
+            cf.delete(&zone_id, id).await?;
+        }
+        ctx.log(&format!("removed {what}"));
+        outcome = Outcome::Changed;
+    }
+    if keep.is_none() {
+        // Not proxied: the edge answers Let's Encrypt itself, as for the
+        // other names.
+        let record = json!({
+            "type": "CNAME",
+            "name": host,
+            "content": target,
+            "proxied": false,
+            "ttl": 60,
+        });
+        if !ctx.check() {
+            cf.create(&zone_id, &record).await?;
+        }
+        ctx.log(&format!("CNAME {host} -> {target} (new)"));
+        outcome = Outcome::Changed;
+    }
+    if ctx.check() {
+        return Ok(outcome);
+    }
+
+    for _ in 0..60 {
+        if cloudflare::resolve(host).await? == want {
+            ctx.log(&format!("{host} resolves to the workers"));
+            return Ok(outcome);
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    bail!("public DNS still does not resolve {host} like {target} after 5 minutes")
+}
+
+/// A node's Hetzner location, as hcloud_csi labels it.
+fn worker_location(node: &Node) -> Option<&str> {
+    node.label(LOCATION_LABEL).or(node.label(TOPOLOGY_KEY))
+}
+
+async fn admin(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let found = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "secret", ADMIN_SECRET, "-o", "name"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if found.success() {
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let password = password::generate(
+        32,
+        Charset {
+            letters: true,
+            digits: true,
+            symbols: false,
+        },
+    )?;
+    // `create`, not `apply`: apply would keep a copy of the password in the
+    // last-applied annotation.
+    let secret = json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": ADMIN_SECRET, "namespace": NAMESPACE},
+        "stringData": {"username": s.admin, "password": password},
+    });
+    kubectl(ctx, cluster)
+        .args(["create", "-f", "-"])
+        .stdin(secret.to_string())
+        .output()
+        .await?;
+    Ok(Outcome::Changed)
+}
+
+/// Keeps the mail password of this run in forgejo/forgejo-smtp, and
+/// restarts Forgejo when it changed, so app.ini gets it.
+async fn smtp(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let Some(password) = &s.smtp_password else {
+        return Ok(Outcome::Ok);
+    };
+    if secret_field(cluster, NAMESPACE, SMTP_SECRET, SMTP_KEY)
+        .await
+        .as_ref()
+        == Some(password)
+    {
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let secret = json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": SMTP_SECRET, "namespace": NAMESPACE},
+        "stringData": {SMTP_KEY: password},
+    });
+    // `create` or `replace`, never `apply`, which would keep a copy of the
+    // password in the last-applied annotation.
+    let found = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "secret", SMTP_SECRET, "-o", "name"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    let verb = if found.success() { "replace" } else { "create" };
+    kubectl(ctx, cluster)
+        .args([verb, "-f", "-"])
+        .stdin(secret.to_string())
+        .output()
+        .await?;
+    kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "rollout", "restart", "deployment", RELEASE])
+        .output()
+        .await?;
+    ctx.log(&format!(
+        "{NAMESPACE}/{SMTP_SECRET} has the password of {}; Forgejo restarts with it",
+        s.mail_from.as_deref().unwrap_or_default()
+    ));
+    Ok(Outcome::Changed)
+}
+
+/// Forgejo's client with the issuer: its secret made once, in
+/// forgejo/forgejo-oauth-usecode, and handed to the issuer with the address
+/// to send people back to, as the `forgejo` key of its oidc-clients secret.
+async fn oidc_client(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let ns = s.oidc_namespace.as_str();
+    let issuer_ns = kubectl(ctx, cluster)
+        .args(["get", "namespace", ns, "-o", "name"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if !issuer_ns.success() {
+        bail!(
+            "there is no {ns} namespace for the issuer to read its clients from: \
+             set up the console first (uz kube sync -t console), or set forgejo_oidc_namespace"
+        );
+    }
+
+    let mut outcome = Outcome::Ok;
+    let secret = match secret_field(cluster, NAMESPACE, OAUTH_SECRET, "secret").await {
+        Some(secret) => secret,
+        None => {
+            if ctx.check() {
+                return Ok(Outcome::Changed);
+            }
+            let secret = password::generate(
+                48,
+                Charset {
+                    letters: true,
+                    digits: true,
+                    symbols: false,
+                },
+            )?;
+            // `create`, not `apply`, as for the admin's password.
+            let manifest = json!({
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": {"name": OAUTH_SECRET, "namespace": NAMESPACE},
+                "stringData": {"key": OIDC_CLIENT_ID, "secret": secret},
+            });
+            kubectl(ctx, cluster)
+                .args(["create", "-f", "-"])
+                .stdin(manifest.to_string())
+                .output()
+                .await?;
+            ctx.log(&format!(
+                "made the client secret in {NAMESPACE}/{OAUTH_SECRET}"
+            ));
+            outcome = Outcome::Changed;
+            secret
+        }
+    };
+
+    let want = json!({"secret": secret, "redirect_uris": [s.callback()]});
+    let have = secret_field(cluster, ns, OIDC_CLIENTS, OIDC_CLIENT_ID)
+        .await
+        .and_then(|v| serde_json::from_str::<Value>(&v).ok());
+    if have.as_ref() == Some(&want) {
+        return Ok(outcome);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let clients = kubectl(ctx, cluster)
+        .args(["-n", ns, "get", "secret", OIDC_CLIENTS, "-o", "name"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    let data = json!({OIDC_CLIENT_ID: want.to_string()});
+    if clients.success() {
+        // Only this client's key: the other sites' stay as they are.
+        kubectl(ctx, cluster)
+            .args(["-n", ns, "patch", "secret", OIDC_CLIENTS, "--type", "merge"])
+            .args(["--patch-file", "/dev/stdin"])
+            .stdin(json!({"stringData": data}).to_string())
+            .output()
+            .await?;
+    } else {
+        let manifest = json!({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {"name": OIDC_CLIENTS, "namespace": ns},
+            "stringData": data,
+        });
+        kubectl(ctx, cluster)
+            .args(["create", "-f", "-"])
+            .stdin(manifest.to_string())
+            .output()
+            .await?;
+    }
+    ctx.log(&format!(
+        "{ns}/{OIDC_CLIENTS} has the {OIDC_CLIENT_ID} client, back to {}",
+        s.callback()
+    ));
+    Ok(Outcome::Changed)
+}
+
+async fn install(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    s: &Settings,
+    values_file: &Path,
+) -> Result<Outcome> {
+    let list = helm(ctx, cluster)
+        .args([
+            "list",
+            "-n",
+            NAMESPACE,
+            "--filter",
+            &format!("^{RELEASE}$"),
+            "-o",
+            "json",
+        ])
+        .read_only()
+        .output()
+        .await?;
+    let releases: Vec<Value> = serde_json::from_str(&list.stdout)?;
+    let deployed = releases.first().is_some_and(|r| {
+        r["status"] == "deployed" && r["chart"] == format!("forgejo-{}", s.version)
+    });
+    // A claim can't shrink: one bigger than forgejo_size keeps its size.
+    let claim = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "pvc", CLAIM])
+        .args(["-o", "jsonpath={.spec.resources.requests.storage}"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    let current = claim.stdout.trim();
+    let kept = (claim.success() && bytes(current) > bytes(&s.size)).then(|| current.to_string());
+    let mut values = s.values();
+    if let Some(size) = &kept {
+        ctx.note(&format!(
+            "{CLAIM} keeps its {size}: a volume grows, never shrinks, so forgejo_size={} \
+             only applies to a new one",
+            s.size
+        ));
+        values["persistence"]["size"] = json!(size);
+    }
+    if deployed {
+        let got = helm(ctx, cluster)
+            .args(["get", "values", RELEASE, "-n", NAMESPACE, "-o", "json"])
+            .read_only()
+            .output()
+            .await?;
+        let got: Value = serde_json::from_str(&got.stdout)?;
+        if got == values {
+            return traefik_middleware(ctx, cluster).await;
+        }
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    // ServiceLB's pods hold the port until the chart's LoadBalancer is gone.
+    if !s.traefik && s.ssh_port.is_some() {
+        release_lb(ctx, cluster, NAMESPACE, SSH_SERVICE).await?;
+    }
+    let installed = helm(ctx, cluster)
+        .args([
+            "upgrade",
+            "--install",
+            RELEASE,
+            CHART,
+            "-n",
+            NAMESPACE,
+            "--version",
+            &s.version,
+        ])
+        .arg("-f")
+        .arg(values_file.display().to_string())
+        .args(
+            kept.iter()
+                .flat_map(|size| ["--set-string".into(), format!("persistence.size={size}")]),
+        )
+        // The first start attaches a new volume and migrates the database.
+        .args(["--wait", "--timeout", "10m"])
+        .output()
+        .await;
+    if let Err(err) = installed {
+        bail!("{err:#}\n\n{}", logs(ctx, cluster).await);
+    }
+    traefik_middleware(ctx, cluster).await?;
+    Ok(Outcome::Changed)
+}
+
+/// The redirect the chart's Ingress names, while Traefik runs. Not in the
+/// chart's extraDeploy: once Traefik is off its CRD is gone, and helm can't
+/// upgrade a release whose last manifest has a kind the cluster doesn't know.
+async fn traefik_middleware(ctx: &Ctx, cluster: &Cluster) -> Result<Outcome> {
+    if !cluster.traefik() {
+        return Ok(Outcome::Ok);
+    }
+    let list = json!({"apiVersion": "v1", "kind": "List", "items": [traefik_redirect(NAMESPACE)]});
+    apply(ctx, cluster, &list.to_string()).await
+}
+
+/// git over SSH on the edge: `port` passed through to the chart's Service.
+fn ssh_objects(port: u16) -> Vec<Value> {
+    let ports = [Port {
+        name: "ssh",
+        port,
+        udp: false,
+    }];
+    Passthrough {
+        namespace: NAMESPACE,
+        name: SSH_SERVICE,
+        service: SSH_SERVICE,
+        ports: &ports,
+        proxy_protocol: false,
+    }
+    .objects()
+}
+
+/// The bytes in a Kubernetes quantity like `10Gi`, `20G` or `512Mi`.
+pub(super) fn bytes(quantity: &str) -> Option<u128> {
+    let q = quantity.trim();
+    let split = q.find(|c: char| !c.is_ascii_digit()).unwrap_or(q.len());
+    let (n, unit) = q.split_at(split);
+    let mult: u128 = match unit {
+        "" => 1,
+        "Ki" => 1 << 10,
+        "Mi" => 1 << 20,
+        "Gi" => 1 << 30,
+        "Ti" => 1 << 40,
+        "k" => 1_000,
+        "M" => 1_000_000,
+        "G" => 1_000_000_000,
+        "T" => 1_000_000_000_000,
+        _ => return None,
+    };
+    Some(n.parse::<u128>().ok()? * mult)
+}
+
+/// The tail of Forgejo's logs and the claim's events, for a failure message.
+async fn logs(ctx: &Ctx, cluster: &Cluster) -> String {
+    let mut text = String::new();
+    for args in [
+        vec![
+            "logs",
+            "deployment/forgejo",
+            "--all-containers",
+            "--tail=30",
+        ],
+        vec!["describe", "pvc", CLAIM],
+    ] {
+        let out = kubectl(ctx, cluster)
+            .args(["-n", NAMESPACE])
+            .args(args.iter().copied())
+            .any_code()
+            .read_only()
+            .output()
+            .await;
+        if let Ok(out) = out {
+            text.push_str(&format!(
+                "kubectl {}:\n{}\n",
+                args.join(" "),
+                out.combined().trim_end()
+            ));
+        }
+    }
+    text
+}
+
+async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    if ctx.check() && ctx.deps_changed() {
+        return Ok(Outcome::Skipped("checked once it is installed".into()));
+    }
+    let mut problems = Vec::new();
+    let rollout = kubectl(ctx, cluster)
+        .args([
+            "-n",
+            NAMESPACE,
+            "rollout",
+            "status",
+            "deployment/forgejo",
+            "--timeout=300s",
+        ])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if !rollout.success() {
+        problems.push(format!(
+            "deployment/forgejo is not ready: {}",
+            rollout.combined().trim()
+        ));
+    }
+
+    let claim = get_json(ctx, cluster, &["-n", NAMESPACE, "get", "pvc", CLAIM]).await?;
+    let class = claim["spec"]["storageClassName"]
+        .as_str()
+        .unwrap_or_default();
+    if class != s.class {
+        problems.push(format!(
+            "the claim {CLAIM} is in class {class}, not {}; a claim's class can't change, \
+             so move the data to a new claim or set forgejo_storage_class={class}",
+            s.class
+        ));
+    }
+    if claim["status"]["phase"] != "Bound" {
+        problems.push(format!(
+            "the claim {CLAIM} is {}, not Bound",
+            claim["status"]["phase"].as_str().unwrap_or("unknown")
+        ));
+    } else if let Some(pv) = claim["spec"]["volumeName"].as_str() {
+        let volume = get_json(ctx, cluster, &["get", "pv", pv]).await?;
+        let driver = volume["spec"]["csi"]["driver"].as_str().unwrap_or("none");
+        if driver != DRIVER && s.class == GENERIC_CLASS {
+            problems.push(format!("the volume {pv} comes from {driver}, not {DRIVER}"));
+        } else {
+            ctx.log(&format!(
+                "data on {pv} ({}, {driver})",
+                volume["spec"]["capacity"]["storage"]
+                    .as_str()
+                    .unwrap_or("?")
+            ));
+        }
+    }
+
+    let host = s.host.as_deref().unwrap_or_default();
+    let cert = kubectl(ctx, cluster)
+        .args([
+            "-n",
+            NAMESPACE,
+            "get",
+            "certificate",
+            TLS_SECRET,
+            "-o",
+            "jsonpath={.status.conditions[?(@.type==\"Ready\")].status}",
+        ])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if cert.stdout.trim() != "True" {
+        ctx.note(&format!(
+            "the certificate for {host} is not ready yet; once DNS points at the workers \
+             and the {ISSUER} ClusterIssuer exists, cert-manager gets it \
+             (kubectl -n {NAMESPACE} describe certificate {TLS_SECRET})"
+        ));
+    }
+
+    if !problems.is_empty() {
+        bail!("{}\n\n{}", problems.join("\n"), logs(ctx, cluster).await);
+    }
+    ctx.log(&format!("https://{host} is up"));
+    if let Some(issuer) = &s.oidc {
+        ctx.note(&format!("log in with {issuer}"));
+    } else {
+        ctx.note(&format!(
+            "log in as {}: kubectl -n {NAMESPACE} get secret {ADMIN_SECRET} \
+             -o jsonpath='{{.data.password}}' | base64 -d",
+            s.admin.as_deref().unwrap_or_default()
+        ));
+    }
+    Ok(Outcome::Ok)
+}
+
+/// `forgejo` on the command line of the running pod.
+async fn forgejo(ctx: &Ctx, cluster: &Cluster, args: &[&str], read_only: bool) -> Result<String> {
+    let cmd = kubectl(ctx, cluster)
+        .args([
+            "-n",
+            NAMESPACE,
+            "exec",
+            "deploy/forgejo",
+            "-c",
+            "forgejo",
+            "--",
+            "forgejo",
+        ])
+        .args(args.iter().copied());
+    let cmd = if read_only { cmd.read_only() } else { cmd };
+    Ok(cmd.output().await?.stdout)
+}
+
+/// The usernames in `forgejo admin user list`'s table, which may have log
+/// lines above it.
+fn usernames(table: &str) -> Vec<String> {
+    table
+        .lines()
+        .skip_while(|l| {
+            let mut words = l.split_whitespace();
+            !(words.next() == Some("ID") && words.next() == Some("Username"))
+        })
+        .skip(1)
+        .filter_map(|l| l.split_whitespace().nth(1).map(str::to_lowercase))
+        .collect()
+}
+
+/// Makes `forgejo_admin`, an account the issuer made, the site admin.
+/// Forgejo's command line can't change an account, so a local admin made
+/// for this alone does it over the API with a token, and goes again.
+async fn site_admin(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let (Some(admin), Some(issuer)) = (s.admin.as_deref(), s.oidc.as_deref()) else {
+        return Ok(Outcome::Ok);
+    };
+    let host = s.host.as_deref().unwrap_or_default();
+    let name = admin.to_lowercase();
+    let list = |admins: bool| async move {
+        let mut args = vec!["admin", "user", "list"];
+        if admins {
+            args.push("--admin");
+        }
+        forgejo(ctx, cluster, &args, true)
+            .await
+            .map(|t| usernames(&t))
+    };
+    if list(true).await?.contains(&name) {
+        return Ok(Outcome::Ok);
+    }
+    if !list(false).await?.contains(&name) {
+        ctx.note(&format!(
+            "{admin} has no account yet: log in once at https://{host} with {issuer}, \
+             then run this again to make it the site admin"
+        ));
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    with_admin_token(ctx, cluster, host, async |token| {
+        promote(host, token, admin).await
+    })
+    .await?;
+    ctx.log(&format!("{admin} is the site admin"));
+    Ok(Outcome::Changed)
+}
+
+/// Runs `job` with the API token of a local admin made for it alone, which
+/// goes again afterwards, and its token with it: Forgejo's command line
+/// can't change an account or a quota, its API can.
+async fn with_admin_token<T>(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    host: &str,
+    job: impl AsyncFnOnce(&str) -> Result<T>,
+) -> Result<T> {
+    let helper = format!(
+        "uz-admin-{}",
+        password::generate(
+            8,
+            Charset {
+                letters: true,
+                digits: true,
+                symbols: false,
+            },
+        )?
+        .to_lowercase()
+    );
+    let email = format!("{helper}@{host}");
+    forgejo(
+        ctx,
+        cluster,
+        &[
+            "admin",
+            "user",
+            "create",
+            "--username",
+            &helper,
+            "--email",
+            &email,
+            "--random-password",
+            "--admin",
+            "--must-change-password=false",
+        ],
+        false,
+    )
+    .await?;
+    let done = async {
+        let out = forgejo(
+            ctx,
+            cluster,
+            &[
+                "admin",
+                "user",
+                "generate-access-token",
+                "--username",
+                &helper,
+                "--token-name",
+                "uz",
+                "--scopes",
+                "write:admin,read:user",
+                "--raw",
+            ],
+            false,
+        )
+        .await?;
+        let token = out.lines().rev().map(str::trim).find(|l| !l.is_empty());
+        let token = token.ok_or_else(|| anyhow::anyhow!("forgejo printed no access token"))?;
+        job(token).await
+    }
+    .await;
+    // Its token goes with it.
+    let deleted = forgejo(
+        ctx,
+        cluster,
+        &["admin", "user", "delete", "--username", &helper],
+        false,
+    )
+    .await;
+    let done = done?;
+    deleted?;
+    Ok(done)
+}
+
+/// Puts `s.uncapped()` in the quota group with no cap. A ConfigMap keeps
+/// who is in it already, so a run with nothing new makes no helper admin
+/// and a check run needs no token.
+async fn uncap(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let want = s.uncapped();
+    let map = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "configmap", UNCAPPED_MAP])
+        .args(["-o", "jsonpath={.data.names}"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    let have: Vec<String> = map
+        .stdout
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
+    let new: Vec<&String> = want
+        .iter()
+        .filter(|n| !have.contains(&n.to_lowercase()))
+        .collect();
+    if new.is_empty() {
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let host = s.host.as_deref().unwrap_or_default();
+    let missing = with_admin_token(ctx, cluster, host, async |token| {
+        uncapped_group(host, token).await?;
+        let mut missing = Vec::new();
+        for name in &new {
+            if !add_to_uncapped(host, token, name).await? {
+                missing.push(name.to_string());
+            }
+        }
+        Ok(missing)
+    })
+    .await?;
+    for name in &missing {
+        ctx.note(&format!(
+            "{name} has no account or organization yet; it gets no quota on a run after it does"
+        ));
+    }
+    let names: Vec<&String> = want.iter().filter(|n| !missing.contains(n)).collect();
+    let manifest = json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": UNCAPPED_MAP, "namespace": NAMESPACE},
+        "data": {"names": names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join("\n")},
+    });
+    apply(ctx, cluster, &manifest.to_string()).await?;
+    for name in new.iter().filter(|n| !missing.contains(n)) {
+        ctx.log(&format!("{name} has no quota"));
+    }
+    Ok(Outcome::Changed)
+}
+
+/// A call to Forgejo's API with an admin's token: its status and body.
+async fn api(
+    method: reqwest::Method,
+    url: &str,
+    token: &str,
+    body: Option<&Value>,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let auth = format!("token {token}");
+    let reply = cloudflare::send(&format!("{method} {url}"), || {
+        let r = cloudflare::client()
+            .request(method.clone(), url)
+            .header("Authorization", &auth);
+        match body {
+            Some(b) => r.json(b),
+            None => r,
+        }
+    })
+    .await?;
+    let status = reply.status();
+    let body = reply.json().await.unwrap_or(Value::Null);
+    Ok((status, body))
+}
+
+/// Makes the quota group with no cap, unless it is there already.
+async fn uncapped_group(host: &str, token: &str) -> Result<()> {
+    let url = format!("https://{host}/api/v1/admin/quota/groups");
+    let group = json!({
+        "name": UNCAPPED,
+        "rules": [{"name": UNCAPPED_RULE, "limit": -1, "subjects": ["size:all"]}],
+    });
+    let (status, body) = api(reqwest::Method::POST, &url, token, Some(&group)).await?;
+    if !status.is_success() && status != reqwest::StatusCode::CONFLICT {
+        bail!("POST {url}: HTTP {status}: {body}");
+    }
+    Ok(())
+}
+
+/// Puts the account or organization `name` in the group with no cap;
+/// false when there is none by that name.
+async fn add_to_uncapped(host: &str, token: &str, name: &str) -> Result<bool> {
+    let url = format!("https://{host}/api/v1/admin/quota/groups/{UNCAPPED}/users/{name}");
+    let (status, body) = api(reqwest::Method::PUT, &url, token, None).await?;
+    match status {
+        s if s.is_success() || s == reqwest::StatusCode::CONFLICT => Ok(true),
+        reqwest::StatusCode::NOT_FOUND => Ok(false),
+        s => bail!("PUT {url}: HTTP {s}: {body}"),
+    }
+}
+
+/// A version like `15.0.13`, from `15.0.13`, `v15.0.13` or an image tag
+/// like `15.0.13-rootless`.
+fn version(text: &str) -> Option<(u64, u64, u64)> {
+    let text = text.trim().trim_start_matches('v');
+    let core = text.split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    let v = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(v)
+}
+
+/// The newest patch of `major.minor` among release tags.
+fn newest_patch<'a>(
+    tags: impl IntoIterator<Item = &'a str>,
+    (major, minor): (u64, u64),
+) -> Option<(u64, u64, u64)> {
+    tags.into_iter()
+        .filter_map(version)
+        .filter(|v| (v.0, v.1) == (major, minor))
+        .max()
+}
+
+/// The tags of the releases at `url` that are out: no drafts, no
+/// pre-releases.
+async fn release_tags(url: &str) -> Result<Vec<String>> {
+    let reply = cloudflare::send(&format!("GET {url}"), || cloudflare::client().get(url)).await?;
+    let status = reply.status();
+    if !status.is_success() {
+        bail!("GET {url}: HTTP {status}");
+    }
+    let releases: Vec<Value> = reply.json().await?;
+    Ok(releases
+        .iter()
+        .filter(|r| r["draft"] != true && r["prerelease"] != true)
+        .filter_map(|r| r["tag_name"].as_str().map(str::to_string))
+        .collect())
+}
+
+/// The newest chart that ships Forgejo `want`, if one does yet.
+async fn chart_for(want: (u64, u64, u64)) -> Result<Option<String>> {
+    let tags = release_tags(&format!("{CHART_RELEASES}?limit=20")).await?;
+    let mut charts: Vec<_> = tags
+        .iter()
+        .filter_map(|t| version(t).map(|v| (v, t)))
+        .collect();
+    charts.sort_by_key(|c| std::cmp::Reverse(c.0));
+    for (v, tag) in charts {
+        let url = format!("{CHART_RAW}/{tag}/Chart.yaml");
+        let reply =
+            cloudflare::send(&format!("GET {url}"), || cloudflare::client().get(&url)).await?;
+        if !reply.status().is_success() {
+            continue;
+        }
+        let chart: Value = serde_yaml::from_str(&reply.text().await?).unwrap_or(Value::Null);
+        let app = chart["appVersion"].as_str().and_then(version);
+        match app {
+            Some(app) if app == want => return Ok(Some(format!("{}.{}.{}", v.0, v.1, v.2))),
+            // Older charts ship older Forgejos.
+            Some(app) if app < want && (app.0, app.1) == (want.0, want.1) => return Ok(None),
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Fails when code.forgejo.org has a newer patch release of the Forgejo
+/// that runs, naming the chart that ships it.
+async fn patch(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let image = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "deployment", RELEASE])
+        .args([
+            "-o",
+            "jsonpath={.spec.template.spec.containers[?(@.name==\"forgejo\")].image}",
+        ])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    let tag = image.stdout.trim().rsplit(':').next().unwrap_or_default();
+    let Some(running) = image.success().then(|| version(tag)).flatten() else {
+        return Ok(Outcome::Skipped(
+            "Forgejo doesn't run yet, or its image has no version".into(),
+        ));
+    };
+    let tags = release_tags(&format!("{FORGEJO_RELEASES}?limit=50")).await?;
+    let latest = newest_patch(tags.iter().map(String::as_str), (running.0, running.1));
+    let show = |v: (u64, u64, u64)| format!("{}.{}.{}", v.0, v.1, v.2);
+    let Some(latest) = latest.filter(|l| *l > running) else {
+        ctx.log(&format!(
+            "Forgejo {} is the latest {}.{}.x",
+            show(running),
+            running.0,
+            running.1
+        ));
+        return Ok(Outcome::Ok);
+    };
+    let fix = match chart_for(latest).await? {
+        Some(chart) if chart == s.version => {
+            format!("chart {chart} has it: run uz kube sync -t forgejo")
+        }
+        Some(chart) => format!(
+            "chart {chart} has it: bump CHART_VERSION in uz's forgejo role to {chart}, \
+             or run with -e forgejo_version={chart}"
+        ),
+        None => "no chart ships it yet; run this again once one does".into(),
+    };
+    bail!(
+        "Forgejo {} runs, and {} is out on code.forgejo.org: {fix}",
+        show(running),
+        show(latest)
+    )
+}
+
+/// Sets the admin flag on `name` through Forgejo's API, keeping the login
+/// source it has (the API wants it with every change).
+async fn promote(host: &str, token: &str, name: &str) -> Result<()> {
+    let auth = format!("token {token}");
+    let url = format!("https://{host}/api/v1/users/{name}");
+    let reply = cloudflare::send(&format!("GET {url}"), || {
+        cloudflare::client()
+            .get(&url)
+            .header("Authorization", &auth)
+    })
+    .await?;
+    let status = reply.status();
+    let user: Value = reply.json().await?;
+    if !status.is_success() {
+        bail!("GET {url}: HTTP {status}: {user}");
+    }
+    let body = json!({
+        "admin": true,
+        "login_name": user["login_name"],
+        "source_id": user["source_id"],
+    });
+    let url = format!("https://{host}/api/v1/admin/users/{name}");
+    let reply = cloudflare::send(&format!("PATCH {url}"), || {
+        cloudflare::client()
+            .patch(&url)
+            .header("Authorization", &auth)
+            .json(&body)
+    })
+    .await?;
+    let status = reply.status();
+    let user: Value = reply.json().await.unwrap_or(Value::Null);
+    if !status.is_success() || user["is_admin"] != true {
+        bail!("PATCH {url}: HTTP {status}: {user}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(ssh_port: Option<u16>) -> Settings {
+        Settings {
+            host: Some("git.example.com".into()),
+            size: "10Gi".into(),
+            class: GENERIC_CLASS.into(),
+            admin: Some("usecode".into()),
+            admin_email: "admin@git.example.com".into(),
+            ssh_port,
+            version: CHART_VERSION.into(),
+            traefik: false,
+            dns_target: None,
+            dns_zone: "example.com".into(),
+            oidc: None,
+            oidc_namespace: "console".into(),
+            name: "usecode".into(),
+            mail_from: Some("git@example.com".into()),
+            smtp_host: "mail.example.com".into(),
+            smtp_port: 465,
+            smtp_password: None,
+            repo_limit: 5,
+            quota: "1GiB".into(),
+            uncapped: vec!["usecode".into()],
+        }
+    }
+
+    #[test]
+    fn caps_what_an_account_can_do() {
+        for oidc in [None, Some("https://api.example.com".to_string())] {
+            let v = Settings {
+                oidc,
+                ..settings(None)
+            }
+            .values();
+            let config = &v["gitea"]["config"];
+            assert_eq!(
+                config["service"]["DEFAULT_ALLOW_CREATE_ORGANIZATION"],
+                false
+            );
+            assert_eq!(config["admin"]["DISABLE_REGULAR_ORG_CREATION"], true);
+            assert_eq!(config["repository"]["MAX_CREATION_LIMIT"], 5);
+            assert_eq!(config["quota"]["ENABLED"], true);
+            assert_eq!(config["quota.default"]["TOTAL"], "1GiB");
+        }
+        let s = Settings {
+            admin: Some("Evgnomon".into()),
+            uncapped: vec!["usecode".into(), "evgnomon".into()],
+            ..settings(None)
+        };
+        assert_eq!(s.uncapped(), ["Evgnomon", "usecode"]);
+        let none = Settings {
+            admin: None,
+            uncapped: vec![],
+            ..settings(None)
+        };
+        assert!(none.uncapped().is_empty());
+    }
+
+    #[test]
+    fn finds_the_newest_patch() {
+        assert_eq!(version("15.0.13-rootless"), Some((15, 0, 13)));
+        assert_eq!(version("v15.0.9"), Some((15, 0, 9)));
+        assert_eq!(version("15.0.9+gitea-1.22.0"), Some((15, 0, 9)));
+        assert_eq!(version("latest"), None);
+        assert_eq!(version("15.0"), None);
+        let tags = ["v17.0.3", "v15.0.13", "v16.0.7", "v15.0.9", "v15.0.12"];
+        assert_eq!(newest_patch(tags, (15, 0)), Some((15, 0, 13)));
+        assert_eq!(newest_patch(tags, (14, 0)), None);
+    }
+
+    #[test]
+    fn mails_notifications() {
+        let v = settings(None).values();
+        let mailer = &v["gitea"]["config"]["mailer"];
+        assert_eq!(mailer["ENABLED"], true);
+        assert_eq!(mailer["PROTOCOL"], "smtps");
+        assert_eq!(mailer["SMTP_ADDR"], "mail.example.com");
+        assert_eq!(mailer["USER"], "git@example.com");
+        assert_eq!(mailer["FROM"], "usecode <git@example.com>");
+        assert_eq!(mailer["PASSWD"], Value::Null);
+        assert_eq!(v["gitea"]["config"]["service"]["ENABLE_NOTIFY_MAIL"], true);
+        let env = &v["gitea"]["additionalConfigFromEnvs"][0];
+        assert_eq!(env["name"], "FORGEJO__MAILER__PASSWD");
+        assert_eq!(env["valueFrom"]["secretKeyRef"]["name"], SMTP_SECRET);
+
+        let s = Settings {
+            oidc: Some("https://api.example.com".into()),
+            smtp_port: 587,
+            ..settings(None)
+        };
+        let v = s.values();
+        assert_eq!(v["gitea"]["config"]["mailer"]["PROTOCOL"], "smtp");
+        assert_eq!(v["gitea"]["config"]["service"]["ENABLE_NOTIFY_MAIL"], true);
+
+        let off = Settings {
+            mail_from: None,
+            ..settings(None)
+        };
+        let v = off.values();
+        assert_eq!(v["gitea"]["config"]["mailer"]["ENABLED"], false);
+        assert_eq!(v["gitea"]["config"]["service"]["ENABLE_NOTIFY_MAIL"], false);
+        assert_eq!(v["gitea"]["additionalConfigFromEnvs"], Value::Null);
+    }
+
+    #[test]
+    fn wears_usecode_colours() {
+        let v = settings(None).values();
+        assert_eq!(v["gitea"]["config"]["APP_NAME"], "usecode");
+        assert_eq!(v["gitea"]["config"]["server"]["LANDING_PAGE"], "login");
+        assert_eq!(
+            v["gitea"]["config"]["other"]["SHOW_FOOTER_POWERED_BY"],
+            false
+        );
+        assert_eq!(v["gitea"]["config"]["other"]["SHOW_FOOTER_VERSION"], false);
+        let brand = v["extraDeploy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["kind"] == "ConfigMap" && o["metadata"]["name"] == BRAND)
+            .unwrap();
+        assert!(brand["data"]["logo.svg"].as_str().unwrap().contains("<svg"));
+        assert_eq!(brand["data"]["favicon.svg"], brand["data"]["logo.svg"]);
+        for png in ["logo.png", "favicon.png", "apple-touch-icon.png"] {
+            assert!(
+                brand["binaryData"][png]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("iVBOR")
+            );
+        }
+        assert_eq!(v["extraVolumes"][0]["configMap"]["name"], BRAND);
+        assert_eq!(v["extraContainerVolumeMounts"][0]["mountPath"], BRAND_DIR);
+        let theme = v["extraDeploy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["kind"] == "ConfigMap" && o["metadata"]["name"] == THEME)
+            .unwrap();
+        let header = theme["data"]["header.tmpl"].as_str().unwrap();
+        assert!(header.contains(":root[data-theme=\"forgejo-dark\"]"));
+        assert!(header.contains("--color-primary: #dc9723;"));
+        assert_eq!(v["extraVolumes"][1]["configMap"]["name"], THEME);
+        assert_eq!(v["extraContainerVolumeMounts"][1]["mountPath"], THEME_DIR);
+        assert_eq!(
+            v["gitea"]["podAnnotations"]["usecode.dev/theme"],
+            theme_version()
+        );
+    }
+
+    #[test]
+    fn accounts_come_only_from_the_issuer() {
+        let v = settings(None).values();
+        assert_eq!(
+            v["gitea"]["config"]["service"]["DISABLE_REGISTRATION"],
+            true
+        );
+        assert_eq!(v["gitea"]["oauth"], Value::Null);
+        assert_eq!(
+            v["gitea"]["config"]["openid"]["ENABLE_OPENID_SIGNUP"],
+            false
+        );
+
+        let s = Settings {
+            oidc: Some("https://api.example.com".into()),
+            ..settings(None)
+        };
+        let v = s.values();
+        let source = &v["gitea"]["oauth"][0];
+        assert_eq!(source["name"], OIDC_SOURCE);
+        assert_eq!(source["provider"], "openidConnect");
+        assert_eq!(source["existingSecret"], OAUTH_SECRET);
+        assert_eq!(
+            source["autoDiscoverUrl"],
+            "https://api.example.com/.well-known/openid-configuration"
+        );
+        let service = &v["gitea"]["config"]["service"];
+        assert_eq!(service["DISABLE_REGISTRATION"], false);
+        assert_eq!(service["ALLOW_ONLY_EXTERNAL_REGISTRATION"], true);
+        assert_eq!(service["SHOW_REGISTRATION_BUTTON"], false);
+        assert_eq!(service["ENABLE_INTERNAL_SIGNIN"], false);
+        assert_eq!(service["ENABLE_BASIC_AUTHENTICATION"], false);
+        let client = &v["gitea"]["config"]["oauth2_client"];
+        assert_eq!(client["ENABLE_AUTO_REGISTRATION"], true);
+        assert_eq!(client["ACCOUNT_LINKING"], "login");
+        // No local admin; the chart makes none with an empty username.
+        assert_eq!(v["gitea"]["admin"]["username"], "");
+        assert_eq!(v["gitea"]["admin"]["existingSecret"], Value::Null);
+        assert_eq!(
+            settings(None).values()["gitea"]["admin"]["existingSecret"],
+            ADMIN_SECRET
+        );
+        assert_eq!(
+            s.callback(),
+            "https://git.example.com/user/oauth2/usecode/callback"
+        );
+    }
+
+    #[test]
+    fn runs_under_restricted_pod_security() {
+        let v = settings(None).values();
+        let pod = json!({
+            "securityContext": v["podSecurityContext"],
+            "volumes": v["extraVolumes"],
+            "containers": [{"name": "forgejo", "securityContext": v["containerSecurityContext"]}],
+        });
+        assert_eq!(
+            crate::kube::restricted_violations(&pod),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn keeps_the_data_on_a_hetzner_volume() {
+        let v = settings(None).values();
+        assert_eq!(v["persistence"]["storageClass"], "hcloud-volumes");
+        assert_eq!(v["persistence"]["claimName"], CLAIM);
+        assert_eq!(
+            v["persistence"]["annotations"]["helm.sh/resource-policy"],
+            "keep"
+        );
+        assert_eq!(v["strategy"]["type"], "Recreate");
+    }
+
+    #[test]
+    fn runs_on_hetzner_workers_only() {
+        let v = settings(None).values();
+        let terms = &v["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
+            ["nodeSelectorTerms"];
+        let exprs = terms[0]["matchExpressions"].as_array().unwrap();
+        assert!(exprs.contains(&json!(
+            {"key": CONTROL_PLANE, "operator": "DoesNotExist"}
+        )));
+        assert!(exprs.contains(&json!(
+            {"key": PROVIDER_KEY, "operator": "In", "values": [PROVIDER]}
+        )));
+    }
+
+    #[test]
+    fn reads_the_user_table() {
+        let table = "2025/01/01 WARN something\n\
+                     ID   Username Email               IsActive IsAdmin 2FA\n\
+                     1    usecode  admin@git.example.com true   true    false\n\
+                     2    Evgnomon e@example.com         true   false   false\n";
+        assert_eq!(usernames(table), ["usecode", "evgnomon"]);
+        assert!(usernames("no table").is_empty());
+    }
+
+    #[test]
+    fn reads_quantities() {
+        assert_eq!(bytes("10Gi"), Some(10 << 30));
+        assert_eq!(bytes("20G"), Some(20_000_000_000));
+        assert!(bytes("20Gi") > bytes("10Gi"));
+        assert_eq!(bytes("lots"), None);
+    }
+
+    #[test]
+    fn serves_https_on_the_host() {
+        let v = settings(None).values();
+        assert_eq!(v["ingress"]["enabled"], false);
+        let gateway = v["extraDeploy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["kind"] == "Gateway")
+            .unwrap();
+        assert_eq!(
+            gateway["spec"]["listeners"][0]["hostname"],
+            "git.example.com"
+        );
+        let with = Settings {
+            traefik: true,
+            ..settings(None)
+        }
+        .values();
+        assert_eq!(with["ingress"]["hosts"][0]["host"], "git.example.com");
+        assert_eq!(with["ingress"]["tls"][0]["hosts"][0], "git.example.com");
+        assert_eq!(
+            v["gitea"]["config"]["server"]["ROOT_URL"],
+            "https://git.example.com/"
+        );
+    }
+
+    #[test]
+    fn ssh_only_when_asked() {
+        let off = settings(None).values();
+        assert_eq!(off["gitea"]["config"]["server"]["DISABLE_SSH"], true);
+        assert!(off.get("service").is_none());
+        // On the edge, once Traefik is off.
+        let on = settings(Some(2222)).values();
+        assert_eq!(on["gitea"]["config"]["server"]["SSH_PORT"], 2222);
+        assert_eq!(on["service"]["ssh"]["type"], "ClusterIP");
+        assert_eq!(on["service"]["ssh"]["port"], 2222);
+        let extra = on["extraDeploy"].as_array().unwrap();
+        let route = extra.iter().find(|o| o["kind"] == "TCPRoute").unwrap();
+        assert_eq!(
+            route["spec"]["rules"][0]["backendRefs"][0],
+            json!({"name": SSH_SERVICE, "port": 2222})
+        );
+        assert!(extra.iter().any(|o| o["kind"] == "NetworkPolicy"));
+        // Its own LoadBalancer while Traefik runs.
+        let before = Settings {
+            traefik: true,
+            ..settings(Some(2222))
+        }
+        .values();
+        assert_eq!(before["service"]["ssh"]["type"], "LoadBalancer");
+        let extra = before["extraDeploy"].as_array().unwrap();
+        assert!(
+            extra
+                .iter()
+                .all(|o| o["kind"] != "TCPRoute" && o["kind"] != "NetworkPolicy")
+        );
+    }
+}

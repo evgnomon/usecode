@@ -28,12 +28,12 @@ build-deps:
 update:
 	@git -C $(ALACRITTY_SRC) pull --ff-only
 
-# The uc-alacritty package: what build staged under build/usr/local, with
+# The uz-alacritty package: what build staged under build/usr/local, with
 # install.sh as its postinst so apt registers the terminfo, desktop entry
 # and icon the same way make install does.
 dist: build
 	@install -Dm755 install.sh $(BUILD_DIR)/DEBIAN/postinst
-	@uc deb build -v "$(ALACRITTY_VER)" -o $(ROOT_DIR)/dist
+	@uz deb build -v "$(ALACRITTY_VER)" -o $(ROOT_DIR)/dist
 
 install:
 	@cp -r --preserve=mode $(LIB_STAGE)/. $(PREFIX)/

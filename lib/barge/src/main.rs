@@ -9,7 +9,7 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, exit};
 
-const USAGE: &str = "usage: uc image run barge
+const USAGE: &str = "usage: uz image run barge
 
 Runs the barge workflow container on the current directory with docker,
 interactively: docker run -it --rm -v .:/github/workspace barge.
@@ -31,7 +31,7 @@ fn main() {
             "barge",
         ])
         .exec();
-    eprintln!("uc-image-run-barge: docker: {err}");
+    eprintln!("uz-image-run-barge: docker: {err}");
     exit(if err.kind() == io::ErrorKind::NotFound {
         127
     } else {

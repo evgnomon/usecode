@@ -7,9 +7,9 @@
 
 pub const HELP: &str = r#"Copyright (C) The Usecode Authors (see AUTHORS)
 
-uc-deb-build - Package files into a Debian (.deb) package
+uz-deb-build - Package files into a Debian (.deb) package
 
-Usage: uc deb build [OPTIONS]
+Usage: uz deb build [OPTIONS]
 
 Options:
   -n, --name NAME           Package name (default: from .deb.json or directory name)

@@ -1,7 +1,7 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
-# The workspace image: a Debian trixie dev box that `uc workspace` runs on
+# The workspace image: a Debian trixie dev box that `uz workspace` runs on
 # the cluster, reached over SSH as you. Build context: lib/base.
 FROM docker.io/library/debian:trixie
 
@@ -29,12 +29,12 @@ RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
  && chmod 755 /usr/local/bin/forgejo-runner \
  && forgejo-runner --version
 
-# mise, from its Apt repository through extrepo (the way uc sync adds it),
-# and uc from its GitHub release and Node.js (for `uc ci` jobs) through mise, installed system-wide in
+# mise, from its Apt repository through extrepo (the way uz sync adds it),
+# and uz from its GitHub release and Node.js (for `uz ci` jobs) through mise, installed system-wide in
 # /usr/local/share/mise so every user has it. mise checks the download
 # against the release's checksums. The shims go on PATH for login shells
 # (profile.d), ssh commands (/etc/environment, read by sshd's PAM) and
-# podman or kubectl exec (ENV). UC_VERSION is the release; make image passes
+# podman or kubectl exec (ENV). UZ_VERSION is the release; make image passes
 # the newest v* tag.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends extrepo \
@@ -45,11 +45,11 @@ RUN apt-get update \
 ENV PATH=/usr/local/share/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 COPY mise.toml /etc/mise/config.toml
 COPY mise.sh /etc/profile.d/mise.sh
-ARG UC_VERSION=latest
-RUN mise install --system "github:evgnomon/usecode@${UC_VERSION}" node \
+ARG UZ_VERSION=latest
+RUN mise install --system "github:evgnomon/usecode@${UZ_VERSION}" node \
  && mise reshim --system \
  && echo 'PATH="/usr/local/share/mise/shims:/usr/local/bin:/usr/bin:/bin:/usr/games"' >>/etc/environment \
- && uc --version \
+ && uz --version \
  && node --version
 
 # A quiet login: no uname line or Debian notice, and a UTF-8 locale for
@@ -60,7 +60,7 @@ RUN rm -f /etc/motd /etc/update-motd.d/* \
  && echo LANG=C.UTF-8 >/etc/default/locale \
  && sed -i '/^AcceptEnv/d' /etc/ssh/sshd_config
 
-# No users here: the entrypoint makes the one `uc workspace up` names, so
+# No users here: the entrypoint makes the one `uz workspace up` names, so
 # you log in as yourself.
 RUN rm -f /etc/ssh/ssh_host_*
 

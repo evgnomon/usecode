@@ -4,7 +4,7 @@
 //! Kubernetes, as a daemon module: the host as a k3s server (controller)
 //! or agent (worker).
 //!
-//! The module reads [`crate::kube::SETTINGS_PATH`] (written by `uc kube`)
+//! The module reads [`crate::kube::SETTINGS_PATH`] (written by `uz kube`)
 //! and, while it says the host is a node, renders k3s's config,
 //! downloads and installs k3s with its official installer when it isn't
 //! there (or isn't the version asked for), and keeps `k3s.service` (or
@@ -158,7 +158,7 @@ fn run(settings: &Settings) -> Result<()> {
     let (role, other) = Role::of(settings);
     if other.installed() {
         bail!(
-            "k3s is set up here as a {}, not a {}; `uc kube disable HOST --purge` first",
+            "k3s is set up here as a {}, not a {}; `uz kube disable HOST --purge` first",
             other.exec,
             role.exec
         );
@@ -321,7 +321,7 @@ fn off(settings: &Settings, force: bool) -> Result<()> {
         if Path::new(KILLALL).exists() {
             sh(KILLALL, &[])?;
         }
-        eprintln!("kube: k3s stopped (its data is kept; `uc kube enable` brings it back)");
+        eprintln!("kube: k3s stopped (its data is kept; `uz kube enable` brings it back)");
     }
     Ok(())
 }

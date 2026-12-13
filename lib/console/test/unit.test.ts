@@ -48,7 +48,7 @@ test("the API is where the settings say, inside the cluster too", () => {
 
 test("a page carries the API's address", () => {
   const html = withApi('<html><head><title>x</title></head></html>', 'https://api.usecode.dev/"x');
-  assert.match(html, /<head>\s*<meta name="uc-api" content="https:\/\/api.usecode.dev\/&quot;x" \/>/);
+  assert.match(html, /<head>\s*<meta name="uz-api" content="https:\/\/api.usecode.dev\/&quot;x" \/>/);
 });
 
 test("a page of hosts is asked for with only what differs from the defaults", () => {
@@ -95,8 +95,8 @@ test("a shell is a page of its own, paid for with a ticket", () => {
   assert.equal(shellSocketUrl("https://api.usecode.dev", "a.b-c_d"), "wss://api.usecode.dev/workspaces/shell?ticket=a.b-c_d");
   assert.equal(shellSocketUrl("http://localhost:8000", "t"), "ws://localhost:8000/workspaces/shell?ticket=t");
   assert.equal(noShell(w), null);
-  assert.match(noShell({ ...w, state: "stopped" }) ?? "", /uc ws start dev/);
-  assert.match(noShell({ ...w, connected: false }) ?? "", /uc daemon install ctl-1/);
+  assert.match(noShell({ ...w, state: "stopped" }) ?? "", /uz ws start dev/);
+  assert.match(noShell({ ...w, connected: false }) ?? "", /uz daemon install ctl-1/);
   assert.match(noShell({ ...w, online: false, connected: false }) ?? "", /gone quiet/);
   assert.equal(endedWith(0), "The shell exited.");
   assert.equal(endedWith(130), "The shell exited with status 130.");

@@ -1,0 +1,11 @@
+{
+  "name": "uz",
+  "description": "Use code! uz and all its commands",
+  "maintainer": "hg@evgnomon.org",
+  "depends": "",
+  "section": "utils",
+  "priority": "optional",
+  "homepage": "https://github.com/evgnomon/usecode",
+  "license": "HGL",
+  "root": "pkg/debian"
+}

@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! Shells into this cluster's workspaces (`uc ws`), from the console.
+//! Shells into this cluster's workspaces (`uz ws`), from the console.
 //!
 //! A browser can't reach the cluster, but a controller can reach the
 //! usecode API. So a registered controller keeps one WebSocket open to it
@@ -41,7 +41,7 @@ use crate::error::{Context, Result};
 
 /// k3s, which has kubectl in it.
 const K3S: &str = "/usr/local/bin/k3s";
-/// The workspaces' namespace and the label on their objects, as `uc ws`
+/// The workspaces' namespace and the label on their objects, as `uz ws`
 /// makes them.
 const NAMESPACE: &str = "workspace";
 const LABEL: &str = "usecode.dev/workspace";
@@ -168,7 +168,7 @@ fn workspace_of(deployment: &Value) -> Option<Workspace> {
     })
 }
 
-/// A workspace name `uc ws` takes: a DNS label once `ws-` is in front.
+/// A workspace name `uz ws` takes: a DNS label once `ws-` is in front.
 fn valid_name(name: &str) -> bool {
     (1..=60).contains(&name.len())
         && name
@@ -216,7 +216,7 @@ impl Session {
         let workspace = workspace_of(&deployment)
             .ok_or_else(|| err!("there's no workspace {name} on this cluster"))?;
         if workspace.state == "stopped" {
-            bail!("{name} is stopped; `uc ws start {name}` starts it");
+            bail!("{name} is stopped; `uz ws start {name}` starts it");
         }
 
         let size = libc::winsize {
@@ -683,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn names_and_users_are_what_uc_ws_makes() {
+    fn names_and_users_are_what_uz_ws_makes() {
         assert!(valid_name("dev"));
         assert!(!valid_name("../dev"));
         assert!(!valid_name("-x"));
@@ -726,8 +726,8 @@ mod tests {
         );
     }
 
-    /// Against a running usecode API, when UC_CALLHOME_TEST_API and
-    /// UC_CALLHOME_TEST_KEY (an API key there) are set; skipped otherwise.
+    /// Against a running usecode API, when UZ_CALLHOME_TEST_API and
+    /// UZ_CALLHOME_TEST_KEY (an API key there) are set; skipped otherwise.
     /// The page's side asks for a shell in a workspace this machine (no
     /// k3s) hasn't got, and hears so from the daemon, through the API.
     #[test]
@@ -735,8 +735,8 @@ mod tests {
         use crate::callhome::{self, Answer, Facts, Settings};
 
         let (Ok(endpoint), Ok(key)) = (
-            std::env::var("UC_CALLHOME_TEST_API"),
-            std::env::var("UC_CALLHOME_TEST_KEY"),
+            std::env::var("UZ_CALLHOME_TEST_API"),
+            std::env::var("UZ_CALLHOME_TEST_KEY"),
         ) else {
             return;
         };

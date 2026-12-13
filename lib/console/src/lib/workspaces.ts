@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-// Workspaces (`uc ws`), as GET /workspaces sends them, and the shell into
+// Workspaces (`uz ws`), as GET /workspaces sends them, and the shell into
 // one. No React here, so the tests can read it too.
 
 export type WorkspaceState = "running" | "starting" | "stopped" | "unknown";
@@ -95,9 +95,9 @@ export function shellSocketUrl(api: string, ticket: string): string {
 
 /** Why there's no shell to be had in `w` just now; null when there is. */
 export function noShell(w: Workspace): string | null {
-  if (w.state === "stopped") return `Stopped. \`uc ws start ${w.name}\` starts it.`;
+  if (w.state === "stopped") return `Stopped. \`uz ws start ${w.name}\` starts it.`;
   if (!w.online) return `${w.host_name} has gone quiet.`;
-  if (!w.connected) return `${w.host_name} isn't connected for shells; \`uc daemon install ${w.host_name}\` brings its daemon up to date.`;
+  if (!w.connected) return `${w.host_name} isn't connected for shells; \`uz daemon install ${w.host_name}\` brings its daemon up to date.`;
   return null;
 }
 

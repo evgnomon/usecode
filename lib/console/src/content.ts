@@ -225,7 +225,7 @@ export const AGI = {
       title: "Use is develop.",
       body:
         "You develop what you use and use what you develop. When a tool is " +
-        "missing, you or your agent adds it to uc, and the next person " +
+        "missing, you or your agent adds it to uz, and the next person " +
         "starts further ahead.",
     },
     {
@@ -269,38 +269,38 @@ export const INSIDE = {
     "It stays up because every node runs usecoded, a small daemon that keeps " +
     "its host set up and fixes drift on its own. Your setup is config in your " +
     "own repo, so moving to another cloud or your own racks means applying " +
-    "the same config somewhere else. And the work adds up: every tool is a uc " +
+    "the same config somewhere else. And the work adds up: every tool is a uz " +
     "command that you, your team and your agents share, and when one is " +
     "missing, the agent adds it, so the next job starts further ahead.",
   ship: "Not just another coding agent. Everything a company runs on, and an agent that keeps adding to it.",
 };
 
-/** A few of uc's commands, shown on /docs in a terminal frame. */
+/** A few of uz's commands, shown on /docs in a terminal frame. */
 export const TOOLS = [
-  { cmd: "uc vm", does: "machines on your box or in a cloud" },
-  { cmd: "uc net", does: "a private mesh, VPNs and DNS" },
-  { cmd: "uc kube", does: "Kubernetes on your hosts" },
-  { cmd: "uc image", does: "build, move and run images" },
-  { cmd: "uc db", does: "databases, ready to use" },
-  { cmd: "uc mail", does: "your own mail server" },
-  { cmd: "uc secret", does: "secrets, kept encrypted" },
-  { cmd: "uc ws", does: "a dev container for each of you" },
+  { cmd: "uz vm", does: "machines on your box or in a cloud" },
+  { cmd: "uz net", does: "a private mesh, VPNs and DNS" },
+  { cmd: "uz kube", does: "Kubernetes on your hosts" },
+  { cmd: "uz image", does: "build, move and run images" },
+  { cmd: "uz db", does: "databases, ready to use" },
+  { cmd: "uz mail", does: "your own mail server" },
+  { cmd: "uz secret", does: "secrets, kept encrypted" },
+  { cmd: "uz ws", does: "a dev container for each of you" },
 ];
 
 export const FEATURES = [
   {
-    tag: "uc",
+    tag: "uz",
     title: "Every tool, one command.",
     body:
       "Machines, networks, Kubernetes, images, DNS, mail, storage, databases " +
-      "and secrets, all behind uc. Your agent doesn't have to glue five " +
+      "and secrets, all behind uz. Your agent doesn't have to glue five " +
       "vendors together; it just runs the next command.",
   },
   {
     tag: "team",
     title: "Built for a team.",
     body:
-      "You and your agents use the same uc, on the same nodes, each with keys " +
+      "You and your agents use the same uz, on the same nodes, each with keys " +
       "of your own. What one of you sets up is there for everyone else, so " +
       "nobody works it out twice.",
   },

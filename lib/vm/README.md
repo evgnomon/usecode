@@ -7,7 +7,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
   <img src="assets/logo.svg" alt="VM Logo" width="300">
 </p>
 
-# uc vm
+# uz vm
 
 A lightweight KVM/QEMU virtual machine creation tool written in Rust.
 
@@ -99,71 +99,71 @@ Replace `YOUR_PUBLIC_KEY_HERE` with your actual SSH public key from `~/.ssh/id_r
 
 Create a new VM (legacy mode):
 ```bash
-uc vm myvm
+uz vm myvm
 ```
 
 ### Commands
 
 #### Create a VM
 ```bash
-uc vm create myvm
+uz vm create myvm
 ```
 
 With custom specifications:
 ```bash
-uc vm create myvm --memory 2GiB --vcpus 4
-uc vm create myvm --machine pc-q35-9.0
-uc vm create myvm --image /path/to/custom/image.qcow2
+uz vm create myvm --memory 2GiB --vcpus 4
+uz vm create myvm --machine pc-q35-9.0
+uz vm create myvm --image /path/to/custom/image.qcow2
 ```
 
 Create but don't start:
 ```bash
-uc vm create myvm --no-start
+uz vm create myvm --no-start
 ```
 
 Don't wait for IP address:
 ```bash
-uc vm create myvm --no-wait-ip
+uz vm create myvm --no-wait-ip
 ```
 
 #### List VMs
 ```bash
-uc vm list
+uz vm list
 ```
 
 #### Show VM Information
 ```bash
-uc vm info myvm
+uz vm info myvm
 ```
 
 #### Start a VM
 ```bash
-uc vm start myvm
+uz vm start myvm
 ```
 
 #### Stop a VM
 ```bash
-uc vm stop myvm
+uz vm stop myvm
 ```
 
 Force stop (poweroff):
 ```bash
-uc vm stop myvm --force
+uz vm stop myvm --force
 ```
 
 #### Remove a VM
 ```bash
-uc vm remove myvm
+uz vm remove myvm
 ```
 
 Force remove a running VM:
 ```bash
-uc vm remove myvm --force
+uz vm remove myvm --force
 ```
 
 #### Get VM IP Address
 ```bash
-uc vm ip myvm
+uz vm ip myvm
 ```
 
 ### Global Options
@@ -175,23 +175,23 @@ uc vm ip myvm
 
 Create a web server VM:
 ```bash
-uc vm create webserver --memory 2GiB --vcpus 2
-uc vm ip webserver
+uz vm create webserver --memory 2GiB --vcpus 2
+uz vm ip webserver
 ```
 
 Create multiple VMs:
 ```bash
-uc vm create db1 --memory 4GiB --vcpus 4
-uc vm create db2 --memory 4GiB --vcpus 4
-uc vm create app1 --memory 1GiB --vcpus 2
+uz vm create db1 --memory 4GiB --vcpus 4
+uz vm create db2 --memory 4GiB --vcpus 4
+uz vm create app1 --memory 1GiB --vcpus 2
 ```
 
 Manage VMs:
 ```bash
-uc vm list
-uc vm info webserver
-uc vm stop webserver
-uc vm start webserver
+uz vm list
+uz vm info webserver
+uz vm stop webserver
+uz vm start webserver
 ```
 
 ## Architecture

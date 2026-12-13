@@ -3,7 +3,7 @@
 
 //! Publish ./dist/*.deb to the apt repository: sync it from `shadow`, add the
 //! packages with reprepro (trixie), sync it back and copy it to the archive
-//! with `uc fs cp`. Stops at the first failing step (set -euo pipefail).
+//! with `uz fs cp`. Stops at the first failing step (set -euo pipefail).
 
 use std::env;
 use std::fs;
@@ -13,7 +13,7 @@ use std::process::{Command, exit};
 
 fn required(key: &str) -> String {
     env::var(key).unwrap_or_else(|_| {
-        eprintln!("uc-deb-publish: {key}: unbound variable");
+        eprintln!("uz-deb-publish: {key}: unbound variable");
         exit(1);
     })
 }
@@ -22,11 +22,11 @@ fn step(prog: &str, args: &[String]) {
     let rc = match Command::new(prog).args(args).status() {
         Ok(s) => s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            eprintln!("uc-deb-publish: {prog}: command not found");
+            eprintln!("uz-deb-publish: {prog}: command not found");
             127
         }
         Err(e) => {
-            eprintln!("uc-deb-publish: {prog}: {e}");
+            eprintln!("uz-deb-publish: {prog}: {e}");
             126
         }
     };
@@ -49,13 +49,13 @@ fn debs(names: impl Iterator<Item = String>) -> Vec<String> {
     v
 }
 
-const USAGE: &str = "usage: uc deb publish
+const USAGE: &str = "usage: uz deb publish
 
 Publishes ./dist/*.deb to the apt repository:
   1. rsync -avP --delete shadow:~/.cache/blueprint/apt/ to here
   2. reprepro includedeb trixie ./dist/*.deb, then export
   3. rsync it back to shadow, with --delete
-  4. uc fs cp -r its dists and pool to archive:debian/, the bucket
+  4. uz fs cp -r its dists and pool to archive:debian/, the bucket
      archive.usecode.dev serves (only the files that changed are sent)
 Stops at the first step that fails. It takes no arguments.";
 
@@ -89,12 +89,12 @@ fn main() {
     step("rsync", &s(&["-avP", "--delete", &repo, &remote]));
 
     let parts = [format!("{repo}dists"), format!("{repo}pool")];
-    let err = Command::new("uc")
+    let err = Command::new("uz")
         .args(["fs", "cp", "-r"])
         .args(&parts)
         .arg("archive:debian/")
         .exec();
-    eprintln!("uc-deb-publish: uc: {err}");
+    eprintln!("uz-deb-publish: uz: {err}");
     exit(if err.kind() == io::ErrorKind::NotFound {
         127
     } else {

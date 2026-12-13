@@ -2,9 +2,9 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
-# Gets a fresh CI runner ready for make dist: the apt build deps, uc
-# and uc-deb-build on PATH (the lib dists pack with uc deb build, which runs
-# uc-deb-build), and CPython in /usr/local for vim to link against.
+# Gets a fresh CI runner ready for make dist: the apt build deps, uz
+# and uz-deb-build on PATH (the lib dists pack with uz deb build, which runs
+# uz-deb-build), and CPython in /usr/local for vim to link against.
 # The build and release workflows both run it, so a dist that would break
 # the release breaks the build first. SKIP (as in each_lib.sh) leaves out
 # the alacritty and python deps and the CPython build.
@@ -16,10 +16,10 @@ skip=" ${SKIP:-} "
 release="${RELEASE:-0}"
 profile="${PROFILE:-$([[ "$release" == 1 ]] && echo release || echo fast)}"
 bin="$HOME/.local/bin"
-uc_bin="$PWD/target/$profile"
-export PATH="$bin:$uc_bin:$PATH"
+uz_bin="$PWD/target/$profile"
+export PATH="$bin:$uz_bin:$PATH"
 echo "$bin" >>"${GITHUB_PATH:-/dev/null}"
-echo "$uc_bin" >>"${GITHUB_PATH:-/dev/null}"
+echo "$uz_bin" >>"${GITHUB_PATH:-/dev/null}"
 
 # The arm runner may come without Rust; rust-toolchain.toml picks the
 # toolchain and targets once rustup is there.
@@ -37,7 +37,7 @@ sudo apt-get install -y --no-install-recommends musl-tools jq \
     libx11-dev libxt-dev libsm-dev libice-dev libselinux1-dev \
     libvirt-dev libisoburn-dev libisofs-dev libburn-dev
 
-make -s -C lib/uc build
+make -s -C lib/uz build
 make -s -C lib/mkdeb link
 
 [[ "$skip" == *" python "* ]] && exit 0

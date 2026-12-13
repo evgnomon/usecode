@@ -2,6 +2,6 @@
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
 NAME := terminal
-BIN := uc-terminal-tm
+BIN := uz-terminal-tm
 
 include ../rust.mk

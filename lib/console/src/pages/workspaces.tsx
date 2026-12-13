@@ -1,13 +1,13 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-// Your workspaces (`uc ws`) and your shells in them, in one place, under the
+// Your workspaces (`uz ws`) and your shells in them, in one place, under the
 // site's top bar (with the site's menu behind its burger): a bar on the left
 // to switch between shells, open another in any workspace or close one, and
 // the terminal in front filling the rest.
 // Each shell is a restty
 // (https://github.com/wiedymi/restty), libghostty-vt in WebAssembly drawn
-// with WebGPU or WebGL2, as `uc agent serve` has it, kept running while
+// with WebGPU or WebGL2, as `uz agent serve` has it, kept running while
 // another is in front. The API hands out a ticket for each shell and relays
 // it to the usecode daemon on the workspace's cluster (lib/api's relay.rs).
 // The address names the open shells, so a reload opens them again.
@@ -575,7 +575,7 @@ function Picker({
       {list === null && !error ? <p className="px-2 py-1.5 text-[#a89984]">Loading your workspaces…</p> : null}
       {list !== null && list.length === 0 ? (
         <p className="px-2 py-1.5 text-[#a89984]">
-          No workspaces yet: <code className="font-mono text-[#ebdbb2]">uc ws up</code> makes one.
+          No workspaces yet: <code className="font-mono text-[#ebdbb2]">uz ws up</code> makes one.
         </p>
       ) : null}
       {list?.map((w) => {
@@ -613,14 +613,14 @@ function Empty() {
       </p>
       <ol className="list-decimal space-y-2 pl-5 text-[#a89984]">
         <li>
-          Make a workspace, if you haven't yet: <code className="font-mono text-[#ebdbb2]">uc ws up</code>
+          Make a workspace, if you haven't yet: <code className="font-mono text-[#ebdbb2]">uz ws up</code>
         </li>
         <li>
           Have the controllers call home, as on the{" "}
           <a href="/hosts" className="text-[#83a598] hover:underline">
             hosts page
           </a>
-          : <code className="font-mono text-[#ebdbb2]">uc daemon register --all</code>
+          : <code className="font-mono text-[#ebdbb2]">uz daemon register --all</code>
         </li>
         <li>They report their workspaces within a minute.</li>
       </ol>

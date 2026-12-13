@@ -192,7 +192,7 @@ deliberate operation rather than a side effect of booting.
   resolution always reads the table.
 - `lib/api/src/migrate.rs` — migrates *every* instance to head on startup
   (then `main.rs` seeds the shard ranges), or on its own with
-  `uc-agent-api migrate`. Instances boot concurrently, so each upgrade, and
+  `uz-agent-api migrate`. Instances boot concurrently, so each upgrade, and
   the seeding, runs under a PostgreSQL advisory lock; the losers find the
   work already done. Each migration is its own transaction, recorded with
   its checksum in the `migrations` ledger, and an older build starts on a

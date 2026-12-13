@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `uc terminal`: windows, tabs and splits in the terminal, the way a browser has
+//! `uz terminal`: windows, tabs and splits in the terminal, the way a browser has
 //! them, kept by tmux underneath.
 //!
 //! A window here is a tmux session, a tab is a tmux window and a split is a
@@ -14,15 +14,15 @@ use std::process::{Command, ExitCode};
 
 #[derive(Parser)]
 #[command(
-    name = "uc terminal",
-    bin_name = "uc terminal",
+    name = "uz terminal",
+    bin_name = "uz terminal",
     about = "Windows, tabs and splits in the terminal, like a browser has them",
     after_help = "Examples:\n  \
-        uc terminal window new work\n  \
-        uc terminal window open work\n  \
-        uc terminal tab new logs --in work\n  \
-        uc terminal tab move logs --to play\n  \
-        uc terminal split right"
+        uz terminal window new work\n  \
+        uz terminal window open work\n  \
+        uz terminal tab new logs --in work\n  \
+        uz terminal tab move logs --to play\n  \
+        uz terminal split right"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -129,7 +129,7 @@ enum SplitCmd {
     List,
     /// Close a split
     Close {
-        /// The split's number, from `uc terminal split list` (the current one when left out)
+        /// The split's number, from `uz terminal split list` (the current one when left out)
         number: Option<u32>,
     },
 }
@@ -139,7 +139,7 @@ fn main() -> ExitCode {
     match run(cli.command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) => {
-            eprintln!("uc terminal: {msg}");
+            eprintln!("uz terminal: {msg}");
             ExitCode::FAILURE
         }
     }
@@ -163,7 +163,7 @@ fn window(cmd: WindowCmd) -> Result<(), String> {
             ]) {
                 Ok(out) => out,
                 Err(msg) if msg == NOTHING_OPEN => {
-                    println!("No windows yet. Make one with: uc terminal window new <name>");
+                    println!("No windows yet. Make one with: uz terminal window new <name>");
                     return Ok(());
                 }
                 Err(msg) => return Err(msg),
@@ -192,7 +192,7 @@ fn window(cmd: WindowCmd) -> Result<(), String> {
             }
             let made = tmux(&args)?;
             println!(
-                "Made window {}. Open it with: uc terminal window open {}",
+                "Made window {}. Open it with: uz terminal window open {}",
                 made.trim(),
                 made.trim()
             );

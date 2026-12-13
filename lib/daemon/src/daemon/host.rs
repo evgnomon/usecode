@@ -72,7 +72,7 @@ pub fn put(path: &str, contents: &[u8], mode: u32) -> Result<bool> {
         return Ok(false);
     }
 
-    let tmp = format!("{path}.uc-tmp");
+    let tmp = format!("{path}.uz-tmp");
     let write = || -> std::io::Result<()> {
         let _ = fs::remove_file(&tmp);
         let mut f = fs::OpenOptions::new()

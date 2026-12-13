@@ -1,0 +1,209 @@
+# License-Identifier: HGL
+# Copyright (C) The Usecode Authors (see AUTHORS)
+
+[package]
+name = "uz"
+version = "0.1.0"
+edition.workspace = true
+description = "usecode command line tool, its OpenSSL-compatible file encryption subcommands, the parallel machine configurator and the container registry push/pull, the secret stores, the mail server's DNS, domains and accounts, the name servers' zones, the dev workspaces on a cluster and the command groups over the usecode tools"
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "uz"
+path = "src/lib.rs"
+
+[[bin]]
+name = "uz"
+path = "src/bin/uz.rs"
+
+[[bin]]
+name = "uz-secret-encrypt"
+path = "src/bin/uz-secret-encrypt.rs"
+
+[[bin]]
+name = "uz-secret-decrypt"
+path = "src/bin/uz-secret-decrypt.rs"
+
+[[bin]]
+name = "uz-sync"
+path = "src/bin/uz-sync.rs"
+
+[[bin]]
+name = "uz-kube-sync"
+path = "src/bin/uz-kube-sync.rs"
+
+[[bin]]
+name = "uz-image-push"
+path = "src/bin/uz-image-push.rs"
+
+[[bin]]
+name = "uz-image-pull"
+path = "src/bin/uz-image-pull.rs"
+
+[[bin]]
+name = "uz-secret"
+path = "src/bin/uz-secret.rs"
+
+[[bin]]
+name = "uz-image"
+path = "src/bin/uz-image.rs"
+
+[[bin]]
+name = "uz-secret-cert"
+path = "src/bin/uz-secret-cert.rs"
+
+[[bin]]
+name = "uz-deb"
+path = "src/bin/uz-deb.rs"
+
+[[bin]]
+name = "uz-db"
+path = "src/bin/uz-db.rs"
+
+[[bin]]
+name = "uz-net"
+path = "src/bin/uz-net.rs"
+
+[[bin]]
+name = "uz-daemon"
+path = "src/bin/uz-daemon.rs"
+
+[[bin]]
+name = "uz-vm"
+path = "src/bin/uz-vm.rs"
+
+[[bin]]
+name = "uz-new"
+path = "src/bin/uz-new.rs"
+
+[[bin]]
+name = "uz-agent"
+path = "src/bin/uz-agent.rs"
+
+[[bin]]
+name = "uz-profile"
+path = "src/bin/uz-profile.rs"
+
+[[bin]]
+name = "uz-terminal"
+path = "src/bin/uz-terminal.rs"
+
+[[bin]]
+name = "uz-mail"
+path = "src/bin/uz-mail.rs"
+
+[[bin]]
+name = "uz-mail-configure"
+path = "src/bin/uz-mail-configure.rs"
+
+[[bin]]
+name = "uz-mail-settings"
+path = "src/bin/uz-mail-settings.rs"
+
+[[bin]]
+name = "uz-mail-domain"
+path = "src/bin/uz-mail-domain.rs"
+
+[[bin]]
+name = "uz-mail-account"
+path = "src/bin/uz-mail-account.rs"
+
+[[bin]]
+name = "uz-mail-pull"
+path = "src/bin/uz-mail-pull.rs"
+
+[[bin]]
+name = "uz-mail-view"
+path = "src/bin/uz-mail-view.rs"
+
+[[bin]]
+name = "uz-mail-send"
+path = "src/bin/uz-mail-send.rs"
+
+[[bin]]
+name = "uz-dns"
+path = "src/bin/uz-dns.rs"
+
+[[bin]]
+name = "uz-fs"
+path = "src/bin/uz-fs.rs"
+
+[[bin]]
+name = "uz-kube-logs"
+path = "src/bin/uz-kube-logs.rs"
+
+[[bin]]
+name = "uz-kube-usage"
+path = "src/bin/uz-kube-usage.rs"
+
+[[bin]]
+name = "uz-forward"
+path = "src/bin/uz-forward.rs"
+
+[[bin]]
+name = "uz-ci"
+path = "src/bin/uz-ci.rs"
+
+[[bin]]
+name = "uz-workspace"
+path = "src/bin/uz-workspace.rs"
+
+[[bin]]
+name = "uz-try"
+path = "src/bin/uz-try.rs"
+
+[dependencies]
+aes = "0.9"
+ansible_vault = { path = "../ansible_vault" }
+repofqn = { path = "../repofqn" }
+anyhow.workspace = true
+base64 = "0.23"
+cbc = "0.2"
+clap = { workspace = true, features = ["derive", "env"] }
+flate2 = "1"
+getrandom.workspace = true
+hmac = "0.13"
+libc.workspace = true
+md-5 = "0.11"
+minijinja.workspace = true
+minijinja-contrib = { version = "2", features = ["pycompat"] }
+roxmltree = "0.20"
+reqwest = { workspace = true, features = ["json", "query", "stream", "rustls-no-provider"] }
+rustls-graviola = "0.4"
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+rpassword.workspace = true
+# The desktop keyring over D-Bus, in Rust: zbus, and no C for the musl build.
+secret-service = { version = "6", features = ["crypto-rust"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
+serde = { workspace = true, features = ["derive"] }
+serde_yaml.workspace = true
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["fs", "io-std", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time", "io-util"] }
+zeroize = "1"
+rustyline = { version = "19.0.0", default-features = false, features = ["custom-bindings", "with-file-history"] }
+html2text = "0.17.3"
+pulseaudio = "0.3.2"
+picker = { path = "../picker" }
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+mail-parser = { version = "0.11", default-features = false }
+tokio-rustls = { version = "0.26", default-features = false }
+futures-util = "0.3.34"
+ignore.workspace = true
+regex.workspace = true
+rustls-platform-verifier = "0.7"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+mail-send = { version = "0.6", default-features = false, features = ["builder", "tls12"] }
+mime_guess = "2"
+axum = { workspace = true, default-features = false, features = ["http1", "tokio", "ws", "query"] }
+# `uz --remote` and `uz --tui`: mutual TLS on graviola, with self-signed
+# P-256 certificates made in Rust (rcgen without its C crypto, signed by p256),
+# and the TUI on ratatui and crossterm.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rcgen = { version = "0.14", default-features = false }
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "std"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
+unicode-width = "0.2"

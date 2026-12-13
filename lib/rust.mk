@@ -3,7 +3,7 @@
 
 # Shared rules for the Rust crates in the workspace (see /Cargo.toml).
 # A crate's Makefile sets NAME (its package name), BIN (its binary name,
-# uc-<group>-<command> after the uc command that runs it), optionally
+# uz-<group>-<command> after the uz command that runs it), optionally
 # EXTRA_BINS (other binaries the same package builds and installs - e.g.
 # the daemon's control-node tools), EXTRA_SOURCES, PREFIX and ALIASES
 # (other names install and link add as symlinks to BIN), and then
@@ -27,10 +27,10 @@ LINK_BINS := $(addprefix $(dir $(LINK_BIN)),$(BINS))
 ALIASES ?=
 INSTALL_ALIASES := $(addprefix $(dir $(INSTALL_BIN)),$(ALIASES))
 LINK_ALIASES := $(addprefix $(dir $(LINK_BIN)),$(ALIASES))
-# lib/uc's deb target stages every uc-* binary here for the one uc package.
+# lib/uz's deb target stages every uz-* binary here for the one uz package.
 # The old ALIASES names stay out of it.
-DEB_ROOT ?= $(ROOT_DIR)/lib/uc/pkg/debian
-DEB_BINS := $(filter uc-%,$(BINS))
+DEB_ROOT ?= $(ROOT_DIR)/lib/uz/pkg/debian
+DEB_BINS := $(filter uz-%,$(BINS))
 CARGO_ARGS ?=
 
 .PHONY: all build check install uninstall link unlink deb-stage test lint fmt clean

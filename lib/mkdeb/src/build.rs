@@ -292,12 +292,12 @@ mod tests {
     fn prepare_output_keeps_other_packages() {
         let dir = std::env::temp_dir().join(format!("mkdeb-out-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        for f in ["uc_1_amd64.deb", "uc-vim_1_amd64.deb", "notes.txt"] {
+        for f in ["uz_1_amd64.deb", "uz-vim_1_amd64.deb", "notes.txt"] {
             fs::write(dir.join(f), "").unwrap();
         }
-        prepare_output(&dir.to_string_lossy(), "uc");
-        assert!(!dir.join("uc_1_amd64.deb").exists());
-        assert!(dir.join("uc-vim_1_amd64.deb").exists());
+        prepare_output(&dir.to_string_lossy(), "uz");
+        assert!(!dir.join("uz_1_amd64.deb").exists());
+        assert!(dir.join("uz-vim_1_amd64.deb").exists());
         assert!(dir.join("notes.txt").exists());
         fs::remove_dir_all(&dir).unwrap();
     }

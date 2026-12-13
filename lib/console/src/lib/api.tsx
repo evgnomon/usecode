@@ -29,7 +29,7 @@ const ON_OUR_SIDE = "Something went wrong on our side. Please try again in a mom
 /** Where the API is: the page says, else the one `make -C lib/api run` starts. */
 export function apiUrl(): string {
   if (typeof document === "undefined") return "";
-  return document.querySelector<HTMLMetaElement>('meta[name="uc-api"]')?.content || "http://localhost:8000";
+  return document.querySelector<HTMLMetaElement>('meta[name="uz-api"]')?.content || "http://localhost:8000";
 }
 
 /** Calls the API with the session cookie; the reply's `detail` becomes an ApiError. */

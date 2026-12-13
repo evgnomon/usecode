@@ -6,7 +6,7 @@
 //! a controller - and the settings file that says so.
 //!
 //! The settings are an ordinary file on the host, [`SETTINGS_PATH`],
-//! written by `uc kube` and read by the daemon's kube module, which turns
+//! written by `uz kube` and read by the daemon's kube module, which turns
 //! them into k3s's own config file ([`K3S_CONFIG_PATH`]), installs k3s if
 //! it isn't there and keeps it running. No file means Kubernetes is off.
 //!
@@ -37,12 +37,12 @@ use crate::net::parse_cidr;
 
 /// Where the Kubernetes settings live on a host. Root-only: it holds the
 /// cluster's join token.
-pub const SETTINGS_PATH: &str = "/etc/uc/kube.toml";
+pub const SETTINGS_PATH: &str = "/etc/uz/kube.toml";
 
 /// k3s's own config file, rendered from the settings.
 pub const K3S_CONFIG_PATH: &str = "/etc/rancher/k3s/config.yaml";
 
-/// The admin kubeconfig a k3s server writes, which `uc kube connect`
+/// The admin kubeconfig a k3s server writes, which `uz kube connect`
 /// copies to your machine.
 pub const KUBECONFIG_PATH: &str = "/etc/rancher/k3s/k3s.yaml";
 
@@ -55,7 +55,7 @@ pub const API_PORT: u16 = 6443;
 
 /// The annotation a controller's daemon puts on its node: whether its API
 /// takes the internet ([`API_OPEN`]) or only the nodes and the bastion
-/// ([`API_LOCKED`]). `uc kube sync -C` reads it, since from a mesh member
+/// ([`API_LOCKED`]). `uz kube sync -C` reads it, since from a mesh member
 /// 6443 goes through the bastion and a probe proves nothing.
 pub const API_FROM_ANNOTATION: &str = "usecode.dev/api-from";
 pub const API_OPEN: &str = "open";
@@ -73,7 +73,7 @@ pub fn api_state(settings: &Settings, firewall_on: bool) -> &'static str {
 
 /// The annotation every node's daemon puts on its node: whether its SSH
 /// takes the internet ([`API_OPEN`]) or only the bastion or the sources
-/// `uc net firewall ssh-from` gave it ([`API_LOCKED`]). `uc kube sync -C`
+/// `uz net firewall ssh-from` gave it ([`API_LOCKED`]). `uz kube sync -C`
 /// reads it, since from a mesh member SSH goes through the bastion and a
 /// probe proves nothing.
 pub const SSH_FROM_ANNOTATION: &str = "usecode.dev/ssh-from";
@@ -92,7 +92,7 @@ pub fn ssh_state(firewall: Option<&crate::firewall::Settings>) -> &'static str {
 /// flannel's tunnels), which the firewall has to let in.
 pub const POD_INTERFACES: [&str; 3] = ["cni0", "flannel.1", "flannel-wg"];
 
-/// What `uc kube` asks of a host.
+/// What `uz kube` asks of a host.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// Whether the host runs a k3s server. Off by default.
@@ -125,15 +125,15 @@ pub struct Settings {
     pub peers: Vec<String>,
     /// Which of [`Settings::peers`] are controllers (empty when no other
     /// node is): they alone reach etcd. With it, the firewall lets the
-    /// nodes in by port ([`inbound_rules`]); left out (`None`, a node `uc
-    /// kube` set up before it kept the roles; `uc kube lock` fills it in),
+    /// nodes in by port ([`inbound_rules`]); left out (`None`, a node `uz
+    /// kube` set up before it kept the roles; `uz kube lock` fills it in),
     /// every peer gets in on every port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controllers: Option<Vec<String>>,
     /// Who else may reach the API on a controller, besides the other
     /// nodes ([`Settings::peers`]): addresses or CIDRs, e.g. a bastion's.
     /// Left out (`None`), the API is open to anyone; empty, only the
-    /// nodes reach it. Set with `uc kube lock` / `uc kube unlock`.
+    /// nodes reach it. Set with `uz kube lock` / `uz kube unlock`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_from: Option<Vec<String>>,
     /// The k3s version to run, e.g. `v1.31.4+k3s1`. Empty means the
@@ -149,9 +149,9 @@ pub struct Settings {
     /// when the cluster is founded.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hardened: bool,
-    /// k3s's own Traefik is off on a controller, so Envoy Gateway (`uc
+    /// k3s's own Traefik is off on a controller, so Envoy Gateway (`uz
     /// kube sync`) is the edge, on a cluster founded without hardening
-    /// (a hardened one never has Traefik). Set with `uc kube traefik off`,
+    /// (a hardened one never has Traefik). Set with `uz kube traefik off`,
     /// on every controller of the cluster.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_traefik: bool,
@@ -177,7 +177,7 @@ pub struct Settings {
 
 /// The zones a worker can be in (ADR-0001): `ingress` runs the edge
 /// proxies and nothing else, `worker` the product, `workspace` the
-/// workspaces (`uc ws`) and `ci` the CI jobs.
+/// workspaces (`uz ws`) and `ci` the CI jobs.
 pub const ZONES: [&str; 4] = [ZONE_INGRESS, ZONE_WORKER, ZONE_WORKSPACE, ZONE_CI];
 pub const ZONE_INGRESS: &str = "ingress";
 pub const ZONE_WORKER: &str = "worker";
@@ -205,11 +205,11 @@ pub fn zone_taint(zone: &str) -> Option<String> {
 /// The node label saying which zone a node is in. A kubelet can't set a
 /// `node-restriction.kubernetes.io/` label on its own node (the
 /// NodeRestriction admission plugin stops it), so a compromised node
-/// can't move itself into another zone: `uc kube` sets it as the admin.
+/// can't move itself into another zone: `uz kube` sets it as the admin.
 pub const ZONE_LABEL: &str = "node-restriction.kubernetes.io/zone";
 
 /// ServiceLB (k3s's `LoadBalancer`) runs only on nodes with this label
-/// once any node has it, so `uc kube` gives it the ingress nodes: the
+/// once any node has it, so `uz kube` gives it the ingress nodes: the
 /// edge's ports answer there and nowhere else.
 pub const ENABLE_LB_LABEL: &str = "svccontroller.k3s.cattle.io/enablelb";
 
@@ -246,7 +246,7 @@ pub const HARDENING_MANIFEST_PATH: &str =
 /// Restricted Pod Security everywhere but kube-system, where the
 /// cluster's own pods run. A namespace that needs more says so with the
 /// `pod-security.kubernetes.io/enforce` label.
-pub const PSA: &str = "# Written by the usecode daemon (uc kube --hardened).
+pub const PSA: &str = "# Written by the usecode daemon (uz kube --hardened).
 apiVersion: apiserver.config.k8s.io/v1
 kind: AdmissionConfiguration
 plugins:
@@ -269,7 +269,7 @@ plugins:
 
 /// Who did what to the cluster, without request bodies (so no Secret
 /// ever lands in the log).
-pub const AUDIT_POLICY: &str = "# Written by the usecode daemon (uc kube --hardened).
+pub const AUDIT_POLICY: &str = "# Written by the usecode daemon (uz kube --hardened).
 apiVersion: audit.k8s.io/v1
 kind: Policy
 omitStages: [RequestReceived]
@@ -301,12 +301,12 @@ has(t.key) && t.key == 'usecode.dev/zone' &&
 /// own pods: a pod tolerates a zone's taint only in a namespace labelled
 /// [`ZONE_TAINT_KEY`]`=<zone>`, and no pod outside kube-system tolerates
 /// every taint. Part of a hardened controller's manifest, and applied by
-/// `uc kube` when it puts a node in a zone, so a cluster founded without
+/// `uz kube` when it puts a node in a zone, so a cluster founded without
 /// hardening is guarded as soon as it has zones.
 pub fn zones_policy() -> String {
     let cel = ZONE_TOLERATION_CEL.replace('\n', "\n        ");
     format!(
-        "# Written by uc kube: a pod tolerates a zone's taint ({ZONE_TAINT_KEY}=<zone>)
+        "# Written by uz kube: a pod tolerates a zone's taint ({ZONE_TAINT_KEY}=<zone>)
 # only in a namespace labelled {ZONE_TAINT_KEY}=<zone>, and never every taint.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -352,7 +352,7 @@ spec:
 /// (k3s enforces them but ships none).
 pub fn hardening_manifest() -> String {
     format!(
-        "# Written by the usecode daemon (uc kube --hardened); k3s applies it.
+        "# Written by the usecode daemon (uz kube --hardened); k3s applies it.
 {}---
 {NETWORK_POLICIES}",
         zones_policy()
@@ -466,8 +466,8 @@ impl Settings {
         self.validate()?;
         let body = toml::to_string(self).ctx("encode kube settings")?;
         Ok(format!(
-            "# Written by `uc kube`; the usecode daemon reads it and runs k3s.\n\
-             # Edit with `uc kube`, not by hand.\n\n{body}"
+            "# Written by `uz kube`; the usecode daemon reads it and runs k3s.\n\
+             # Edit with `uz kube`, not by hand.\n\n{body}"
         ))
     }
 
@@ -607,7 +607,7 @@ pub fn k3s_config(settings: &Settings, cfg: &Config) -> Result<String> {
         // ENABLE_LB_LABEL.
         set("disable", list(&["traefik"]));
     }
-    // Tainted from the start, before `uc kube` labels the node, so nothing
+    // Tainted from the start, before `uz kube` labels the node, so nothing
     // else lands on it in between.
     let zone_taint = zone_taint(&settings.zone);
     if let Some(taint) = &zone_taint {
@@ -620,7 +620,7 @@ pub fn k3s_config(settings: &Settings, cfg: &Config) -> Result<String> {
     let body = serde_yaml::to_string(&map).ctx("encode k3s config")?;
     Ok(format!(
         "# Written by the usecode daemon from {SETTINGS_PATH}; change it with\n\
-         # `uc kube`, not by hand.\n{body}"
+         # `uz kube`, not by hand.\n{body}"
     ))
 }
 
@@ -803,7 +803,7 @@ mod tests {
     fn mesh() -> Config {
         Config {
             interface: Interface {
-                name: "wg-uc".into(),
+                name: "wg-uz".into(),
                 address: "10.10.0.2/24".into(),
                 listen_port: 51820,
                 mtu: 0,
@@ -827,7 +827,7 @@ mod tests {
         };
         let yaml = k3s_config(&settings, &mesh()).unwrap();
         assert!(yaml.contains("node-ip: 10.10.0.2"), "{yaml}");
-        assert!(yaml.contains("flannel-iface: wg-uc"), "{yaml}");
+        assert!(yaml.contains("flannel-iface: wg-uz"), "{yaml}");
         assert!(yaml.contains("- 10.10.0.2"), "{yaml}");
         assert!(yaml.contains("- edge.example.com"), "{yaml}");
         assert!(!yaml.contains("cluster-init"), "{yaml}");

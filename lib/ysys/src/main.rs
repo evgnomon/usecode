@@ -23,7 +23,7 @@ pub fn die(msg: impl std::fmt::Display) -> ! {
 /// Connection settings come from the nearest .pg.json (searched from the
 /// current directory upwards).
 #[derive(Parser)]
-#[command(name = "uc-db-resources-yaml")]
+#[command(name = "uz-db-resources-yaml")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

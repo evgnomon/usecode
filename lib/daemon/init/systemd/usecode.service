@@ -16,7 +16,7 @@ Wants=network-online.target
 Type=simple
 ExecStart=/usr/local/bin/usecoded run
 # SIGHUP makes every module converge again, e.g. after
-# `uc net mesh apply` delivered a new config.
+# `uz net mesh apply` delivered a new config.
 ExecReload=/bin/kill -HUP $MAINPID
 # Home of the control socket, /run/usecode/usecoded.sock, which does the
 # same and answers with how each module did (`usecoded reload`).

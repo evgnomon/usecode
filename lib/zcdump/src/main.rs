@@ -3,7 +3,7 @@
 
 //! Fetch the zygote CA certificate (into ./ca_cert.pem) and the user_1/user_2
 //! function certificates from controller.zygote, bundle each user's cert and
-//! key into PKCS#12 with `uc secret cert p12`, then delete the plaintext key.
+//! key into PKCS#12 with `uz secret cert p12`, then delete the plaintext key.
 
 use std::env;
 use std::fs::{self, File};
@@ -16,7 +16,7 @@ fn code(r: std::io::Result<std::process::ExitStatus>, prog: &str) -> i32 {
     match r {
         Ok(s) => s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)),
         Err(e) => {
-            eprintln!("uc-secret-cert-p12-fetch: {prog}: {e}");
+            eprintln!("uz-secret-cert-p12-fetch: {prog}: {e}");
             if e.kind() == std::io::ErrorKind::NotFound {
                 127
             } else {
@@ -31,7 +31,7 @@ fn fetch(remote: &str, local: &str) -> i32 {
     let out = match File::create(local) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("uc-secret-cert-p12-fetch: {local}: {e}");
+            eprintln!("uz-secret-cert-p12-fetch: {local}: {e}");
             return 1;
         }
     };
@@ -42,12 +42,12 @@ fn fetch(remote: &str, local: &str) -> i32 {
     code(r, "ssh")
 }
 
-const USAGE: &str = "usage: uc secret cert p12 fetch
+const USAGE: &str = "usage: uz secret cert p12 fetch
 
 Fetches the zygote CA certificate into ./ca_cert.pem and the user_1 and
 user_2 function certificates and keys from controller.zygote (over ssh,
 with sudo there) into ~/.config/zygote/certs/functions/, bundles each as
-PKCS#12 with `uc secret cert p12 KEYNAME`, then deletes the plaintext key.
+PKCS#12 with `uz secret cert p12 KEYNAME`, then deletes the plaintext key.
 It takes no arguments.";
 
 fn main() {
@@ -78,8 +78,8 @@ fn main() {
         );
         fetch(&format!("{remote}/{user}_key.pem"), &key);
         code(
-            Command::new("uc-secret-cert-p12-bundle").arg(&user).status(),
-            "uc-secret-cert-p12-bundle",
+            Command::new("uz-secret-cert-p12-bundle").arg(&user).status(),
+            "uz-secret-cert-p12-bundle",
         );
         rc = match fs::remove_file(&key) {
             Ok(()) => 0,

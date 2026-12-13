@@ -1,12 +1,12 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `uc daemon install`: puts the usecode daemon on hosts from the
+//! `uz daemon install`: puts the usecode daemon on hosts from the
 //! control node.
 //!
 //! It only puts the daemon on the host - no mesh, no keys, no vault. For
 //! each host it gets usecoded for the host's architecture - downloaded
-//! from the GitHub release of this uc, or built when run inside a usecode
+//! from the GitHub release of this uz, or built when run inside a usecode
 //! checkout - copies it over and runs `usecoded setup` there, which installs the binary and
 //! the systemd unit (see [`crate::setup`]). Whatever the mesh needs is
 //! the daemon's own business once it runs.
@@ -29,22 +29,22 @@ use crate::error::{Context, Result};
 use crate::inventory::{self, Host, Inventory, NewHost};
 use crate::remote::Target;
 
-const USAGE: &str = "usage: uc daemon install NAME [[USER@]SSH_HOST]
-       uc daemon install --all
+const USAGE: &str = "usage: uz daemon install NAME [[USER@]SSH_HOST]
+       uz daemon install --all
 
 Install the usecode daemon (binary and systemd service) on a host with
 systemd. That is all it does: the daemon starts with the mesh off, and
-sets the mesh up itself once `uc net mesh add NAME` and
-`uc net mesh apply` have given it a config.
+sets the mesh up itself once `uz net mesh add NAME` and
+`uz net mesh apply` have given it a config.
 
   NAME      the host's name (and its name in the inventory)
   SSH_HOST  where it is reached over ssh; USER defaults to root. Leave
             it out when NAME is already an ssh alias (e.g. one written
-            by uc vm / uc-agent-mcp)
+            by uz vm / uz-agent-mcp)
   --all     reinstall every host in the inventory, e.g. to roll out a
             new version of the daemon
 
-usecoded comes from the GitHub release of this uc, checked against the
+usecoded comes from the GitHub release of this uz, checked against the
 release's SHA256SUMS. Run from inside a usecode checkout, it is built
 from the checkout instead. Running it again for a host that is already
 installed reinstalls it.";
@@ -83,7 +83,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let host = inv.host(name).expect("selected from the inventory");
         install(&inv.root, &mut builds, host).with_ctx(|| format!("install {name}"))?;
         if !host.mesh_enabled {
-            println!("{name} has the daemon, with the mesh off. To add it: uc net mesh add {name}");
+            println!("{name} has the daemon, with the mesh off. To add it: uz net mesh add {name}");
         }
     }
     Ok(())
@@ -161,7 +161,7 @@ impl Builds {
             bail!("no usecoded for a {arch} host (x86_64 and aarch64 are supported)");
         }
         let home = std::env::var_os("HOME").ok_or_else(|| err!("HOME is not set"))?;
-        let cache = Path::new(&home).join(".cache/uc-daemon");
+        let cache = Path::new(&home).join(".cache/uz-daemon");
         let path = if root.as_os_str().is_empty() {
             download(&cache.join("release"), arch)?
         } else {
@@ -183,7 +183,7 @@ fn build(root: &Path, cache: &Path, arch: &str) -> Result<PathBuf> {
             "--release",
             "--quiet",
             "-p",
-            "uc-daemon",
+            "uz-daemon",
             "--bin",
             "usecoded",
         ])
@@ -202,7 +202,7 @@ fn build(root: &Path, cache: &Path, arch: &str) -> Result<PathBuf> {
     Ok(cache.join(&triple).join("release/usecoded"))
 }
 
-/// The release this uc came from, set by make (see /Makefile); without
+/// The release this uz came from, set by make (see /Makefile); without
 /// one, the latest release.
 const RELEASE: Option<&str> = option_env!("VERSION");
 

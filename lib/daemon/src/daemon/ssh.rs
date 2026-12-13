@@ -32,7 +32,7 @@ use crate::error::{Context, Result};
 pub const DROP_IN: &str = "/etc/ssh/sshd_config.d/10-usecode.conf";
 
 /// Where the settings live on a host.
-pub const SETTINGS_PATH: &str = "/etc/uc/ssh.toml";
+pub const SETTINGS_PATH: &str = "/etc/uz/ssh.toml";
 
 const SSHD: &str = "/usr/sbin/sshd";
 
@@ -40,7 +40,7 @@ const SSHD: &str = "/usr/sbin/sshd";
 pub const KEYS_ONLY: &str = "\
 # Written by the usecode daemon: SSH logins with keys only. Bots guess
 # passwords on every public SSH port. Set password_login = true in
-# /etc/uc/ssh.toml to leave passwords to sshd's own config.
+# /etc/uz/ssh.toml to leave passwords to sshd's own config.
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password

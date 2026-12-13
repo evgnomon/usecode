@@ -5,13 +5,13 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 
 # infra
 
-What runs on top of a usecode k3s cluster (`uc kube`): cert-manager for
+What runs on top of a usecode k3s cluster (`uz kube`): cert-manager for
 Let's Encrypt certificates, a small nginx site on your domain so you
 can see the whole path work end to end. Traffic comes in through the
-edge, Envoy Gateway (`uc kube sync -t envoy_gateway`): its controller sits
+edge, Envoy Gateway (`uz kube sync -t envoy_gateway`): its controller sits
 on the controllers, and the Envoys that face the internet hold no
 Kubernetes credentials at all. Your private container registry is one
-more step on top: `uc kube sync -t registry` (below).
+more step on top: `uz kube sync -t registry` (below).
 
 ```
 k8s/cert-manager/   chart values (the ClusterIssuer is the edge role's)
@@ -20,7 +20,7 @@ dns.sh              points a name's A records at the nodes the edge answers on
 bootstrap.sh        installs everything and updates DNS
 ```
 
-Tools: `uc`, `kubectl`, `helm`, `cf` (Cloudflare CLI, mise `npm:cf`), `dig`.
+Tools: `uz`, `kubectl`, `helm`, `cf` (Cloudflare CLI, mise `npm:cf`), `dig`.
 Your settings live in `~/.bashrc.d/infra.sh`, credentials in
 `~/.bashrc.d/cloudflare.sh`:
 
@@ -39,7 +39,7 @@ source ~/.bashrc.d/cloudflare.sh
 lib/infra/bootstrap.sh
 ```
 
-It installs the edge (`uc kube sync -t envoy_gateway`) and cert-manager,
+It installs the edge (`uz kube sync -t envoy_gateway`) and cert-manager,
 points `$INFRA_DOMAIN` at the public IPv4 addresses of the nodes the edge
 answers on, installs nginx, waits until public DNS agrees, and only then
 adds the ClusterIssuer on a new cluster. Until the issuer exists
@@ -51,7 +51,7 @@ Running it again changes nothing. Added or replaced a node? Just
 
 ## The edge
 
-`uc kube sync -t envoy_gateway` runs Envoy Gateway's controller on the
+`uz kube sync -t envoy_gateway` runs Envoy Gateway's controller on the
 controllers and one Envoy on each ingress node (each worker, on a cluster
 without zones). Every role gets its own Gateway for 443 on the one
 `usecode` GatewayClass, so they all share one fleet of Envoys and one
@@ -62,27 +62,27 @@ On a cluster that still runs k3s's Traefik, Envoy waits behind it, since
 Traefik's ServiceLB pods hold 80 and 443. The roles keep their Ingresses
 for Traefik next to their Gateways until it's gone, so moving over is:
 
-1. `uc kube sync`: Envoy Gateway, and every role's Gateway and routes.
+1. `uz kube sync`: Envoy Gateway, and every role's Gateway and routes.
    Run `k8s/cert-manager/install.sh` too, for its Gateway API support.
-2. `uc kube traefik off cp-1 cp-2 cp-3` (every controller): it turns
+2. `uz kube traefik off cp-1 cp-2 cp-3` (every controller): it turns
    Traefik off one controller at a time, so etcd keeps its quorum, and
    waits for k3s to remove it. Envoy's ServiceLB pods take the ports,
    after a short outage. The hosts' daemons need to know the setting:
-   `uc daemon install` them first if they're older than this.
-3. `uc kube sync` again: the roles delete what they left for Traefik, the
+   `uz daemon install` them first if they're older than this.
+3. `uz kube sync` again: the roles delete what they left for Traefik, the
    issuer answers through the edge, mail and DNS give up their own
    `LoadBalancer`s for TCP and UDP listeners on the edge, and every
    backend's namespace only takes connections from the Envoys.
-4. `uc mail configure` right away: Stalwart takes the Envoys' PROXY
+4. `uz mail configure` right away: Stalwart takes the Envoys' PROXY
    protocol (mail through the edge fails until it does), and the mail
    name points at the edge. `mail/verify` tells when it's still to do.
 5. `lib/infra/dns.sh` for each name, then check every host.
 
-## Settings for `uc kube sync`
+## Settings for `uz kube sync`
 
 Everything below is switched on from your user config
 (`~/src/github.com/<you>/config/config.yaml`, also at `~/.config/usecode`),
-so a plain `uc kube sync` keeps the whole cluster in shape. Settings
+so a plain `uz kube sync` keeps the whole cluster in shape. Settings
 for one cluster go under `kube.<context>`; settings at the top level count
 for every cluster:
 
@@ -113,7 +113,7 @@ kube:
 
 ```bash
 source ~/.bashrc.d/cloudflare.sh
-uc kube sync -t registry
+uz kube sync -t registry
 ```
 
 `registry_dns_target` makes the name a CNAME to your domain, so it follows
@@ -158,7 +158,7 @@ kube:
 
 ```bash
 source ~/.bashrc.d/cloudflare.sh
-uc kube sync -t rustfs
+uz kube sync -t rustfs
 ```
 
 The S3 API is at `https://s3.example.com` (path-style), and inside the
@@ -170,25 +170,25 @@ kubectl -n rustfs get secret rustfs-root -o jsonpath='{.data.access-key}' | base
 kubectl -n rustfs get secret rustfs-root -o jsonpath='{.data.secret-key}' | base64 -d
 ```
 
-From your machine, `uc fs cp` copies files and directories in and out,
+From your machine, `uz fs cp` copies files and directories in and out,
 the way `cp` and `scp` do: `<bucket>:` is a bucket, anything else is a local
 path. It finds the name and the keys on the cluster, so there's nothing to
 set up:
 
 ```bash
-uc fs mb backups
-uc fs cp db.tar.gz backups:2026/
-uc fs cp -r scripts backups:
-uc fs ls backups:2026/
-uc fs cp backups:2026/db.tar.gz .
-uc fs cp -r backups:scripts ~/restore/
-uc fs rm -r backups:2026/
+uz fs mb backups
+uz fs cp db.tar.gz backups:2026/
+uz fs cp -r scripts backups:
+uz fs ls backups:2026/
+uz fs cp backups:2026/db.tar.gz .
+uz fs cp -r backups:scripts ~/restore/
+uz fs rm -r backups:2026/
 ```
 
 Copying the same directory again is quick: files that are already there
 with the same content are skipped, so only what changed goes over the wire.
 
-The web console stays private; `uc forward rustfs` brings it to
+The web console stays private; `uz forward rustfs` brings it to
 http://localhost:9001/rustfs/console/. Need more room? `rustfs_size: 50Gi` grows the
 volume (it never shrinks).
 
@@ -206,7 +206,7 @@ kube:
 ```
 
 ```bash
-uc kube sync -t mail
+uz kube sync -t mail
 ```
 
 The web admin is at `https://mail.example.com/admin`. The first run makes a
@@ -218,13 +218,13 @@ kubectl -n mail get secret mail-admin -o jsonpath='{.data.password}' | base64 -d
 
 Log in and go through Stalwart's wizard: use `mail.example.com` as the
 hostname and keep the HTTP listener on 8080 (the edge talks to it). Then
-add your domain, and let `uc mail configure` do the part that decides
+add your domain, and let `uz mail configure` do the part that decides
 whether your mail is trusted:
 
 ```bash
 source ~/.bashrc.d/cloudflare.sh
-uc mail configure -C     # see what it would change
-uc mail configure
+uz mail configure -C     # see what it would change
+uz mail configure
 ```
 
 It points `mail.example.com` at the worker Stalwart answers on, and gives
@@ -240,15 +240,15 @@ is first issued, and if Stalwart moves to another worker.
 The worker's address is the mail name's, so Stalwart moving would leave DNS
 behind. `mail_node` pins it to one worker so that never happens; without
 it, the role's check fails as soon as the mail name and the mail ports
-disagree, and `uc mail configure` puts them back together.
+disagree, and `uz mail configure` puts them back together.
 
 Ports 25, 465, 587, 993 and 995 answer on the worker Stalwart runs on, so
 it sees who's really sending. One thing only Hetzner can do: they block
 outgoing mail on new projects until you ask.
 
 Once you have an admin of your own, `mail_recovery_admin: false` drops the
-recovery login (then give `uc mail configure` yours in `UC_MAIL_USER` and
-`UC_MAIL_PASSWORD`). When cert-manager renews the certificate, run the role
+recovery login (then give `uz mail configure` yours in `UZ_MAIL_USER` and
+`UZ_MAIL_PASSWORD`). When cert-manager renews the certificate, run the role
 again so Stalwart picks it up.
 
 ## Your name servers
@@ -258,10 +258,10 @@ when you'd like your zones to live on your cluster too. You get two name
 servers that share nothing: each has its own SQLite database on its own
 10Gi Hetzner Cloud Volume, and they never run on the same node, so losing
 one leaves the other answering. They're on for every cluster, so a plain
-`uc kube sync` (or just this part of it) sets them up:
+`uz kube sync` (or just this part of it) sets them up:
 
 ```bash
-uc kube sync -t dns
+uz kube sync -t dns
 ```
 
 Rather not have them? `dns_enabled: false` at the top level of your
@@ -276,23 +276,23 @@ fsn1]` picks them), and `dns_instances: 3` adds one. There's nothing to
 open in the hosts' firewalls: like 80 and 443, port 53 is forwarded to the
 pods before the daemon's inbound chain sees it.
 
-Then look after your zones with `uc dns`, which makes every change on
+Then look after your zones with `uz dns`, which makes every change on
 every name server:
 
 ```bash
-uc dns servers                         # where they run and answer
-uc dns zone add example.com            # ns1, ns2 on the workers, with glue
-uc dns add example.com @ A 192.0.2.10
-uc dns add example.com www CNAME @
-uc dns add example.com @ MX '10 mail'
-uc dns set example.com @ TXT 'v=spf1 mx -all'
-uc dns rm example.com www CNAME
-uc dns list example.com
+uz dns servers                         # where they run and answer
+uz dns zone add example.com            # ns1, ns2 on the workers, with glue
+uz dns add example.com @ A 192.0.2.10
+uz dns add example.com www CNAME @
+uz dns add example.com @ MX '10 mail'
+uz dns set example.com @ TXT 'v=spf1 mx -all'
+uz dns rm example.com www CNAME
+uz dns list example.com
 ```
 
 `zone add` prints the name servers and glue to give your registrar. If a
-name server was down while you changed something, `uc dns list` points out
-where they disagree, and `uc dns sync --from pdns-1` catches the other one
+name server was down while you changed something, `uz dns list` points out
+where they disagree, and `uz dns sync --from pdns-1` catches the other one
 up (`-C` shows what it would do first).
 
 ## Metrics, logs and alerts
@@ -309,7 +309,7 @@ kube:
 ```
 
 ```bash
-uc kube sync -t obs
+uz kube sync -t obs
 ```
 
 You get node-exporter and kube-state-metrics, VictoriaMetrics to scrape
@@ -322,41 +322,41 @@ you one of them, never both. Want them elsewhere? `obs_metrics_location`
 and `obs_logs_location` (e.g. `fsn1`, `hel1`). Only have workers in one
 location? Set `obs_logs_location` to it and both live there.
 
-For logs, `uc kube logs` is the easy way in. It shows every container on the
+For logs, `uz kube logs` is the easy way in. It shows every container on the
 cluster in one stream, including pods that are already gone:
 
 ```bash
-uc kube logs -f                         # everything, following
-uc kube logs -p backend -f              # every backend-* pod
-uc kube logs -n shop -e --since 24h     # a namespace's errors of the last day
-uc kube logs pods -e --since 24h        # which pods had errors, and how many
-uc kube logs timeout -healthz           # words, or any LogsQL filter
+uz kube logs -f                         # everything, following
+uz kube logs -p backend -f              # every backend-* pod
+uz kube logs -n shop -e --since 24h     # a namespace's errors of the last day
+uz kube logs pods -e --since 24h        # which pods had errors, and how many
+uz kube logs timeout -healthz           # words, or any LogsQL filter
 ```
 
-How busy is the cluster? `uc kube usage` shows CPU, memory, disk and
+How busy is the cluster? `uz kube usage` shows CPU, memory, disk and
 network per node, per namespace and for the busiest pods, next to what
 they request. With `-w` the network shows up as bytes a second:
 
 ```bash
-uc kube usage                           # the whole cluster
-uc kube usage -n shop -t 20             # one namespace, the top 20 pods
-uc kube usage -w                        # keep watching
+uz kube usage                           # the whole cluster
+uz kube usage -n shop -t 20             # one namespace, the top 20 pods
+uz kube usage -w                        # keep watching
 ```
 
-To look around in a browser, `uc forward obs` puts vmui (metrics and your
+To look around in a browser, `uz forward obs` puts vmui (metrics and your
 dashboards), the logs UI and vmalert on localhost until you press Ctrl-C:
 
 ```bash
-uc forward obs      # http://localhost:8428/vmui/, :9428/select/vmui/, :8880/
-uc forward          # what else there is to forward, by namespace
+uz forward obs      # http://localhost:8428/vmui/, :9428/select/vmui/, :8880/
+uz forward          # what else there is to forward, by namespace
 ```
 
-It works for any namespace, your own apps too (`uc forward shop`), and picks
+It works for any namespace, your own apps too (`uz forward shop`), and picks
 the same local ports every time, so bookmarks keep working.
 
 With RustFS on the cluster, vmui's Dashboards tab shows dashboards you keep
 in code: drop `.json` files in `~/.config/usecode/kube/<context>/dashboards`
-(or wherever `obs_dashboards_dir` says) and run `uc kube sync -t obs`.
+(or wherever `obs_dashboards_dir` says) and run `uz kube sync -t obs`.
 A `cluster.json` with nodes, workloads and volumes comes built in. Each file
 is checked before it's uploaded, and shows up within a minute. The format is
 [vmui's own](https://github.com/VictoriaMetrics/VictoriaMetrics/tree/master/app/vmui/packages/vmui/public/dashboards):
@@ -391,22 +391,22 @@ agent that needs a place to run.
 
 ```bash
 make -C lib/base push        # once, to your registry; again for a newer image
-uc ws up                     # a workspace called dev, as you, with your ~/.ssh/*.pub
-uc ws ssh                    # a shell in it
-uc ws ssh -- -L 3000:localhost:3000   # with a port brought home
-uc ws settings               # ssh config and VS Code, step by step
-uc ws ls
-uc ws stop                   # frees the cluster; /home stays
-uc ws down dev --purge       # gone, home and all
+uz ws up                     # a workspace called dev, as you, with your ~/.ssh/*.pub
+uz ws ssh                    # a shell in it
+uz ws ssh -- -L 3000:localhost:3000   # with a port brought home
+uz ws settings               # ssh config and VS Code, step by step
+uz ws ls
+uz ws stop                   # frees the cluster; /home stays
+uz ws down dev --purge       # gone, home and all
 ```
 
-`uc ws` is short for `uc workspace`. There's nothing to open on the
+`uz ws` is short for `uz workspace`. There's nothing to open on the
 firewall: ssh goes through `kubectl port-forward`, so anyone who can reach
 the cluster with kubectl reaches their workspace that way. Add the entry
-`uc ws settings` prints to `~/.ssh/config` and VS Code's Remote - SSH
+`uz ws settings` prints to `~/.ssh/config` and VS Code's Remote - SSH
 connects to it like to any other machine.
 
-Make it bigger with `uc ws up --cpu 4 --memory 8Gi --size 50Gi` (the size
+Make it bigger with `uz ws up --cpu 4 --memory 8Gi --size 50Gi` (the size
 only counts when the volume is made). `workspace_size`,
 `workspace_storage_class` and `workspace_image` under `kube.<context>` set
 the defaults.

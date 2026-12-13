@@ -3,9 +3,9 @@
 
 //! The WireGuard mesh, as a daemon module.
 //!
-//! Its precondition is a config with the mesh on, in /etc/uc/config.toml,
+//! Its precondition is a config with the mesh on, in /etc/uz/config.toml,
 //! and this host's private key next to it - both delivered by
-//! `uc net mesh apply` (see [`accept`]). Until they are there the module
+//! `uz net mesh apply` (see [`accept`]). Until they are there the module
 //! has nothing to do. Once they are, it installs the packages the config
 //! needs, persists IP forwarding if it forwards ports, and brings the
 //! tunnel and the forwards up. It converges again whenever either file
@@ -28,7 +28,7 @@ use crate::firewall as fw;
 use crate::keys;
 
 /// Where IPv4 forwarding is persisted for a host that forwards ports.
-const SYSCTL_PATH: &str = "/etc/sysctl.d/99-uc-daemon.conf";
+const SYSCTL_PATH: &str = "/etc/sysctl.d/99-uz-daemon.conf";
 
 #[derive(Default)]
 pub struct Mesh {
@@ -129,7 +129,7 @@ pub struct Delivery {
 }
 
 impl Delivery {
-    /// The config carried here, checked the way `uc net mesh validate`
+    /// The config carried here, checked the way `uz net mesh validate`
     /// would check it on disk.
     pub fn parsed_config(&self) -> Result<Config> {
         let cfg: Config = toml::from_str(&self.config).ctx("parse the delivered config")?;
@@ -147,7 +147,7 @@ pub fn accept(d: &Delivery) -> Result<bool> {
     // Checked first, so a bad delivery never replaces a working config.
     d.parsed_config()?;
 
-    host::ensure_dir("/etc/uc", 0o750)?;
+    host::ensure_dir("/etc/uz", 0o750)?;
     host::ensure_dir(keys::DIR, 0o700)?;
     let mut changed = false;
     let private_key = format!("{}\n", d.private_key.trim());

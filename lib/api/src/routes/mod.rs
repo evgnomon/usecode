@@ -76,7 +76,7 @@ fn allowed_origins(settings: &Settings) -> Vec<String> {
 /// A browser posting from a page the API doesn't know is turned away, so
 /// another site can't act with someone's cookies (CSRF): an unsafe request
 /// with an `Origin` has to come from an allowed origin or the API's own
-/// host. Requests without one (`uc`, scripts, Stripe) don't carry a
+/// host. Requests without one (`uz`, scripts, Stripe) don't carry a
 /// browser's cookies.
 async fn same_site_only(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
     let safe = matches!(

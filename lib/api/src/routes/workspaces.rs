@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! /workspaces: the workspaces (`uc ws`) of your clusters, and a shell in
+//! /workspaces: the workspaces (`uz ws`) of your clusters, and a shell in
 //! one from the browser.
 //!
 //! The usecode daemon on a Kubernetes controller reports its cluster's
@@ -58,7 +58,7 @@ const BACKLOG: usize = 1024;
 const FIRST_SIZE: Duration = Duration::from_secs(3);
 
 /// Set on a shell one instance hands to another, so it is handed on once.
-const RELAYED: &str = "x-uc-relayed";
+const RELAYED: &str = "x-uz-relayed";
 
 pub fn router() -> Router<Arc<App>> {
     Router::new()
@@ -68,7 +68,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/hosts/connect", get(connect))
 }
 
-/// A workspace name `uc ws` takes: a DNS label once `ws-` is in front.
+/// A workspace name `uz ws` takes: a DNS label once `ws-` is in front.
 fn valid_name(name: &str) -> bool {
     (1..=60).contains(&name.len())
         && name
@@ -79,7 +79,7 @@ fn valid_name(name: &str) -> bool {
 }
 
 /// What a host reported, cleaned up as it is kept: sane fields, sorted by
-/// name, the ones with a name `uc ws` couldn't have made left out.
+/// name, the ones with a name `uz ws` couldn't have made left out.
 pub fn reported(list: Vec<WorkspaceIn>) -> AppResult<Value> {
     let mut kept: Vec<WorkspaceIn> = list
         .into_iter()
@@ -183,7 +183,7 @@ async fn ticket(
     if workspace.state == "stopped" {
         return Err(AppError::new(
             StatusCode::CONFLICT,
-            format!("{name} is stopped; `uc ws start {name}` starts it."),
+            format!("{name} is stopped; `uz ws start {name}` starts it."),
         ));
     }
     if !online(&host, Utc::now()) || host.relay_url.is_none() {
@@ -191,7 +191,7 @@ async fn ticket(
             StatusCode::CONFLICT,
             format!(
                 "{} isn't connected for shells just now. It connects by itself while \
-                 its usecode daemon runs and is new enough to; `uc daemon install {}` \
+                 its usecode daemon runs and is new enough to; `uz daemon install {}` \
                  brings it up to date.",
                 host.name, host.name
             ),

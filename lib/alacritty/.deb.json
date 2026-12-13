@@ -1,5 +1,5 @@
 {
-  "name": "uc-alacritty",
+  "name": "uz-alacritty",
   "description": "Alacritty terminal built from source into /usr/local, with its terminfo, desktop entry, man pages and completions",
   "maintainer": "hg@evgnomon.org",
   "depends": "libc6, libgcc-s1, libfontconfig1, libfreetype6, libxkbcommon0, libegl1",

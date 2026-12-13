@@ -94,7 +94,7 @@ impl Module for Relay {
             (None, None) => {
                 if force {
                     eprintln!(
-                        "relay: off; a Kubernetes controller registered with `uc daemon register` \
+                        "relay: off; a Kubernetes controller registered with `uz daemon register` \
                          carries shells into its workspaces from the console"
                     );
                 }

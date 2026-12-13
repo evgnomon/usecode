@@ -7,16 +7,16 @@
 //! file [`crate::firewall::SETTINGS_PATH`] does not have to exist for the
 //! policy to be in force. It is read here, turned into one iptables chain
 //! ([`crate::firewall::CHAIN`]) the module owns in both IPv4 and IPv6,
-//! and reapplied whenever the file or the mesh config changes. `uc net
+//! and reapplied whenever the file or the mesh config changes. `uz net
 //! firewall` writes the file on the host and reloads the daemon, which
 //! converges this module.
 //!
 //! A host that is in the mesh keeps working: the WireGuard listen port
 //! and the tunnel interface are always allowed, next to SSH. So does a
-//! Kubernetes controller: while `uc kube` has one on the host, its API,
+//! Kubernetes controller: while `uz kube` has one on the host, its API,
 //! its pods and its fellow controllers are let in too.
 //!
-//! A host behind a bastion lets SSH in from the bastion only: `uc net
+//! A host behind a bastion lets SSH in from the bastion only: `uz net
 //! mesh apply` puts the bastion's address in the settings
 //! ([`crate::firewall::Settings::ssh_via`]) when its gateway passes SSH
 //! on to the host.
@@ -37,14 +37,14 @@
 //! whose daemon won't come back can't lock anyone out - unless the
 //! settings keep it ([`crate::firewall::Settings::keep_on_stop`], for a
 //! bastion): then the rules stay in force, as iptables state, through a
-//! crash or the restart of `uc daemon install`, and the daemon rebuilds
+//! crash or the restart of `uz daemon install`, and the daemon rebuilds
 //! them when it starts again. The mesh module keeps the tunnel up with
 //! them, so SSH over the mesh still works.
 //!
 //! On a node of a cluster with untrusted zones (workspaces, CI), the module
 //! also keeps those zones' pods off the nodes: the pod guard
 //! ([`crate::firewall::guard_pods`]), two chains in the `mangle` table
-//! from the pod ranges `uc kube` delivers. It is on whether the inbound
+//! from the pod ranges `uz kube` delivers. It is on whether the inbound
 //! policy is or not, and stays when the daemon stops: it can't lock
 //! anyone out, and a stopped daemon is no reason to let the pods in.
 //!

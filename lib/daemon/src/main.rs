@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! uc net mesh sets up a WireGuard mesh and configures DNAT rules so that
+//! uz net mesh sets up a WireGuard mesh and configures DNAT rules so that
 //! traffic to a public address lands on a port running elsewhere in the
 //! mesh. There is no client/server distinction at the command level:
 //! every host runs the same commands, and what a host actually does
@@ -14,7 +14,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use uc_daemon::{app, apply, bail, config, err, error, flags, inventory, keys, net};
+use uz_daemon::{app, apply, bail, config, err, error, flags, inventory, keys, net};
 
 use config::{Config, Descriptor, Interface, Peer, Service};
 use error::{Context, Result};
@@ -30,7 +30,7 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("uc-daemon: error: {e}");
+            eprintln!("uz-daemon: error: {e}");
             ExitCode::FAILURE
         }
     }
@@ -48,7 +48,7 @@ fn run(args: &[String]) -> Result<()> {
     };
 
     if flags::wants_help(rest) {
-        let section = flags::usage_of(&usage_text(), &format!("  uc net mesh {cmd} "));
+        let section = flags::usage_of(&usage_text(), &format!("  uz net mesh {cmd} "));
         if !section.is_empty() {
             let config = usage_text();
             let config = config.trim_end().rsplit("\n\n").next().unwrap_or_default();
@@ -89,7 +89,7 @@ fn run(args: &[String]) -> Result<()> {
         "pubkey" => pubkey(),
         "genkey" => genkey(rest),
         "version" | "-v" | "--version" => {
-            println!("uc-net-mesh {VERSION}");
+            println!("uz-net-mesh {VERSION}");
             Ok(())
         }
         "help" | "-h" | "--help" => {
@@ -109,21 +109,21 @@ fn usage() {
 
 fn usage_text() -> String {
     format!(
-        r#"uc net mesh - WireGuard mesh + DNAT port forwarding manager
+        r#"uz net mesh - WireGuard mesh + DNAT port forwarding manager
 
 Every host runs the same commands. What a host does (accept inbound
 connections, forward traffic to a peer) follows from its config, not
 from a mode you pick up front.
 
 Fleet (run on the control node, in a checkout of this repo):
-  uc net mesh add NAME [-endpoint HOST:PORT] [-ansible-host HOST]
+  uz net mesh add NAME [-endpoint HOST:PORT] [-ansible-host HOST]
                                        put a host into the mesh topology, or turn
-                                       the mesh on for one `uc daemon install` put
+                                       the mesh on for one `uz daemon install` put
                                        there: allocate the next free tunnel
                                        address, mint its keypair, record it in the
                                        Ansible inventory (private key into the
                                        vault)
-  uc net mesh apply [NAME...]          hand every member (or those named) its
+  uz net mesh apply [NAME...]          hand every member (or those named) its
                                        key and config; the usecode daemon
                                        there sets the mesh up. A host a
                                        bastion passes SSH on to (its
@@ -131,32 +131,32 @@ Fleet (run on the control node, in a checkout of this repo):
                                        the bastion only
 
 Setup (run on the host itself, for a mesh you drive by hand instead):
-  uc net mesh export  [-out FILE] [-address CIDR] [-endpoint HOST:PORT]
+  uz net mesh export  [-out FILE] [-address CIDR] [-endpoint HOST:PORT]
                                        generate this host's keypair if needed and
                                        write its descriptor - hand FILE to any host
                                        that should peer with this one
-  uc net mesh import  DESCRIPTOR_FILE add the host behind a descriptor as a peer
-  uc net mesh forward NAME PROTO PORT
-  uc net mesh forward NAME PROTO [BIND:]PORT:PEER:PEER_PORT
+  uz net mesh import  DESCRIPTOR_FILE add the host behind a descriptor as a peer
+  uz net mesh forward NAME PROTO PORT
+  uz net mesh forward NAME PROTO [BIND:]PORT:PEER:PEER_PORT
                                        declare a service: with just a PORT, "I run
                                        this here"; with :PEER:PEER_PORT, "forward
                                        PORT to that peer's PEER_PORT"
-  uc net mesh unforward NAME          remove a forward/service declaration
+  uz net mesh unforward NAME          remove a forward/service declaration
 
 Apply:
-  uc net mesh up       [-config PATH] bring up the tunnel, and DNAT rules for any
+  uz net mesh up       [-config PATH] bring up the tunnel, and DNAT rules for any
                                        forward declarations in this host's config
-  uc net mesh down     [-config PATH] tear down the tunnel and any DNAT rules
-  uc net mesh reload   [-config PATH] reapply the config to a running tunnel
-  uc net mesh status   [-config PATH] show WireGuard and DNAT state
-  uc net mesh validate [-config PATH] check the config file without applying it
+  uz net mesh down     [-config PATH] tear down the tunnel and any DNAT rules
+  uz net mesh reload   [-config PATH] reapply the config to a running tunnel
+  uz net mesh status   [-config PATH] show WireGuard and DNAT state
+  uz net mesh validate [-config PATH] check the config file without applying it
 
 Low-level:
-  uc net mesh pubkey                  print this host's WireGuard public key
-  uc net mesh genkey [-force]         (re)generate this host's WireGuard keypair
-  uc net mesh version               print the uc net mesh version
+  uz net mesh pubkey                  print this host's WireGuard public key
+  uz net mesh genkey [-force]         (re)generate this host's WireGuard keypair
+  uz net mesh version               print the uz net mesh version
 
-uc net mesh manages its own WireGuard private key; it is never read from or
+uz net mesh manages its own WireGuard private key; it is never read from or
 written to the config file. Keys live root-only under {keys_dir}.
 
 Config defaults to {config_path} and must be mode 0600, owned by root.
@@ -167,7 +167,7 @@ Config defaults to {config_path} and must be mode 0600, owned by root.
 }
 
 fn config_path(args: &[String]) -> String {
-    let mut fs = FlagSet::new("uc-net-mesh");
+    let mut fs = FlagSet::new("uz-net-mesh");
     fs.string("config", config::DEFAULT_PATH);
     let _ = fs.parse(args);
     fs.get_str("config")
@@ -181,7 +181,7 @@ fn with_config(
     must_be_root: bool,
     f: impl FnOnce(&Config) -> Result<()>,
 ) -> Result<()> {
-    let mut fs = FlagSet::new("uc-net-mesh");
+    let mut fs = FlagSet::new("uz-net-mesh");
     fs.string("config", config::DEFAULT_PATH);
     fs.parse(args)?;
 
@@ -206,7 +206,7 @@ fn require_root() -> Result<()> {
 /// "free" is a fact about every other host. So the topology lives in one
 /// place - the Ansible inventory - and add is the thing that reads all
 /// of it, allocates the lowest unused address, and records the new
-/// member. Nothing is configured on the host here; `uc net mesh apply`
+/// member. Nothing is configured on the host here; `uz net mesh apply`
 /// delivers the topology afterwards.
 fn add(args: &[String]) -> Result<()> {
     let mut fs = FlagSet::new("add");
@@ -217,7 +217,7 @@ fn add(args: &[String]) -> Result<()> {
         .string("ansible-user", "root")
         .string("vault-password-file", "");
 
-    // `uc net mesh add NAME -endpoint ...` is how anyone would write this,
+    // `uz net mesh add NAME -endpoint ...` is how anyone would write this,
     // but parsing stops at the first non-flag argument - so lift the
     // name off the front ourselves when it leads, and accept it trailing
     // the flags too.
@@ -230,7 +230,7 @@ fn add(args: &[String]) -> Result<()> {
     let name = if leading { name } else { fs.arg(0) };
     let leftover = fs.nargs();
     if (leading && leftover > 0) || (!leading && leftover != 1) {
-        bail!("usage: uc net mesh add NAME [flags]");
+        bail!("usage: uz net mesh add NAME [flags]");
     }
 
     let dir = match fs.get_str("inventory") {
@@ -267,13 +267,13 @@ fn add(args: &[String]) -> Result<()> {
         println!("  endpoint   {}", host.endpoint);
     }
     println!("\nHand every member the new topology:");
-    println!("  uc net mesh apply");
+    println!("  uz net mesh apply");
     Ok(())
 }
 
 /// Generates this host's persistent keypair if needed and writes a
 /// small, non-secret descriptor (name, public key, address, endpoint)
-/// that another host can hand to `uc net mesh import` to add this host as a
+/// that another host can hand to `uz net mesh import` to add this host as a
 /// peer. If no config exists yet, -address creates a minimal one first.
 fn export(args: &[String]) -> Result<()> {
     let mut fs = FlagSet::new("export");
@@ -282,7 +282,7 @@ fn export(args: &[String]) -> Result<()> {
         .string("name", "")
         .string("address", "")
         .string("endpoint", "")
-        .string("interface", "wg-uc")
+        .string("interface", "wg-uz")
         .int("listen-port", 51820);
     fs.parse(args)?;
 
@@ -291,7 +291,7 @@ fn export(args: &[String]) -> Result<()> {
     let path = fs.get_str("config");
     let mut cfg = Config::load(&path)?;
     if !cfg.mesh_enabled() {
-        // No config, or one from `uc daemon install` with the mesh off:
+        // No config, or one from `uz daemon install` with the mesh off:
         // this is what turns it on.
         let address = fs.get_str("address");
         if address.is_empty() {
@@ -354,7 +354,7 @@ fn this_hostname() -> Result<String> {
     Ok(name)
 }
 
-/// Reads a descriptor written by `uc net mesh export` on another host and
+/// Reads a descriptor written by `uz net mesh export` on another host and
 /// adds (or updates) it as a `[[peer]]` in this host's config.
 fn import_peer(args: &[String]) -> Result<()> {
     let mut fs = FlagSet::new("import");
@@ -364,7 +364,7 @@ fn import_peer(args: &[String]) -> Result<()> {
         .string("preshared-key", "");
     fs.parse(args)?;
     if fs.nargs() != 1 {
-        bail!("usage: uc net mesh import DESCRIPTOR_FILE");
+        bail!("usage: uz net mesh import DESCRIPTOR_FILE");
     }
     let desc_path = fs.arg(0);
 
@@ -374,7 +374,7 @@ fn import_peer(args: &[String]) -> Result<()> {
     let desc: Descriptor = toml::from_str(&body).with_ctx(|| format!("parse {desc_path}"))?;
     if desc.name.is_empty() || desc.public_key.is_empty() || desc.address.is_empty() {
         bail!(
-            "{desc_path} is not a valid uc-net-mesh descriptor (missing name/public_key/address)"
+            "{desc_path} is not a valid uz-net-mesh descriptor (missing name/public_key/address)"
         );
     }
 
@@ -403,7 +403,7 @@ fn import_peer(args: &[String]) -> Result<()> {
         "imported peer {:?} ({}) into {path}",
         desc.name, desc.address
     );
-    println!("run `sudo uc net mesh up` (or `reload` if already running) to apply");
+    println!("run `sudo uz net mesh up` (or `reload` if already running) to apply");
     Ok(())
 }
 
@@ -416,7 +416,7 @@ fn forward(args: &[String]) -> Result<()> {
     fs.parse(args)?;
     if fs.nargs() != 3 {
         bail!(
-            "usage: uc net mesh forward NAME PROTO PORT | uc net mesh forward NAME PROTO \
+            "usage: uz net mesh forward NAME PROTO PORT | uz net mesh forward NAME PROTO \
              [BIND:]PORT:PEER:PEER_PORT"
         );
     }
@@ -443,7 +443,7 @@ fn forward(args: &[String]) -> Result<()> {
     } else {
         println!("saved service {name:?}: local port {local_port}");
     }
-    println!("run `sudo uc net mesh up` (or `reload` if already running) to apply");
+    println!("run `sudo uz net mesh up` (or `reload` if already running) to apply");
     Ok(())
 }
 
@@ -479,7 +479,7 @@ fn build_service(cfg: &Config, name: &str, proto: &str, spec: &str) -> Result<Se
             }
 
             let peer = cfg.peer_by_name(peer_name).ok_or_else(|| {
-                err!("no peer named {peer_name:?}; run `uc net mesh import` first")
+                err!("no peer named {peer_name:?}; run `uz net mesh import` first")
             })?;
             let addr = peer_address(peer).with_ctx(|| format!("peer {peer_name:?}"))?;
 
@@ -500,7 +500,7 @@ fn build_service(cfg: &Config, name: &str, proto: &str, spec: &str) -> Result<Se
 }
 
 /// Extracts a single host address from a peer's allowed_ips, as set by
-/// `uc net mesh import` (descriptor address + "/32").
+/// `uz net mesh import` (descriptor address + "/32").
 fn peer_address(p: &Peer) -> Result<String> {
     if p.allowed_ips.len() != 1 {
         bail!(
@@ -525,7 +525,7 @@ fn unforward(args: &[String]) -> Result<()> {
     fs.string("config", config::DEFAULT_PATH);
     fs.parse(args)?;
     if fs.nargs() != 1 {
-        bail!("usage: uc net mesh unforward NAME");
+        bail!("usage: uz net mesh unforward NAME");
     }
     let name = fs.arg(0);
 
@@ -539,7 +539,7 @@ fn unforward(args: &[String]) -> Result<()> {
     cfg.save(&path)?;
 
     println!("removed service {name:?}");
-    println!("run `sudo uc net mesh up` (or `reload` if already running) to apply");
+    println!("run `sudo uz net mesh up` (or `reload` if already running) to apply");
     Ok(())
 }
 
@@ -582,7 +582,7 @@ mod tests {
     fn cfg_with_peer() -> Config {
         let mut cfg = Config {
             interface: Interface {
-                name: "wg-uc".into(),
+                name: "wg-uz".into(),
                 address: "10.10.0.2/24".into(),
                 listen_port: 51820,
                 mtu: 0,

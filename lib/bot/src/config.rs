@@ -18,7 +18,7 @@ const DEFAULT_SSH_PUBLIC_KEY: &str = "~/.ssh/id_ed25519.pub";
 
 #[derive(Debug, Clone)]
 pub struct Settings {
-    // The Caddy load balancers in front of uc-agent-api, each routing /api/*
+    // The Caddy load balancers in front of uz-agent-api, each routing /api/*
     // to the API instances behind it. Requests are spread over these
     // round-robin, and one that can't reach an endpoint is retried against
     // the next.
@@ -29,7 +29,7 @@ pub struct Settings {
     pub api_base_urls: Vec<String>,
 
     // Single-endpoint override. Set USECODE_MCP_API_BASE_URL to talk to one
-    // specific address (a remote deployment, or a bare uc-agent-api with no
+    // specific address (a remote deployment, or a bare uz-agent-api with no
     // Caddy in front) — it replaces the list above rather than adding to it,
     // so the bot then has exactly the one endpoint asked for.
     pub api_base_url: Option<String>,
@@ -49,7 +49,7 @@ pub struct Settings {
     pub compose_file: Option<String>,
 
     // Container tooling to drive the compose file with: "podman" (uses
-    // podman-compose, matching uc image push and uc image pull) or "docker"
+    // podman-compose, matching uz image push and uz image pull) or "docker"
     // (uses `docker compose`).
     pub container_cli: String,
 

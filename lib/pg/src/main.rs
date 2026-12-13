@@ -18,7 +18,7 @@ use crate::config::CFG;
 /// directory upwards); PGHOST, PGPORT, PGUSER, PGPASSWORD and PGDATABASE
 /// override them. With no subcommand, SQL piped on stdin is executed.
 #[derive(Parser)]
-#[command(name = "uc-db-pg", version = env!("USECODE_VERSION"))]
+#[command(name = "uz-db-pg", version = env!("USECODE_VERSION"))]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -158,13 +158,13 @@ enum IdxCommand {
     ///
     /// Examples:
     ///
-    ///   uc db pg idx add resources kind               # btree index on kind
+    ///   uz db pg idx add resources kind               # btree index on kind
     ///
-    ///   uc db pg idx add resources kind namespace     # composite btree index
+    ///   uz db pg idx add resources kind namespace     # composite btree index
     ///
-    ///   uc db pg idx add resources labels             # GIN index (auto-detected from jsonb)
+    ///   uz db pg idx add resources labels             # GIN index (auto-detected from jsonb)
     ///
-    ///   uc db pg idx add resources api_version kind name namespace --unique  # unique constraint
+    ///   uz db pg idx add resources api_version kind name namespace --unique  # unique constraint
     #[command(verbatim_doc_comment)]
     Add(cmd::idx::AddOpts),
     /// Drop an index by name.

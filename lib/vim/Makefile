@@ -22,9 +22,9 @@ update:
 
 stage:
 
-# The uc-vim package: what build staged under build/usr/local.
+# The uz-vim package: what build staged under build/usr/local.
 dist: build
-	@uc deb build -v "$(VIM_VERSION)" -o $(ROOT_DIR)/dist
+	@uz deb build -v "$(VIM_VERSION)" -o $(ROOT_DIR)/dist
 
 install:
 	@cp -r --remove-destination --preserve=mode $(LIB_STAGE)/. $(PREFIX)/

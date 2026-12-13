@@ -58,11 +58,11 @@ mod tests {
     use super::*;
 
     /// An HTTPS request with the provider this CPU gets, against a live
-    /// host, when UC_TLS_TEST_URL is set; skipped otherwise. Run on an
+    /// host, when UZ_TLS_TEST_URL is set; skipped otherwise. Run on an
     /// old CPU, it is the fallback's test.
     #[test]
     fn this_cpus_provider_can_talk_https() {
-        let Ok(url) = std::env::var("UC_TLS_TEST_URL") else {
+        let Ok(url) = std::env::var("UZ_TLS_TEST_URL") else {
             return;
         };
         install();

@@ -11,7 +11,7 @@ authors.workspace = true
 publish = false
 
 [[bin]]
-name = "uc-agent-api"
+name = "uz-agent-api"
 path = "src/main.rs"
 
 [dependencies]

@@ -1,0 +1,1657 @@
+// License-Identifier: HGL
+// Copyright (C) The Usecode Authors (see AUTHORS)
+
+//! `console`: usecode.dev itself, the landing page, pricing, sign up and log
+//! in (`lib/console`), and the usecode API behind it (`lib/api`), with their
+//! Postgres.
+//!
+//! The API holds everything with state: accounts, sessions, billing and
+//! nodes. It runs as the StatefulSet `api` (so each instance keeps its name,
+//! `api-0`, `api-1`, ..., which its tasks are filed under) on
+//! `https://api.<console_host>`, with its own `api` database on the same
+//! Postgres, which it makes and migrates itself. The console's pages call
+//! it straight from the browser; the console only renders pages.
+//!
+//! Postgres keeps its data on one Hetzner Cloud Volume from
+//! [`hcloud_csi`](super::hcloud_csi), in the `hcloud-volumes` class, so it
+//! can move to any Hetzner worker in the primary location and keep it.
+//! Removing the deployment leaves the volume; only deleting the claim
+//! deletes it. The console itself holds nothing and runs as several
+//! replicas on the workers.
+//!
+//! It answers on `https://<console_host>` through the edge
+//! ([`envoy_gateway`](super::envoy_gateway)), with a Let's Encrypt
+//! certificate from its `letsencrypt` ClusterIssuer. With `console_dns_target` the role
+//! keeps the name a CNAME to it on Cloudflare's API; otherwise point it at
+//! the workers yourself (`lib/infra/dns.sh <console_host>`).
+//!
+//! Variables (`-e` or the user config):
+//!
+//! * `console_host`: the name the console answers on, e.g. `usecode.dev`.
+//!   Without it the role does nothing.
+//! * `console_image`: the image `make -C lib/console push` pushed (default:
+//!   `<registry_host>/usecode-console:latest` when the cluster has
+//!   [`registry`](super::registry), else
+//!   `ghcr.io/evgnomon/usecode-console:latest`). Pin a tag to roll out a
+//!   given build; `:latest` is pulled again on every restart. An image on
+//!   `registry_host` is pulled with the registry's login, which the role
+//!   copies into console/registry.
+//! * `console_replicas`: (default: 2).
+//! * `console_api_image`: the image `make -C lib/api push` pushed (default:
+//!   `<registry_host>/usecode-api:latest`, else
+//!   `ghcr.io/evgnomon/usecode-api:latest`).
+//! * `console_api_replicas`: (default: 2).
+//! * `console_db_size`: the database volume size (default: 10Gi, Hetzner's
+//!   smallest). It can grow later, never shrink.
+//! * `console_storage_class`: (default: `hcloud-volumes`).
+//! * `console_dns_target`, `console_dns_zone`: as `forgejo_dns_target` and
+//!   `forgejo_dns_zone` in [`forgejo`](super::forgejo).
+//!
+//! Billing is on once `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` and
+//! `STRIPE_WEBHOOK_SECRET` are in the environment of a run: the role keeps
+//! them in console/console-stripe, and restarts the API when they change.
+//! Runs without them leave the secret as it is. Stripe's webhook endpoint is
+//! `https://api.<console_host>/stripe/webhook`.
+//!
+//! Sign ups and logins are finished with a code mailed from
+//! `console_smtp_user` (default `no-reply@usecode.dev`) through
+//! `console_smtp_host` (default `mail_host`, else `mail.clusterlean.net`) on
+//! `console_smtp_port` (default 465). The account's password comes from
+//! `SMTP_PASSWORD` in the environment of a run, kept like the Stripe keys,
+//! in console/console-smtp. Until it is there nobody can sign up or log in.
+//!
+//! The database password is made once, at random, and kept in
+//! console/console-db: the secret is the source of truth. So is the key the
+//! API encrypts what it stores for users with, in console/api-secret.
+//!
+//! The sites that log in with usecode.dev over OpenID Connect are the keys
+//! of console/oidc-clients, one per client, mounted into the API, which
+//! reads them on each login. This role doesn't make it: each site's role
+//! adds its own client (as [`forgejo`](super::forgejo) does with
+//! `forgejo_oidc`). The issuer is `https://api.<console_host>`.
+
+use crate::configure::ctx::Ctx;
+use crate::configure::engine::{Outcome, Plan, Task};
+use crate::configure::vars::Vars;
+use crate::kube::cluster::{CONTROL_PLANE, Cluster};
+use crate::kube::roles::envoy_gateway::{self, ISSUER, Leftovers, Site, forget_traefik};
+use crate::kube::roles::forgejo::{bytes, check_resolves, dns, volume_workers};
+use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
+use crate::kube::roles::registry::{AUTH_SECRET, NAMESPACE as REGISTRY_NAMESPACE};
+use crate::kube::{apply, get_json, kubectl, restricted_container, restricted_pod, unset, var};
+use crate::password::{self, Charset};
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub(super) const NAMESPACE: &str = "console";
+/// What the edge's WAF (Coraza, see [`envoy_gateway`](super::envoy_gateway))
+/// skips on the console's sites, before the Core Rule Set. A heartbeat's
+/// body is usecoded's own status JSON, sent with the host's token: its
+/// module names (`ssh`) and free-text details read as Unix commands to
+/// the CRS (932250), which would turn every host's heartbeat down. The
+/// URI and headers are still checked.
+pub(super) const WAF_DIRECTIVES: &[&str] = &[
+    r#"SecRule REQUEST_FILENAME "@streq /hosts/heartbeat" "id:10100,phase:1,pass,nolog,ctl:requestBodyAccess=Off""#,
+];
+const NAME: &str = "console";
+const DB: &str = "console-db";
+const DB_IMAGE: &str = "postgres:17-alpine";
+/// The image's `postgres` user (Alpine's, not Debian's 999).
+const DB_UID: u32 = 70;
+/// The console image's `node` user.
+const UID: u32 = 1000;
+/// The API's: nobody.
+const API_UID: u32 = 65534;
+const DB_USER: &str = "console";
+const CLAIM: &str = "console-db-data";
+const DB_SECRET: &str = "console-db";
+const STRIPE_SECRET: &str = "console-stripe";
+const SMTP_SECRET: &str = "console-smtp";
+/// The environment variable with the mail account's password.
+const SMTP_PASSWORD: &str = "SMTP_PASSWORD";
+/// The annotation on console-smtp and the pods that says which password they have.
+const SMTP_FINGERPRINT: &str = "usecode.dev/smtp-fingerprint";
+/// The login to `registry_host` the pods pull the console's image with.
+const PULL_SECRET: &str = "registry";
+/// The annotation on console-stripe and the pods that says which keys they have.
+const FINGERPRINT: &str = "usecode.dev/stripe-fingerprint";
+const TLS_SECRET: &str = "console-tls";
+/// The API: its StatefulSet, Service and Gateway, its database on console-db.
+const API: &str = "api";
+const API_PORT: u16 = 8000;
+const API_TLS_SECRET: &str = "api-tls";
+/// The key the API encrypts users' stored secrets with; made once.
+const API_SECRET: &str = "api-secret";
+/// The OpenID Connect clients, one key each; their roles add them.
+pub(super) const OIDC_CLIENTS: &str = "oidc-clients";
+/// Where the API finds them.
+const OIDC_CLIENTS_DIR: &str = "/etc/usecode/oidc-clients";
+const PORT: u16 = 8080;
+const DB_PORT: u16 = 5432;
+/// The environment variables that switch billing on, as the console reads them.
+const STRIPE_ENV: [&str; 3] = [
+    "STRIPE_SECRET_KEY",
+    "STRIPE_PRICE_ID",
+    "STRIPE_WEBHOOK_SECRET",
+];
+
+/// What the user decided, from the variables.
+#[derive(Debug, Clone, Default)]
+pub struct Settings {
+    pub host: Option<String>,
+    pub image: String,
+    /// `registry_host`, the cluster's own registry, when there is one.
+    pub registry: Option<String>,
+    pub replicas: u32,
+    pub api_image: String,
+    pub api_replicas: u32,
+    pub size: String,
+    pub class: String,
+    /// The CNAME target for `host`, when the role manages its record.
+    pub dns_target: Option<String>,
+    pub dns_zone: String,
+    /// The Stripe settings from this run's environment, when all are there.
+    pub stripe: Option<Vec<(String, String)>>,
+    /// Where the login codes are mailed from.
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_user: String,
+    /// `SMTP_PASSWORD` from this run's environment.
+    pub smtp_password: Option<String>,
+}
+
+impl Settings {
+    pub fn load(vars: &Vars) -> Result<Settings> {
+        let name = |v: Option<String>| {
+            v.map(|n| n.trim().trim_end_matches('.').to_lowercase())
+                .filter(|n| !n.is_empty())
+        };
+        let host = name(var(vars, "console_host")?);
+        let dns_target = name(var(vars, "console_dns_target")?);
+        if dns_target.is_some() && dns_target == host {
+            bail!("console_dns_target can't be console_host itself");
+        }
+        let dns_zone = name(var(vars, "console_dns_zone")?).unwrap_or_else(|| {
+            let host = host.as_deref().unwrap_or_default();
+            // usecode.dev is a zone of its own; www.usecode.dev is in it.
+            match host.matches('.').count() {
+                0 | 1 => host.to_string(),
+                _ => host
+                    .split_once('.')
+                    .map_or(host, |(_, zone)| zone)
+                    .to_string(),
+            }
+        });
+        let replicas = var(vars, "console_replicas")?.unwrap_or(2);
+        if replicas == 0 {
+            bail!("console_replicas has to be at least 1");
+        }
+        let api_replicas = var(vars, "console_api_replicas")?.unwrap_or(2);
+        if api_replicas == 0 {
+            bail!("console_api_replicas has to be at least 1");
+        }
+        let registry = name(var(vars, "registry_host")?);
+        let image = var(vars, "console_image")?.unwrap_or_else(|| match &registry {
+            Some(registry) => format!("{registry}/usecode-console:latest"),
+            None => "ghcr.io/evgnomon/usecode-console:latest".into(),
+        });
+        let api_image = var(vars, "console_api_image")?.unwrap_or_else(|| match &registry {
+            Some(registry) => format!("{registry}/usecode-api:latest"),
+            None => "ghcr.io/evgnomon/usecode-api:latest".into(),
+        });
+        Ok(Settings {
+            host,
+            image,
+            registry,
+            replicas,
+            api_image,
+            api_replicas,
+            size: var(vars, "console_db_size")?.unwrap_or_else(|| "10Gi".into()),
+            class: var(vars, "console_storage_class")?.unwrap_or_else(|| GENERIC_CLASS.into()),
+            dns_target,
+            dns_zone,
+            stripe: stripe_env(|k| std::env::var(k).ok()),
+            smtp_host: name(var(vars, "console_smtp_host")?)
+                .or(name(var(vars, "mail_host")?))
+                .unwrap_or_else(|| "mail.clusterlean.net".into()),
+            smtp_port: var(vars, "console_smtp_port")?.unwrap_or(465),
+            smtp_user: name(var(vars, "console_smtp_user")?)
+                .unwrap_or_else(|| "no-reply@usecode.dev".into()),
+            smtp_password: std::env::var(SMTP_PASSWORD)
+                .ok()
+                .filter(|p| !p.trim().is_empty()),
+        })
+    }
+
+    /// The cluster's registry, when an image comes from it.
+    pub fn pull_registry(&self) -> Option<&str> {
+        self.registry.as_deref().filter(|r| {
+            let ours = format!("{r}/");
+            self.image.starts_with(&ours) || self.api_image.starts_with(&ours)
+        })
+    }
+
+    /// The name the API answers on: `api.<console_host>`.
+    pub fn api_host(&self) -> String {
+        format!("api.{}", self.host.as_deref().unwrap_or_default())
+    }
+
+    /// The fingerprint of the Stripe settings, when this run has them.
+    pub fn fingerprint(&self) -> Option<String> {
+        fingerprint(self.stripe.as_ref()?)
+    }
+
+    /// The SMTP password as console/console-smtp keeps it, when this run has it.
+    pub fn smtp(&self) -> Option<Vec<(String, String)>> {
+        let password = self.smtp_password.clone()?;
+        Some(vec![(SMTP_PASSWORD.to_string(), password)])
+    }
+
+    /// The fingerprint of the SMTP password, when this run has it.
+    pub fn smtp_fingerprint(&self) -> Option<String> {
+        fingerprint(&self.smtp()?)
+    }
+
+    /// Everything the console is, as one kubectl `List`, with the database
+    /// claim at `size`. `fingerprint` and `smtp_fingerprint` are those of
+    /// console/console-stripe and console/console-smtp, so a change to them
+    /// restarts the console.
+    pub fn manifest(
+        &self,
+        size: &str,
+        fingerprint: Option<&str>,
+        smtp_fingerprint: Option<&str>,
+    ) -> Value {
+        let host = self.host.as_deref().unwrap_or_default();
+        let meta = |name: &str| json!({"name": name, "namespace": NAMESPACE});
+        let db_password = json!({"secretKeyRef": {"name": DB_SECRET, "key": "password"}});
+        let workers = |hetzner: bool| {
+            let mut exprs = vec![json!({"key": CONTROL_PLANE, "operator": "DoesNotExist"})];
+            if hetzner {
+                // Hetzner Cloud ones, which volumes reach.
+                exprs.push(json!({"key": PROVIDER_KEY, "operator": "In", "values": [PROVIDER]}));
+            }
+            json!({"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+                "nodeSelectorTerms": [{"matchExpressions": exprs}]
+            }}})
+        };
+
+        let claim = json!({
+            "apiVersion": "v1",
+            "kind": "PersistentVolumeClaim",
+            "metadata": meta(CLAIM),
+            "spec": {
+                "accessModes": ["ReadWriteOnce"],
+                "storageClassName": self.class,
+                "resources": {"requests": {"storage": size}},
+            },
+        });
+        let db = json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": DB, "namespace": NAMESPACE, "labels": {"app": DB}},
+            "spec": {
+                "replicas": 1,
+                // A Hetzner Volume is attached to one node at a time.
+                "strategy": {"type": "Recreate"},
+                "selector": {"matchLabels": {"app": DB}},
+                "template": {
+                    "metadata": {"labels": {"app": DB}},
+                    "spec": {
+                        "affinity": workers(true),
+                        // No Kubernetes API token: nothing here talks to it.
+                        "automountServiceAccountToken": false,
+                        // As postgres from the start, not root handing over to
+                        // it; the group makes a fresh volume writable for it.
+                        "securityContext": restricted_pod(DB_UID),
+                        "containers": [{
+                            "name": "postgres",
+                            "securityContext": restricted_container(),
+                            "image": DB_IMAGE,
+                            "ports": [{"containerPort": DB_PORT, "name": "postgres"}],
+                            "env": [
+                                {"name": "POSTGRES_USER", "value": DB_USER},
+                                {"name": "POSTGRES_DB", "value": DB_USER},
+                                {"name": "POSTGRES_PASSWORD", "valueFrom": db_password},
+                                // The volume's root has lost+found in it.
+                                {"name": "PGDATA", "value": "/var/lib/postgresql/data/pgdata"},
+                            ],
+                            "volumeMounts": [{"name": "data", "mountPath": "/var/lib/postgresql/data"}],
+                            "readinessProbe": {"exec": {"command": ["pg_isready", "-U", DB_USER, "-d", DB_USER]}},
+                            "resources": {
+                                "requests": {"cpu": "100m", "memory": "256Mi"},
+                                "limits": {"memory": "1Gi"},
+                            },
+                        }],
+                        "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": CLAIM}}],
+                    },
+                },
+            },
+        });
+        let db_service = json!({
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": meta(DB),
+            "spec": {
+                "selector": {"app": DB},
+                "ports": [{"name": "postgres", "port": DB_PORT, "targetPort": DB_PORT}],
+            },
+        });
+
+        let stripe_env = STRIPE_ENV.map(|key| {
+            json!({"name": key, "valueFrom": {"secretKeyRef": {
+                "name": STRIPE_SECRET, "key": key, "optional": true,
+            }}})
+        });
+        let api_host = self.api_host();
+        let mut env = vec![
+            json!({"name": "PUBLIC_URL", "value": format!("https://{host}")}),
+            json!({"name": "API_URL", "value": format!("https://{api_host}")}),
+            json!({"name": "API_INTERNAL_URL", "value": format!("http://{API}:{API_PORT}")}),
+            // The rest is for consoles from before the API, until the new
+            // one has rolled out; it no longer reads them.
+            json!({"name": "PGHOST", "value": DB}),
+            json!({"name": "PGPORT", "value": DB_PORT.to_string()}),
+            json!({"name": "PGUSER", "value": DB_USER}),
+            json!({"name": "PGDATABASE", "value": DB_USER}),
+            json!({"name": "PGPASSWORD", "valueFrom": db_password}),
+        ];
+        env.extend(stripe_env);
+        env.extend([
+            json!({"name": "SMTP_HOST", "value": self.smtp_host}),
+            json!({"name": "SMTP_PORT", "value": self.smtp_port.to_string()}),
+            json!({"name": "SMTP_USER", "value": self.smtp_user}),
+            json!({"name": SMTP_PASSWORD, "valueFrom": {"secretKeyRef": {
+                "name": SMTP_SECRET, "key": SMTP_PASSWORD, "optional": true,
+            }}}),
+        ]);
+        let mut console = json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": NAME, "namespace": NAMESPACE, "labels": {"app": NAME}},
+            "spec": {
+                "replicas": self.replicas,
+                "selector": {"matchLabels": {"app": NAME}},
+                "template": {
+                    "metadata": {
+                        "labels": {"app": NAME},
+                        "annotations": {
+                            FINGERPRINT: fingerprint.unwrap_or("none"),
+                            SMTP_FINGERPRINT: smtp_fingerprint.unwrap_or("none"),
+                        },
+                    },
+                    "spec": {
+                        "affinity": workers(false),
+                        // No Kubernetes API token: the console reaches the
+                        // hosts through the API and the daemons' relay only.
+                        "automountServiceAccountToken": false,
+                        "securityContext": restricted_pod(UID),
+                        // One per node where there are enough of them.
+                        "topologySpreadConstraints": [{
+                            "maxSkew": 1,
+                            "topologyKey": "kubernetes.io/hostname",
+                            "whenUnsatisfiable": "ScheduleAnyway",
+                            "labelSelector": {"matchLabels": {"app": NAME}},
+                        }],
+                        "containers": [{
+                            "name": NAME,
+                            "image": self.image,
+                            "imagePullPolicy": if self.image.ends_with(":latest") { "Always" } else { "IfNotPresent" },
+                            "ports": [{"containerPort": PORT, "name": "http"}],
+                            "env": env,
+                            "readinessProbe": {"httpGet": {"path": "/healthz", "port": PORT}},
+                            "livenessProbe": {
+                                "httpGet": {"path": "/healthz", "port": PORT},
+                                "initialDelaySeconds": 30,
+                                "periodSeconds": 20,
+                                "failureThreshold": 6,
+                            },
+                            "securityContext": read_only(),
+                            "resources": {
+                                "requests": {"cpu": "50m", "memory": "96Mi"},
+                                "limits": {"memory": "384Mi"},
+                            },
+                        }],
+                    },
+                },
+            },
+        });
+        let service = json!({
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": meta(NAME),
+            "spec": {
+                "selector": {"app": NAME},
+                "ports": [{"name": "http", "port": PORT, "targetPort": PORT}],
+            },
+        });
+        let mut api = self.api_manifest(fingerprint, smtp_fingerprint);
+        if self.pull_registry().is_some() {
+            console["spec"]["template"]["spec"]["imagePullSecrets"] =
+                json!([{"name": PULL_SECRET}]);
+            api["spec"]["template"]["spec"]["imagePullSecrets"] = json!([{"name": PULL_SECRET}]);
+        }
+        let api_service = json!({
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": meta(API),
+            "spec": {
+                "selector": {"app": API},
+                "ports": [{"name": "http", "port": API_PORT, "targetPort": API_PORT}],
+            },
+        });
+        let [site, api_site] = self.sites(&api_host);
+        let items = [
+            vec![claim, db, db_service, api, api_service, console, service],
+            site.objects(),
+            api_site.objects(),
+        ]
+        .concat();
+        json!({"apiVersion": "v1", "kind": "List", "items": items})
+    }
+
+    /// Where the console and the API answer on the edge; `api_host` is
+    /// [`api_host`](Self::api_host).
+    pub fn sites<'a>(&'a self, api_host: &'a str) -> [Site<'a>; 2] {
+        [
+            Site {
+                namespace: NAMESPACE,
+                name: NAME,
+                host: self.host.as_deref().unwrap_or_default(),
+                tls_secret: TLS_SECRET,
+                service: NAME,
+                port: PORT,
+            },
+            Site {
+                namespace: NAMESPACE,
+                name: API,
+                host: api_host,
+                tls_secret: API_TLS_SECRET,
+                service: API,
+                port: API_PORT,
+            },
+        ]
+    }
+
+    /// The API's StatefulSet: named instances, on the `api` database of
+    /// console-db, with the Stripe and mail settings.
+    fn api_manifest(&self, fingerprint: Option<&str>, smtp_fingerprint: Option<&str>) -> Value {
+        let host = self.host.as_deref().unwrap_or_default();
+        let secret = |name: &str, key: &str, optional: bool| json!({"secretKeyRef": {"name": name, "key": key, "optional": optional}});
+        let mut env = vec![
+            json!({"name": "DB_PASSWORD", "valueFrom": secret(DB_SECRET, "password", false)}),
+            json!({"name": "USECODE_AGENT_NODE_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}),
+            json!({"name": "USECODE_AGENT_DATABASE_URL",
+                   "value": format!("postgres://{DB_USER}:$(DB_PASSWORD)@{DB}:{DB_PORT}/{API}")}),
+            json!({"name": "USECODE_AGENT_SECRET_KEY", "valueFrom": secret(API_SECRET, "secret_key", false)}),
+            json!({"name": "USECODE_AGENT_CONSOLE_URL", "value": format!("https://{host}")}),
+            json!({"name": "USECODE_AGENT_COOKIE_DOMAIN", "value": host}),
+            json!({"name": "USECODE_AGENT_PUBLIC_URL", "value": format!("https://{}", self.api_host())}),
+            json!({"name": "USECODE_AGENT_OIDC_CLIENTS_DIR", "value": OIDC_CLIENTS_DIR}),
+            // Only the console's pages call it from a browser.
+            json!({"name": "USECODE_AGENT_CORS_ORIGINS", "value": "[]"}),
+            json!({"name": "USECODE_AGENT_DEBUG_EXPOSE_OTP", "value": "false"}),
+        ];
+        env.extend(STRIPE_ENV.map(|key| {
+            json!({"name": format!("USECODE_AGENT_{key}"), "valueFrom": secret(STRIPE_SECRET, key, true)})
+        }));
+        env.extend([
+            json!({"name": "USECODE_AGENT_SMTP_HOST", "value": self.smtp_host}),
+            json!({"name": "USECODE_AGENT_SMTP_PORT", "value": self.smtp_port.to_string()}),
+            json!({"name": "USECODE_AGENT_SMTP_USER", "value": self.smtp_user}),
+            json!({"name": "USECODE_AGENT_SMTP_PASSWORD",
+                   "valueFrom": secret(SMTP_SECRET, SMTP_PASSWORD, true)}),
+        ]);
+        let probe = json!({"httpGet": {"path": "/health", "port": API_PORT}});
+        json!({
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": {"name": API, "namespace": NAMESPACE, "labels": {"app": API}},
+            "spec": {
+                "serviceName": API,
+                "replicas": self.api_replicas,
+                "podManagementPolicy": "Parallel",
+                "selector": {"matchLabels": {"app": API}},
+                "template": {
+                    "metadata": {
+                        "labels": {"app": API},
+                        "annotations": {
+                            FINGERPRINT: fingerprint.unwrap_or("none"),
+                            SMTP_FINGERPRINT: smtp_fingerprint.unwrap_or("none"),
+                        },
+                    },
+                    "spec": {
+                        "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+                            "nodeSelectorTerms": [{"matchExpressions": [
+                                {"key": CONTROL_PLANE, "operator": "DoesNotExist"},
+                            ]}]
+                        }}},
+                        "topologySpreadConstraints": [{
+                            "maxSkew": 1,
+                            "topologyKey": "kubernetes.io/hostname",
+                            "whenUnsatisfiable": "ScheduleAnyway",
+                            "labelSelector": {"matchLabels": {"app": API}},
+                        }],
+                        "securityContext": restricted_pod(API_UID),
+                        // No Kubernetes API token: the hosts come to the API
+                        // (the daemons' outbound relay), never the other way.
+                        "automountServiceAccountToken": false,
+                        // Optional: no site logs in with usecode.dev until one adds itself.
+                        "volumes": [{"name": OIDC_CLIENTS, "secret": {"secretName": OIDC_CLIENTS, "optional": true}}],
+                        "containers": [{
+                            "name": API,
+                            "image": self.api_image,
+                            "imagePullPolicy": if self.api_image.ends_with(":latest") { "Always" } else { "IfNotPresent" },
+                            "ports": [{"containerPort": API_PORT, "name": "http"}],
+                            "env": env,
+                            "volumeMounts": [{"name": OIDC_CLIENTS, "mountPath": OIDC_CLIENTS_DIR, "readOnly": true}],
+                            "readinessProbe": probe,
+                            "livenessProbe": {
+                                "httpGet": {"path": "/health", "port": API_PORT},
+                                "initialDelaySeconds": 30,
+                                "periodSeconds": 20,
+                                "failureThreshold": 6,
+                            },
+                            "securityContext": read_only(),
+                            // Each password check is 32 MiB of scrypt.
+                            "resources": {
+                                "requests": {"cpu": "50m", "memory": "64Mi"},
+                                "limits": {"memory": "512Mi"},
+                            },
+                        }],
+                    },
+                },
+            },
+        })
+    }
+}
+
+/// The console's and the API's containers: restricted, and writing
+/// nothing but their volumes.
+fn read_only() -> Value {
+    let mut sc = restricted_container();
+    sc["readOnlyRootFilesystem"] = json!(true);
+    sc
+}
+
+/// A short hash of a secret's keys and values, for the annotation that says
+/// which ones the secret and the pods have, without the values themselves.
+fn fingerprint(keys: &[(String, String)]) -> Option<String> {
+    let mut hash = Sha256::new();
+    for (k, v) in keys {
+        hash.update(k.as_bytes());
+        hash.update([0]);
+        hash.update(v.as_bytes());
+        hash.update([0]);
+    }
+    Some(
+        hash.finalize()
+            .iter()
+            .take(16)
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
+}
+
+/// The Stripe settings, when `get` has all of them.
+fn stripe_env(get: impl Fn(&str) -> Option<String>) -> Option<Vec<(String, String)>> {
+    STRIPE_ENV
+        .iter()
+        .map(|k| {
+            get(k)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .map(|v| (k.to_string(), v))
+        })
+        .collect()
+}
+
+pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()> {
+    let settings = Arc::new(Settings::load(vars)?);
+    let start = plan.tasks().len();
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "console/report",
+            "Plan the console: its name, image, database volume and billing",
+        )
+        .tags(&["console"])
+        .run(move |ctx| async move { report(&ctx, &c, &s).await }),
+    );
+
+    let c = cluster.clone();
+    let namespace = json!({
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": {"name": NAMESPACE},
+    })
+    .to_string();
+    plan.add(
+        Task::new("console/namespace", "Create the console namespace")
+            .tags(&["console"])
+            .after(["console/report"])
+            .run(move |ctx| async move { apply(&ctx, &c, &namespace).await }),
+    );
+
+    let c = cluster.clone();
+    plan.add(
+        Task::new(
+            "console/db-secret",
+            "Keep the database password in console/console-db",
+        )
+        .tags(&["console"])
+        .after(["console/namespace"])
+        .run(move |ctx| async move { db_secret(&ctx, &c).await }),
+    );
+
+    let c = cluster.clone();
+    plan.add(
+        Task::new(
+            "console/api-secret",
+            "Keep the key the API encrypts what it stores with in console/api-secret",
+        )
+        .tags(&["console"])
+        .after(["console/namespace"])
+        .run(move |ctx| async move { api_secret(&ctx, &c).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "console/stripe",
+            "Keep the Stripe keys in console/console-stripe",
+        )
+        .tags(&["console"])
+        .after(["console/namespace"])
+        .when(
+            settings.stripe.is_some(),
+            "STRIPE_SECRET_KEY, STRIPE_PRICE_ID and STRIPE_WEBHOOK_SECRET are not all set; \
+             billing stays as it is",
+        )
+        .run(move |ctx| async move { stripe(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "console/smtp",
+            "Keep the password of the mail account the codes come from in console/console-smtp",
+        )
+        .tags(&["console"])
+        .after(["console/namespace"])
+        .when(
+            settings.smtp_password.is_some(),
+            "SMTP_PASSWORD is not set; the mail password stays as it is",
+        )
+        .run(move |ctx| async move {
+            let (Some(keys), Some(want)) = (s.smtp(), s.smtp_fingerprint()) else {
+                return Ok(Outcome::Ok);
+            };
+            keep_secret(&ctx, &c, SMTP_SECRET, SMTP_FINGERPRINT, &keys, &want).await
+        }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "console/pull-secret",
+            "Keep the login to the cluster's registry in console/registry",
+        )
+        .tags(&["console"])
+        .after(["console/namespace"])
+        .when(
+            settings.pull_registry().is_some(),
+            "the image is not on registry_host; it is pulled without a login",
+        )
+        .run(move |ctx| async move { pull_secret(&ctx, &c, &s).await }),
+    );
+
+    let s = settings.clone();
+    plan.add(
+        Task::new(
+            "console/dns",
+            "Point the console's and the API's names at the workers on Cloudflare",
+        )
+        .tags(&["console", "dns"])
+        .after(["console/report"])
+        .when(
+            settings.dns_target.is_some(),
+            "console_dns_target is not set; the names are yours to point at the workers",
+        )
+        .run(move |ctx| async move {
+            let host = s.host.as_deref().unwrap_or_default();
+            let target = s.dns_target.as_deref().unwrap_or_default();
+            let console = dns(&ctx, host, target, &s.dns_zone).await?;
+            let api = dns(&ctx, &s.api_host(), target, &s.dns_zone).await?;
+            Ok(if console == Outcome::Changed || api == Outcome::Changed {
+                Outcome::Changed
+            } else {
+                Outcome::Ok
+            })
+        }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "console/install",
+            "Run the console, the API and their Postgres on a Hetzner Volume",
+        )
+        .tags(&["console"])
+        .after([
+            "console/db-secret",
+            "console/api-secret",
+            "console/stripe",
+            "console/smtp",
+            "console/pull-secret",
+            // cert-manager asks Let's Encrypt as soon as the Gateway is
+            // there, so the name has to resolve by then.
+            "console/dns",
+            // Its volume needs the driver and the storage class.
+            "hcloud_csi/storage-classes",
+            // Its Gateways need the class.
+            envoy_gateway::READY,
+        ])
+        .run(move |ctx| async move { install(&ctx, &c, &s).await }),
+    );
+
+    let c = cluster.clone();
+    plan.add(
+        Task::new(
+            "console/traefik",
+            "Delete what Traefik served the console and the API with",
+        )
+        .tags(&["console"])
+        .after(["console/install"])
+        .when(
+            !cluster.traefik(),
+            "Traefik still runs, and serves the console until it is off",
+        )
+        .run(move |ctx| async move {
+            let left = Leftovers {
+                namespace: NAMESPACE,
+                ingresses: &[NAME, API],
+                traefik: &[("middleware.traefik.io", envoy_gateway::TRAEFIK_REDIRECT)],
+                gateways: &[NAME, API],
+            };
+            forget_traefik(&ctx, &c, &left).await
+        }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "console/verify",
+            "Check the console, the API and the database run and have their certificates",
+        )
+        .tags(&["console"])
+        .after(["console/install", "console/traefik"])
+        .run(move |ctx| async move { verify(&ctx, &c, &s).await }),
+    );
+
+    plan.gate(
+        start,
+        settings.host.is_some(),
+        &unset(cluster, "console_host", "usecode.dev"),
+    );
+    Ok(())
+}
+
+async fn report(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let host = s.host.clone().unwrap_or_default();
+    ctx.note(&format!(
+        "https://{host}: {} x{}, Postgres on {} of {} (claim {NAMESPACE}/{CLAIM})",
+        s.image, s.replicas, s.size, s.class
+    ));
+    ctx.note(&format!(
+        "https://{}: {} x{}",
+        s.api_host(),
+        s.api_image,
+        s.api_replicas
+    ));
+    ctx.note(&format!(
+        "login codes: from {} through {}:{}{}",
+        s.smtp_user,
+        s.smtp_host,
+        s.smtp_port,
+        if s.smtp_password.is_some() {
+            ", with SMTP_PASSWORD from this run's environment"
+        } else {
+            "; no SMTP_PASSWORD in this run's environment, console-smtp stays as it is"
+        }
+    ));
+    ctx.note(if s.stripe.is_some() {
+        "billing: Stripe keys from this run's environment"
+    } else {
+        "billing: no Stripe keys in this run's environment; console-stripe stays as it is"
+    });
+
+    let mut problems = Vec::new();
+    let class_known = cluster.storage_classes.iter().any(|c| c.name == s.class);
+    // hcloud_csi makes `hcloud-volumes` in the same run.
+    if !class_known && s.class != GENERIC_CLASS {
+        problems.push(format!("the storage class {} does not exist", s.class));
+    }
+    if let Some(class) = cluster.storage_classes.iter().find(|c| c.name == s.class)
+        && class.provisioner != DRIVER
+    {
+        ctx.note(&format!(
+            "{} is provisioned by {}, not the Hetzner CSI driver",
+            s.class, class.provisioner
+        ));
+    }
+
+    let (usable, place) = volume_workers(ctx, cluster, &s.class, class_known).await?;
+    match usable.len() {
+        0 => problems.push(format!(
+            "the console's database runs on Hetzner Cloud workers only, and there is none{place}: \
+             add a worker there, or pick a class in a location that has one \
+             (console_storage_class)"
+        )),
+        1 => ctx.note(&format!(
+            "warning: {} is the only worker{place}: if it goes down, sign ups and logins wait \
+             for it, since the database's volume never leaves that location",
+            usable[0]
+        )),
+        _ => ctx.note(&format!(
+            "the database runs on the workers{place}: {}",
+            usable.join(", ")
+        )),
+    }
+
+    // console/dns sees to the name when it manages the record.
+    if s.dns_target.is_none() {
+        check_resolves(ctx, cluster, &host).await?;
+        check_resolves(ctx, cluster, &s.api_host()).await?;
+    }
+
+    if problems.is_empty() {
+        return Ok(Outcome::Ok);
+    }
+    bail!("fix these first:\n- {}", problems.join("\n- "))
+}
+
+async fn db_secret(ctx: &Ctx, cluster: &Cluster) -> Result<Outcome> {
+    let found = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "secret", DB_SECRET, "-o", "name"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if found.success() {
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let password = password::generate(
+        32,
+        Charset {
+            letters: true,
+            digits: true,
+            symbols: false,
+        },
+    )?;
+    // `create`, not `apply`: apply would keep a copy of the password in the
+    // last-applied annotation.
+    let secret = json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": DB_SECRET, "namespace": NAMESPACE},
+        "stringData": {"password": password},
+    });
+    kubectl(ctx, cluster)
+        .args(["create", "-f", "-"])
+        .stdin(secret.to_string())
+        .output()
+        .await?;
+    Ok(Outcome::Changed)
+}
+
+/// Makes the API's encryption key once. Losing it loses what users stored
+/// encrypted (provider tokens), so the secret is never replaced.
+async fn api_secret(ctx: &Ctx, cluster: &Cluster) -> Result<Outcome> {
+    let found = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "secret", API_SECRET, "-o", "name"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if found.success() {
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let key = password::generate(
+        48,
+        Charset {
+            letters: true,
+            digits: true,
+            symbols: false,
+        },
+    )?;
+    let secret = json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {"name": API_SECRET, "namespace": NAMESPACE},
+        "stringData": {"secret_key": key},
+    });
+    kubectl(ctx, cluster)
+        .args(["create", "-f", "-"])
+        .stdin(secret.to_string())
+        .output()
+        .await?;
+    Ok(Outcome::Changed)
+}
+
+/// Copies the registry's login into console/registry, as the
+/// `.dockerconfigjson` the pods pull with. The secrets are read straight
+/// from kubectl so that what they hold is never logged.
+async fn pull_secret(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let Some(registry) = s.pull_registry() else {
+        return Ok(Outcome::Ok);
+    };
+    registry_login(ctx, cluster, NAMESPACE, PULL_SECRET, registry)
+        .await
+        .context("or set console_image to an image the cluster can pull without a login")
+}
+
+/// The registry's login (`registry/registry-auth`), when it has one yet.
+pub(super) async fn registry_auth(cluster: &Cluster) -> Option<(String, String)> {
+    let field = |key: &'static str| secret_field(cluster, REGISTRY_NAMESPACE, AUTH_SECRET, key);
+    match (field("username").await, field("password").await) {
+        (Some(user), Some(password)) => Some((user, password)),
+        _ => None,
+    }
+}
+
+/// Copies the registry's login into `namespace`/`name`, as the
+/// `.dockerconfigjson` for pulling from `registry`. The secrets are read
+/// straight from kubectl so that what they hold is never logged.
+pub(super) async fn registry_login(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    namespace: &str,
+    name: &str,
+    registry: &str,
+) -> Result<Outcome> {
+    let Some((user, password)) = registry_auth(cluster).await else {
+        bail!(
+            "{REGISTRY_NAMESPACE}/{AUTH_SECRET} has no login yet: run `uz kube sync -t registry` \
+             first"
+        );
+    };
+    use base64::Engine;
+    let auth = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
+    let config =
+        json!({"auths": {registry: {"username": user, "password": password, "auth": auth}}})
+            .to_string();
+    let have = secret_field(cluster, namespace, name, ".dockerconfigjson").await;
+    if have.as_deref() == Some(config.as_str()) {
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let secret = json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "kubernetes.io/dockerconfigjson",
+        "metadata": {"name": name, "namespace": namespace},
+        "stringData": {".dockerconfigjson": config},
+    });
+    // `create` or `replace`, never `apply`, which would keep a copy of the
+    // password in the last-applied annotation.
+    let verb = if have.is_some() { "replace" } else { "create" };
+    kubectl(ctx, cluster)
+        .args([verb, "-f", "-"])
+        .stdin(secret.to_string())
+        .output()
+        .await?;
+    Ok(Outcome::Changed)
+}
+
+/// One field of a secret, decoded, if the secret has it. kubectl runs
+/// directly, not through the task's logged runner.
+pub(super) async fn secret_field(
+    cluster: &Cluster,
+    namespace: &str,
+    name: &str,
+    key: &str,
+) -> Option<String> {
+    use base64::Engine;
+    let key = key.replace('.', "\\.");
+    let out = tokio::process::Command::new("kubectl")
+        .args([
+            "--context",
+            &cluster.context,
+            "-n",
+            namespace,
+            "get",
+            "secret",
+            name,
+        ])
+        .arg(format!("-o=jsonpath={{.data.{key}}}"))
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .await
+        .ok()
+        .filter(|o| o.status.success())?;
+    let value = base64::engine::general_purpose::STANDARD
+        .decode(out.stdout.trim_ascii())
+        .ok()?;
+    String::from_utf8(value).ok().filter(|v| !v.is_empty())
+}
+
+/// The fingerprint console/console-stripe was written with, if it exists.
+async fn stripe_fingerprint(ctx: &Ctx, cluster: &Cluster) -> Result<Option<String>> {
+    secret_fingerprint(ctx, cluster, STRIPE_SECRET, FINGERPRINT).await
+}
+
+/// The fingerprint console/console-smtp was written with, if it exists.
+async fn smtp_fingerprint(ctx: &Ctx, cluster: &Cluster) -> Result<Option<String>> {
+    secret_fingerprint(ctx, cluster, SMTP_SECRET, SMTP_FINGERPRINT).await
+}
+
+/// The `annotation` a secret was written with, if it exists. Only the
+/// annotation is read: what kubectl prints is logged.
+async fn secret_fingerprint(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    secret: &str,
+    annotation: &str,
+) -> Result<Option<String>> {
+    let out = kubectl(ctx, cluster)
+        .args([
+            "-n",
+            NAMESPACE,
+            "get",
+            "secret",
+            secret,
+            "--ignore-not-found",
+        ])
+        .arg(format!(
+            "-o=jsonpath={{.metadata.annotations.{}}}",
+            annotation.replace('.', "\\.")
+        ))
+        .read_only()
+        .output()
+        .await?;
+    let fp = out.stdout.trim();
+    Ok((!fp.is_empty()).then(|| fp.to_string()))
+}
+
+async fn stripe(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let (Some(keys), Some(want)) = (&s.stripe, s.fingerprint()) else {
+        return Ok(Outcome::Ok);
+    };
+    keep_secret(ctx, cluster, STRIPE_SECRET, FINGERPRINT, keys, &want).await
+}
+
+/// Writes `keys` to the secret `name`, with `want`, their fingerprint, in
+/// `annotation`, unless it has them already.
+async fn keep_secret(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    name: &str,
+    annotation: &str,
+    keys: &[(String, String)],
+    want: &str,
+) -> Result<Outcome> {
+    let have = secret_fingerprint(ctx, cluster, name, annotation).await?;
+    if have.as_deref() == Some(want) {
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let data: serde_json::Map<String, Value> = keys
+        .iter()
+        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+        .collect();
+    let secret = json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+            "name": name,
+            "namespace": NAMESPACE,
+            "annotations": {annotation: want},
+        },
+        "stringData": data,
+    });
+    // `create` or `replace`, never `apply`, which would keep a copy of the
+    // keys in the last-applied annotation.
+    let verb = if have.is_some() { "replace" } else { "create" };
+    kubectl(ctx, cluster)
+        .args([verb, "-f", "-"])
+        .stdin(secret.to_string())
+        .output()
+        .await?;
+    Ok(Outcome::Changed)
+}
+
+async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    // A claim can't shrink: one bigger than console_db_size keeps its size.
+    let claim = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "pvc", CLAIM])
+        .args(["-o", "jsonpath={.spec.resources.requests.storage}"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    let current = claim.stdout.trim();
+    let size = if claim.success() && bytes(current) > bytes(&s.size) {
+        ctx.note(&format!(
+            "{CLAIM} keeps its {current}: a volume grows, never shrinks, so console_db_size={} \
+             only applies to a new one",
+            s.size
+        ));
+        current
+    } else {
+        &s.size
+    };
+    // This run's keys, else the ones the cluster already has.
+    let fingerprint = match s.fingerprint() {
+        Some(fp) => Some(fp),
+        None => stripe_fingerprint(ctx, cluster).await?,
+    };
+    let smtp = match s.smtp_fingerprint() {
+        Some(fp) => Some(fp),
+        None => smtp_fingerprint(ctx, cluster).await?,
+    };
+    let api_host = s.api_host();
+    let manifest = envoy_gateway::with_traefik(
+        s.manifest(size, fingerprint.as_deref(), smtp.as_deref()),
+        cluster,
+        &s.sites(&api_host),
+    );
+    let manifest = envoy_gateway::guarded(manifest, cluster, NAMESPACE, &[]);
+    let outcome = apply(ctx, cluster, &manifest.to_string()).await?;
+    if ctx.check() || outcome == Outcome::Ok {
+        return Ok(outcome);
+    }
+    // The first start attaches a new volume, and the console waits for the
+    // database before it answers.
+    for (kind, name) in WORKLOADS {
+        if let Err(err) = wait_ready(ctx, cluster, kind, name).await {
+            bail!("{err:#}\n\n{}", logs(ctx, cluster).await);
+        }
+    }
+    Ok(outcome)
+}
+
+/// What runs, in the order it comes up: the database, the API, the console.
+const WORKLOADS: [(&str, &str); 3] = [
+    ("deployment", DB),
+    ("statefulset", API),
+    ("deployment", NAME),
+];
+
+/// Waits up to ten minutes for a deployment or statefulset to roll out, and
+/// gives up at once when its image can't be pulled, which waiting doesn't
+/// fix.
+async fn wait_ready(ctx: &Ctx, cluster: &Cluster, kind: &str, deployment: &str) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(600);
+    loop {
+        let rollout = kubectl(ctx, cluster)
+            .args(["-n", NAMESPACE, "rollout", "status"])
+            .arg(format!("{kind}/{deployment}"))
+            .arg("--timeout=10s")
+            .any_code()
+            .read_only()
+            .output()
+            .await?;
+        if rollout.success() {
+            return Ok(());
+        }
+        let selector = format!("app={deployment}");
+        let pods = get_json(
+            ctx,
+            cluster,
+            &["-n", NAMESPACE, "get", "pods", "-l", &selector],
+        )
+        .await?;
+        let deploy = get_json(ctx, cluster, &["-n", NAMESPACE, "get", kind, deployment]).await?;
+        if let Some(why) = pull_failure(&pods, &images(&deploy)) {
+            bail!("{kind}/{deployment} can't pull its image: {why}");
+        }
+        if Instant::now() > deadline {
+            bail!(
+                "{kind}/{deployment} is not ready after 10 minutes: {}",
+                rollout.combined().trim()
+            );
+        }
+    }
+}
+
+/// The images a deployment runs now.
+fn images(deploy: &Value) -> Vec<&str> {
+    deploy["spec"]["template"]["spec"]["containers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["image"].as_str())
+        .collect()
+}
+
+/// The message of the first pod container stuck pulling one of `images`.
+/// Pods of an older rollout that can't pull an image no longer used don't
+/// count: they go once the new ones are ready.
+fn pull_failure(pods: &Value, images: &[&str]) -> Option<String> {
+    pods["items"]
+        .as_array()?
+        .iter()
+        .flat_map(|pod| {
+            pod["status"]["containerStatuses"]
+                .as_array()
+                .into_iter()
+                .flatten()
+        })
+        .filter(|status| {
+            status["image"]
+                .as_str()
+                .is_some_and(|image| images.contains(&image))
+        })
+        .map(|status| &status["state"]["waiting"])
+        .find(|waiting| {
+            matches!(
+                waiting["reason"].as_str(),
+                Some("ImagePullBackOff" | "ErrImagePull" | "InvalidImageName")
+            )
+        })
+        .map(|waiting| {
+            format!(
+                "{}: {}",
+                waiting["reason"].as_str().unwrap_or_default(),
+                waiting["message"].as_str().unwrap_or_default()
+            )
+        })
+}
+
+/// The tail of the console's and the database's logs and the claim's
+/// events, for a failure message.
+async fn logs(ctx: &Ctx, cluster: &Cluster) -> String {
+    let (console, db) = (format!("deployment/{NAME}"), format!("deployment/{DB}"));
+    let api = format!("statefulset/{API}");
+    let mut text = String::new();
+    for args in [
+        vec!["logs", console.as_str(), "--all-containers", "--tail=30"],
+        vec!["logs", api.as_str(), "--tail=30"],
+        vec!["logs", db.as_str(), "--tail=30"],
+        vec!["describe", "pvc", CLAIM],
+    ] {
+        let out = kubectl(ctx, cluster)
+            .args(["-n", NAMESPACE])
+            .args(args.iter().copied())
+            .any_code()
+            .read_only()
+            .output()
+            .await;
+        if let Ok(out) = out {
+            text.push_str(&format!(
+                "kubectl {}:\n{}\n",
+                args.join(" "),
+                out.combined().trim_end()
+            ));
+        }
+    }
+    text
+}
+
+async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    if ctx.check() && ctx.deps_changed() {
+        return Ok(Outcome::Skipped("checked once it is installed".into()));
+    }
+    let mut problems = Vec::new();
+    for (kind, name) in WORKLOADS {
+        let rollout = kubectl(ctx, cluster)
+            .args(["-n", NAMESPACE, "rollout", "status"])
+            .arg(format!("{kind}/{name}"))
+            .arg("--timeout=300s")
+            .any_code()
+            .read_only()
+            .output()
+            .await?;
+        if !rollout.success() {
+            problems.push(format!(
+                "{kind}/{name} is not ready: {}",
+                rollout.combined().trim()
+            ));
+        }
+    }
+
+    let claim = get_json(ctx, cluster, &["-n", NAMESPACE, "get", "pvc", CLAIM]).await?;
+    let class = claim["spec"]["storageClassName"]
+        .as_str()
+        .unwrap_or_default();
+    if class != s.class {
+        problems.push(format!(
+            "the claim {CLAIM} is in class {class}, not {}; a claim's class can't change, \
+             so move the data to a new claim or set console_storage_class={class}",
+            s.class
+        ));
+    }
+    if claim["status"]["phase"] != "Bound" {
+        problems.push(format!(
+            "the claim {CLAIM} is {}, not Bound",
+            claim["status"]["phase"].as_str().unwrap_or("unknown")
+        ));
+    }
+
+    let host = s.host.as_deref().unwrap_or_default();
+    for (name, secret) in [
+        (host.to_string(), TLS_SECRET),
+        (s.api_host(), API_TLS_SECRET),
+    ] {
+        let cert = kubectl(ctx, cluster)
+            .args([
+                "-n",
+                NAMESPACE,
+                "get",
+                "certificate",
+                secret,
+                "-o",
+                "jsonpath={.status.conditions[?(@.type==\"Ready\")].status}",
+            ])
+            .any_code()
+            .read_only()
+            .output()
+            .await?;
+        if cert.stdout.trim() != "True" {
+            ctx.note(&format!(
+                "the certificate for {name} is not ready yet; once DNS points at the workers \
+                 and the {ISSUER} ClusterIssuer exists, cert-manager gets it \
+                 (kubectl -n {NAMESPACE} describe certificate {secret})"
+            ));
+        }
+    }
+
+    if !problems.is_empty() {
+        bail!("{}\n\n{}", problems.join("\n"), logs(ctx, cluster).await);
+    }
+    ctx.log(&format!(
+        "https://{host} and https://{} are up",
+        s.api_host()
+    ));
+    if smtp_fingerprint(ctx, cluster).await?.is_none() {
+        ctx.note(&format!(
+            "nobody can sign up or log in yet: the codes can't be mailed. Run again with \
+             SMTP_PASSWORD set to the password of {}",
+            s.smtp_user
+        ));
+    }
+    if stripe_fingerprint(ctx, cluster).await?.is_none() {
+        ctx.note(&format!(
+            "billing is off: run again with STRIPE_SECRET_KEY, STRIPE_PRICE_ID and \
+             STRIPE_WEBHOOK_SECRET set; Stripe's webhook goes to https://{}/stripe/webhook",
+            s.api_host()
+        ));
+    }
+    Ok(Outcome::Ok)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> Settings {
+        Settings {
+            host: Some("usecode.dev".into()),
+            image: "ghcr.io/evgnomon/usecode-console:abc123".into(),
+            registry: None,
+            replicas: 2,
+            api_image: "ghcr.io/evgnomon/usecode-api:abc123".into(),
+            api_replicas: 2,
+            size: "10Gi".into(),
+            class: GENERIC_CLASS.into(),
+            dns_target: None,
+            dns_zone: "usecode.dev".into(),
+            stripe: None,
+            smtp_host: "mail.clusterlean.net".into(),
+            smtp_port: 465,
+            smtp_user: "no-reply@usecode.dev".into(),
+            smtp_password: None,
+        }
+    }
+
+    fn item<'a>(list: &'a Value, kind: &str, name: &str) -> &'a Value {
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["kind"] == kind && i["metadata"]["name"] == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn runs_under_restricted_pod_security() {
+        let s = settings();
+        let m = s.manifest(&s.size, None, None);
+        let pods = crate::kube::pod_specs(&m);
+        assert_eq!(pods.len(), 3);
+        for (name, pod) in pods {
+            assert_eq!(
+                crate::kube::restricted_violations(pod),
+                Vec::<String>::new(),
+                "{name}"
+            );
+        }
+        let db = &item(&m, "Deployment", DB)["spec"]["template"]["spec"];
+        assert_eq!(db["securityContext"]["runAsUser"], DB_UID);
+    }
+
+    #[test]
+    fn holds_no_kubernetes_api_token() {
+        let s = settings();
+        let m = s.manifest(&s.size, None, None);
+        for (name, pod) in crate::kube::pod_specs(&m) {
+            assert_eq!(pod["automountServiceAccountToken"], false, "{name}");
+        }
+    }
+
+    #[test]
+    fn keeps_the_database_on_a_hetzner_volume() {
+        let s = settings();
+        let m = s.manifest(&s.size, None, None);
+        let claim = item(&m, "PersistentVolumeClaim", CLAIM);
+        assert_eq!(claim["spec"]["storageClassName"], "hcloud-volumes");
+        assert_eq!(claim["spec"]["resources"]["requests"]["storage"], "10Gi");
+        let db = item(&m, "Deployment", DB);
+        assert_eq!(db["spec"]["strategy"]["type"], "Recreate");
+        let exprs = &db["spec"]["template"]["spec"]["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
+            ["nodeSelectorTerms"][0]["matchExpressions"];
+        assert!(exprs.as_array().unwrap().contains(&json!(
+            {"key": PROVIDER_KEY, "operator": "In", "values": [PROVIDER]}
+        )));
+    }
+
+    #[test]
+    fn the_console_finds_its_database_and_its_keys() {
+        let m = settings().manifest("10Gi", Some("abc"), Some("def"));
+        let console = item(&m, "Deployment", NAME);
+        assert_eq!(console["spec"]["replicas"], 2);
+        let pod = &console["spec"]["template"];
+        assert_eq!(pod["metadata"]["annotations"][FINGERPRINT], "abc");
+        assert_eq!(pod["metadata"]["annotations"][SMTP_FINGERPRINT], "def");
+        let container = &pod["spec"]["containers"][0];
+        assert_eq!(container["imagePullPolicy"], "IfNotPresent");
+        let env = container["env"].as_array().unwrap();
+        let get = |name: &str| env.iter().find(|e| e["name"] == name).unwrap();
+        assert_eq!(get("PUBLIC_URL")["value"], "https://usecode.dev");
+        assert_eq!(get("PGHOST")["value"], DB);
+        assert_eq!(
+            get("PGPASSWORD")["valueFrom"]["secretKeyRef"]["name"],
+            DB_SECRET
+        );
+        assert_eq!(
+            get("STRIPE_SECRET_KEY")["valueFrom"]["secretKeyRef"]["optional"],
+            true
+        );
+        assert_eq!(get("SMTP_HOST")["value"], "mail.clusterlean.net");
+        assert_eq!(get("SMTP_PORT")["value"], "465");
+        assert_eq!(get("SMTP_USER")["value"], "no-reply@usecode.dev");
+        assert_eq!(
+            get(SMTP_PASSWORD)["valueFrom"]["secretKeyRef"]["name"],
+            SMTP_SECRET
+        );
+    }
+
+    #[test]
+    fn latest_is_pulled_again() {
+        let s = Settings {
+            image: "ghcr.io/evgnomon/usecode-console:latest".into(),
+            ..settings()
+        };
+        let m = s.manifest("10Gi", None, None);
+        let c = &item(&m, "Deployment", NAME)["spec"]["template"]["spec"]["containers"][0];
+        assert_eq!(c["imagePullPolicy"], "Always");
+    }
+
+    #[test]
+    fn pulls_from_the_cluster_registry_with_its_login() {
+        let pull_secrets = |s: &Settings| {
+            let m = s.manifest("10Gi", None, None);
+            item(&m, "Deployment", NAME)["spec"]["template"]["spec"]["imagePullSecrets"].clone()
+        };
+        let ours = Settings {
+            image: "registry.example.com/usecode-console:latest".into(),
+            registry: Some("registry.example.com".into()),
+            ..settings()
+        };
+        assert_eq!(ours.pull_registry(), Some("registry.example.com"));
+        assert_eq!(pull_secrets(&ours), json!([{"name": PULL_SECRET}]));
+        let m = ours.manifest("10Gi", None, None);
+        assert_eq!(
+            item(&m, "StatefulSet", API)["spec"]["template"]["spec"]["imagePullSecrets"],
+            json!([{"name": PULL_SECRET}])
+        );
+        let ghcr = Settings {
+            registry: Some("registry.example.com".into()),
+            ..settings()
+        };
+        assert_eq!(ghcr.pull_registry(), None);
+        assert!(pull_secrets(&ghcr).is_null());
+    }
+
+    #[test]
+    fn the_api_runs_named_on_its_own_database() {
+        let m = settings().manifest("10Gi", Some("abc"), Some("def"));
+        let api = item(&m, "StatefulSet", API);
+        assert_eq!(api["spec"]["replicas"], 2);
+        assert_eq!(
+            api["spec"]["template"]["metadata"]["annotations"][FINGERPRINT],
+            "abc"
+        );
+        let container = &api["spec"]["template"]["spec"]["containers"][0];
+        assert_eq!(container["image"], "ghcr.io/evgnomon/usecode-api:abc123");
+        let env = container["env"].as_array().unwrap();
+        let get = |name: &str| env.iter().find(|e| e["name"] == name).unwrap();
+        assert_eq!(
+            get("USECODE_AGENT_NODE_NAME")["valueFrom"]["fieldRef"]["fieldPath"],
+            "metadata.name"
+        );
+        assert_eq!(
+            get("USECODE_AGENT_DATABASE_URL")["value"],
+            "postgres://console:$(DB_PASSWORD)@console-db:5432/api"
+        );
+        // DB_PASSWORD comes first, so the URL can use it.
+        assert_eq!(env[0]["name"], "DB_PASSWORD");
+        assert_eq!(
+            get("USECODE_AGENT_CONSOLE_URL")["value"],
+            "https://usecode.dev"
+        );
+        assert_eq!(get("USECODE_AGENT_COOKIE_DOMAIN")["value"], "usecode.dev");
+        assert_eq!(
+            get("USECODE_AGENT_PUBLIC_URL")["value"],
+            "https://api.usecode.dev"
+        );
+        assert_eq!(get("USECODE_AGENT_DEBUG_EXPOSE_OTP")["value"], "false");
+        // The OpenID Connect clients, from the secret their roles fill.
+        let pod = &api["spec"]["template"]["spec"];
+        assert_eq!(pod["volumes"][0]["secret"]["secretName"], OIDC_CLIENTS);
+        assert_eq!(pod["volumes"][0]["secret"]["optional"], true);
+        assert_eq!(
+            container["volumeMounts"][0]["mountPath"],
+            get("USECODE_AGENT_OIDC_CLIENTS_DIR")["value"]
+        );
+        assert_eq!(
+            get("USECODE_AGENT_STRIPE_SECRET_KEY")["valueFrom"]["secretKeyRef"]["key"],
+            "STRIPE_SECRET_KEY"
+        );
+        assert_eq!(
+            get("USECODE_AGENT_SMTP_PASSWORD")["valueFrom"]["secretKeyRef"]["name"],
+            SMTP_SECRET
+        );
+        assert_eq!(
+            get("USECODE_AGENT_SECRET_KEY")["valueFrom"]["secretKeyRef"]["name"],
+            API_SECRET
+        );
+
+        let console = item(&m, "Deployment", NAME);
+        let env = console["spec"]["template"]["spec"]["containers"][0]["env"]
+            .as_array()
+            .unwrap();
+        let get = |name: &str| env.iter().find(|e| e["name"] == name).unwrap();
+        assert_eq!(get("API_URL")["value"], "https://api.usecode.dev");
+        assert_eq!(get("API_INTERNAL_URL")["value"], "http://api:8000");
+
+        let gateway = item(&m, "Gateway", API);
+        assert_eq!(
+            gateway["spec"]["listeners"][0]["hostname"],
+            "api.usecode.dev"
+        );
+        assert_eq!(
+            gateway["spec"]["listeners"][0]["tls"]["certificateRefs"][0]["name"],
+            API_TLS_SECRET
+        );
+        let route = item(&m, "HTTPRoute", API);
+        assert_eq!(route["spec"]["rules"][0]["backendRefs"][0]["name"], API);
+    }
+
+    #[test]
+    fn serves_https_on_the_host() {
+        let m = settings().manifest("10Gi", None, None);
+        let gateway = item(&m, "Gateway", NAME);
+        assert_eq!(gateway["spec"]["listeners"][0]["hostname"], "usecode.dev");
+        assert_eq!(
+            gateway["spec"]["listeners"][0]["tls"]["certificateRefs"][0]["name"],
+            TLS_SECRET
+        );
+        let redirect = item(&m, "HTTPRoute", "console-redirect");
+        assert_eq!(redirect["spec"]["hostnames"][0], "usecode.dev");
+    }
+
+    #[test]
+    fn billing_needs_all_three_keys() {
+        let all = |k: &str| Some(format!("{k}-value"));
+        assert_eq!(stripe_env(all).unwrap().len(), 3);
+        let some = |k: &str| (k != "STRIPE_PRICE_ID").then(|| "x".to_string());
+        assert_eq!(stripe_env(some), None);
+        let blank = |_: &str| Some("  ".to_string());
+        assert_eq!(stripe_env(blank), None);
+    }
+
+    #[test]
+    fn the_fingerprint_follows_the_keys() {
+        let with = |key: &str| Settings {
+            stripe: stripe_env(|k| Some(format!("{k}={key}"))),
+            ..settings()
+        };
+        assert_eq!(settings().fingerprint(), None);
+        assert_eq!(with("a").fingerprint(), with("a").fingerprint());
+        assert_ne!(with("a").fingerprint(), with("b").fingerprint());
+        assert_eq!(with("a").fingerprint().unwrap().len(), 32);
+        let smtp = |p: &str| Settings {
+            smtp_password: Some(p.into()),
+            ..settings()
+        };
+        assert_eq!(settings().smtp_fingerprint(), None);
+        assert_ne!(smtp("a").smtp_fingerprint(), smtp("b").smtp_fingerprint());
+    }
+}

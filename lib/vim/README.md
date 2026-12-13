@@ -6,10 +6,10 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 # vim
 
 Vim built from source with huge features and Python 3. The `.vimrc`,
-`.ideavimrc` and coc settings that go with it are built into uc, in
-[lib/uc/roles/vim/files](../uc/roles/vim/files).
+`.ideavimrc` and coc settings that go with it are built into uz, in
+[lib/uz/roles/vim/files](../uz/roles/vim/files).
 
-You probably don't need this build: `uc sync` installs `vim-gtk3` from apt
+You probably don't need this build: `uz sync` installs `vim-gtk3` from apt
 on a workstation or WSL (`vim-nox` on a VM or dev container), and the
 configs work with it. The root `make`, `make dist`
 and `make install` leave vim out, so build and install it on its own. It links
@@ -23,7 +23,7 @@ sudo make -C lib/vim install
 ```
 
 To use the config, add `vim` to the `sync` list in your config and run
-`uc sync`. It copies the configs into your home and fetches vim-plug.
+`uz sync`. It copies the configs into your home and fetches vim-plug.
 
 `make -C lib/vim update` pulls the latest vim source, and
-`make -C lib/vim dist` makes the `uc-vim` Debian package in `dist/`.
+`make -C lib/vim dist` makes the `uz-vim` Debian package in `dist/`.

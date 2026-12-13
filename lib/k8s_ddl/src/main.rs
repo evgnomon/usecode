@@ -1,13 +1,13 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! Create the Kubernetes `resources` table schema using `uc-db-pg` (`uc db pg`).
+//! Create the Kubernetes `resources` table schema using `uz-db-pg` (`uz db pg`).
 //! Stops at the first failing step and exits with its status.
 
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, exit};
 
-const PG: &str = "uc-db-pg";
+const PG: &str = "uz-db-pg";
 
 const STEPS: &[&[&str]] = &[
     &["db", "add", "z"],
@@ -53,9 +53,9 @@ const STEPS: &[&[&str]] = &[
     &["idx", "add", "resources", "annotations"],
 ];
 
-const USAGE: &str = "usage: uc db resources schema
+const USAGE: &str = "usage: uz db resources schema
 
-Creates the Kubernetes `resources` table with `uc db pg`: database z, table
+Creates the Kubernetes `resources` table with `uz db pg`: database z, table
 resources with api_version, kind, name, namespace, tenant, and labels,
 annotations and spec as JSONB, and their indexes. Stops at the first step
 that fails. It takes no arguments.";
@@ -74,7 +74,7 @@ fn main() {
         let rc = match Command::new(PG).args(*step).status() {
             Ok(s) => s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)),
             Err(e) => {
-                eprintln!("uc-db-resources-schema: {PG}: {e}");
+                eprintln!("uz-db-resources-schema: {PG}: {e}");
                 if e.kind() == std::io::ErrorKind::NotFound {
                     127
                 } else {

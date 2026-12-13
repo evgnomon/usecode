@@ -1,8 +1,8 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
-# Builds the Debian packages, uc-ARCH-linux.tar.gz (uc and its commands,
-# what mise installs) and usecoded-ARCH (the static usecoded uc daemon
+# Builds the Debian packages, uz-ARCH-linux.tar.gz (uz and its commands,
+# what mise installs) and usecoded-ARCH (the static usecoded uz daemon
 # install downloads) with make dist on a v* tag, on x86_64 and on arm, and
 # attaches both sets, with one SHA256SUMS, to the tag's GitHub release. alacritty, python and vim aren't released.
 name: Release
@@ -44,7 +44,7 @@ jobs:
           path: |
             dist/*.deb
             dist/usecoded-*
-            dist/uc-*.tar.gz
+            dist/uz-*.tar.gz
           if-no-files-found: error
 
   release:
@@ -59,7 +59,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Checksums
-        run: cd dist && sha256sum *.deb usecoded-* uc-*.tar.gz > SHA256SUMS
+        run: cd dist && sha256sum *.deb usecoded-* uz-*.tar.gz > SHA256SUMS
       - name: Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -67,4 +67,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --generate-notes
-          gh release upload "$TAG" dist/*.deb dist/usecoded-* dist/uc-*.tar.gz dist/SHA256SUMS --clobber
+          gh release upload "$TAG" dist/*.deb dist/usecoded-* dist/uz-*.tar.gz dist/SHA256SUMS --clobber

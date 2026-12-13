@@ -11,7 +11,7 @@ authors.workspace = true
 publish = false
 
 [[bin]]
-name = "uc-net-ipsec"
+name = "uz-net-ipsec"
 path = "src/main.rs"
 
 [dependencies]

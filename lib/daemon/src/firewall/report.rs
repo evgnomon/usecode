@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `uc net firewall status` in words: the live rules of [`CHAIN`] in both
+//! `uz net firewall status` in words: the live rules of [`CHAIN`] in both
 //! families, read back from `iptables -S`, told as what gets in, from
 //! where and why, rather than as iptables arguments.
 //!
@@ -283,7 +283,7 @@ fn classify(host: &Host, rule: &LiveRule) -> Kind {
             peer: host.names.get(peer).cloned(),
         };
     }
-    // From anyone, or only from the sources `uc kube lock` gave it.
+    // From anyone, or only from the sources `uz kube lock` gave it.
     if proto == "tcp" && host.kube_api && *dport == kube::API_PORT.to_string() {
         return row(port(proto, dport), from, "Kubernetes API", false);
     }
@@ -504,7 +504,7 @@ fn kube_exposure(
             problems.push(format!(
                 "the {fname} NodePorts ({}) are open to anyone: kube-proxy sends them on \
                  before the firewall sees them, and {NODEPORT_CHAIN} isn't there to drop them \
-                 (is the daemon up to date? uc daemon install {name})",
+                 (is the daemon up to date? uz daemon install {name})",
                 kube::NODE_PORTS.replace(':', "-")
             ));
         }
@@ -529,14 +529,14 @@ fn kube_exposure(
     if open("SSH") {
         problems.push(format!(
             "SSH is open to anyone: a Kubernetes node takes it from the bastion only \
-             (a bastion's tcp:22:kube-nodes gateway and uc net mesh apply, or \
-             uc net firewall ssh-from {name} BASTION)"
+             (a bastion's tcp:22:kube-nodes gateway and uz net mesh apply, or \
+             uz net firewall ssh-from {name} BASTION)"
         ));
     }
     if host.kube_api && open("Kubernetes API") {
         problems.push(format!(
             "the Kubernetes API is open to anyone: it should take the nodes and the bastion \
-             only (uc kube lock {name})"
+             only (uz kube lock {name})"
         ));
     }
 }
@@ -584,7 +584,7 @@ pub fn render(host: &Host, live: &[Live]) -> String {
     match &v.state {
         State::Off => {
             out.push_str(&format!(
-                "{name}: firewall off. Every port is open to anyone (uc net firewall enable {name}).\n"
+                "{name}: firewall off. Every port is open to anyone (uz net firewall enable {name}).\n"
             ));
             if !v.filters() {
                 return out;
@@ -593,7 +593,7 @@ pub fn render(host: &Host, live: &[Live]) -> String {
         State::NotApplied => {
             out.push_str(&format!(
                 "{name}: firewall on, but no rules are in force yet: every port is open.\n  \
-                 Is the daemon running? (uc daemon reload {name})\n"
+                 Is the daemon running? (uz daemon reload {name})\n"
             ));
             for problem in &v.problems {
                 out.push_str(&format!("  ! {problem}\n"));
@@ -621,7 +621,7 @@ pub fn render(host: &Host, live: &[Live]) -> String {
     }
     if !v.has_allow {
         out.push_str(&format!(
-            "  Your own rules: none yet (e.g. uc net firewall allow {name} tcp:443).\n"
+            "  Your own rules: none yet (e.g. uz net firewall allow {name} tcp:443).\n"
         ));
     }
     if v.kept {
@@ -683,14 +683,14 @@ pub fn render_cluster(views: &[View]) -> String {
     }
     if !off.is_empty() {
         out.push_str(&format!(
-            "Firewall off at {}: every port is open (uc net firewall enable HOST).\n",
+            "Firewall off at {}: every port is open (uz net firewall enable HOST).\n",
             names(&off)
         ));
     }
     if !pending.is_empty() {
         out.push_str(&format!(
             "Firewall on but no rules in force yet at {}: every port is open \
-             (is the daemon running? uc daemon reload HOST).\n",
+             (is the daemon running? uz daemon reload HOST).\n",
             names(&pending)
         ));
     }
@@ -825,7 +825,7 @@ pub fn render_cluster(views: &[View]) -> String {
     }
     if !filtering.is_empty() && filtering.iter().all(|v| !v.has_allow) {
         out.push_str(
-            "\nYour own rules: none on any host yet (e.g. uc net firewall allow HOST tcp:443).\n",
+            "\nYour own rules: none on any host yet (e.g. uz net firewall allow HOST tcp:443).\n",
         );
     }
     out
@@ -835,34 +835,34 @@ pub fn render_cluster(views: &[View]) -> String {
 mod tests {
     use super::*;
 
-    const V4: &str = "-N UC_FIREWALL
--A UC_FIREWALL -i lo -j ACCEPT
--A UC_FIREWALL -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
--A UC_FIREWALL -p icmp -j ACCEPT
--A UC_FIREWALL -p udp -m udp --sport 67 --dport 68 -j ACCEPT
--A UC_FIREWALL -p tcp -m tcp --dport 6443 -j ACCEPT
--A UC_FIREWALL -i cni0 -j ACCEPT
--A UC_FIREWALL -i flannel.1 -j ACCEPT
--A UC_FIREWALL -i flannel-wg -j ACCEPT
--A UC_FIREWALL -s 2.31.7.49/32 -j ACCEPT
--A UC_FIREWALL -s 37.27.150.180/32 -j ACCEPT
--A UC_FIREWALL -p tcp -m tcp --dport 22 -j ACCEPT
--A UC_FIREWALL -p tcp -m tcp --dport 443 -j ACCEPT
--A UC_FIREWALL -j DROP
+    const V4: &str = "-N UZ_FIREWALL
+-A UZ_FIREWALL -i lo -j ACCEPT
+-A UZ_FIREWALL -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A UZ_FIREWALL -p icmp -j ACCEPT
+-A UZ_FIREWALL -p udp -m udp --sport 67 --dport 68 -j ACCEPT
+-A UZ_FIREWALL -p tcp -m tcp --dport 6443 -j ACCEPT
+-A UZ_FIREWALL -i cni0 -j ACCEPT
+-A UZ_FIREWALL -i flannel.1 -j ACCEPT
+-A UZ_FIREWALL -i flannel-wg -j ACCEPT
+-A UZ_FIREWALL -s 2.31.7.49/32 -j ACCEPT
+-A UZ_FIREWALL -s 37.27.150.180/32 -j ACCEPT
+-A UZ_FIREWALL -p tcp -m tcp --dport 22 -j ACCEPT
+-A UZ_FIREWALL -p tcp -m tcp --dport 443 -j ACCEPT
+-A UZ_FIREWALL -j DROP
 ";
 
-    const V6: &str = "-N UC_FIREWALL
--A UC_FIREWALL -i lo -j ACCEPT
--A UC_FIREWALL -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
--A UC_FIREWALL -p ipv6-icmp -j ACCEPT
--A UC_FIREWALL -p udp -m udp --sport 547 --dport 546 -j ACCEPT
--A UC_FIREWALL -p tcp -m tcp --dport 6443 -j ACCEPT
--A UC_FIREWALL -i cni0 -j ACCEPT
--A UC_FIREWALL -i flannel.1 -j ACCEPT
--A UC_FIREWALL -i flannel-wg -j ACCEPT
--A UC_FIREWALL -p tcp -m tcp --dport 22 -j ACCEPT
--A UC_FIREWALL -p tcp -m tcp --dport 443 -j ACCEPT
--A UC_FIREWALL -j DROP
+    const V6: &str = "-N UZ_FIREWALL
+-A UZ_FIREWALL -i lo -j ACCEPT
+-A UZ_FIREWALL -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A UZ_FIREWALL -p ipv6-icmp -j ACCEPT
+-A UZ_FIREWALL -p udp -m udp --sport 547 --dport 546 -j ACCEPT
+-A UZ_FIREWALL -p tcp -m tcp --dport 6443 -j ACCEPT
+-A UZ_FIREWALL -i cni0 -j ACCEPT
+-A UZ_FIREWALL -i flannel.1 -j ACCEPT
+-A UZ_FIREWALL -i flannel-wg -j ACCEPT
+-A UZ_FIREWALL -p tcp -m tcp --dport 22 -j ACCEPT
+-A UZ_FIREWALL -p tcp -m tcp --dport 443 -j ACCEPT
+-A UZ_FIREWALL -j DROP
 ";
 
     fn host() -> Host {
@@ -929,11 +929,11 @@ mod tests {
     #[test]
     fn rules_it_does_not_know_are_shown_as_they_are() {
         let v4 = V4.replace(
-            "-A UC_FIREWALL -j DROP",
-            "-A UC_FIREWALL -p tcp -m tcp --dport 8080 -j ACCEPT",
+            "-A UZ_FIREWALL -j DROP",
+            "-A UZ_FIREWALL -p tcp -m tcp --dport 8080 -j ACCEPT",
         );
         let text = render(&host(), &live(&v4, V6));
-        assert!(text.contains("-A UC_FIREWALL -p tcp -m tcp --dport 8080 -j ACCEPT  [IPv4]"));
+        assert!(text.contains("-A UZ_FIREWALL -p tcp -m tcp --dport 8080 -j ACCEPT  [IPv4]"));
         assert!(text.contains("! the IPv4 rules don't end in a drop"));
     }
 
@@ -950,16 +950,16 @@ mod tests {
 
     #[test]
     fn a_nodes_ports_by_role_go_on_one_line() {
-        let v4 = "-N UC_FIREWALL
--A UC_FIREWALL -i lo -j ACCEPT
--A UC_FIREWALL -s 81.27.109.188/32 -p tcp -m tcp --dport 6443 -j ACCEPT
--A UC_FIREWALL -s 2.31.7.49/32 -p tcp -m tcp --dport 6443 -j ACCEPT
--A UC_FIREWALL -s 2.31.7.49/32 -p tcp -m tcp --dport 2379:2380 -j ACCEPT
--A UC_FIREWALL -s 2.31.7.49/32 -p tcp -m tcp --dport 10250 -j ACCEPT
--A UC_FIREWALL -s 2.31.7.49/32 -p udp -m udp --dport 8472 -j ACCEPT
--A UC_FIREWALL -s 2.31.7.49/32 -p udp -m udp --dport 51820 -j ACCEPT
--A UC_FIREWALL -s 78.67.202.18/32 -p udp -m udp --dport 51820 -j ACCEPT
--A UC_FIREWALL -j DROP
+        let v4 = "-N UZ_FIREWALL
+-A UZ_FIREWALL -i lo -j ACCEPT
+-A UZ_FIREWALL -s 81.27.109.188/32 -p tcp -m tcp --dport 6443 -j ACCEPT
+-A UZ_FIREWALL -s 2.31.7.49/32 -p tcp -m tcp --dport 6443 -j ACCEPT
+-A UZ_FIREWALL -s 2.31.7.49/32 -p tcp -m tcp --dport 2379:2380 -j ACCEPT
+-A UZ_FIREWALL -s 2.31.7.49/32 -p tcp -m tcp --dport 10250 -j ACCEPT
+-A UZ_FIREWALL -s 2.31.7.49/32 -p udp -m udp --dport 8472 -j ACCEPT
+-A UZ_FIREWALL -s 2.31.7.49/32 -p udp -m udp --dport 51820 -j ACCEPT
+-A UZ_FIREWALL -s 78.67.202.18/32 -p udp -m udp --dport 51820 -j ACCEPT
+-A UZ_FIREWALL -j DROP
 ";
         let host = Host {
             allow: Vec::new(),
@@ -990,7 +990,7 @@ mod tests {
                     && l.contains("WireGuard mesh")),
             "{text}"
         );
-        assert!(!text.contains("UC_FIREWALL -s"), "{text}");
+        assert!(!text.contains("UZ_FIREWALL -s"), "{text}");
     }
 
     #[test]
@@ -1013,18 +1013,18 @@ mod tests {
 
     /// A node of a three-node cluster: two controllers and a worker.
     fn node(name: &str, api: bool, ip_of_others: &[&str]) -> View {
-        let mut v4 = String::from("-N UC_FIREWALL\n-A UC_FIREWALL -i lo -j ACCEPT\n");
+        let mut v4 = String::from("-N UZ_FIREWALL\n-A UZ_FIREWALL -i lo -j ACCEPT\n");
         if api {
-            v4.push_str("-A UC_FIREWALL -p tcp -m tcp --dport 6443 -j ACCEPT\n");
+            v4.push_str("-A UZ_FIREWALL -p tcp -m tcp --dport 6443 -j ACCEPT\n");
         }
-        v4.push_str("-A UC_FIREWALL -i cni0 -j ACCEPT\n");
+        v4.push_str("-A UZ_FIREWALL -i cni0 -j ACCEPT\n");
         for ip in ip_of_others {
-            v4.push_str(&format!("-A UC_FIREWALL -s {ip}/32 -j ACCEPT\n"));
+            v4.push_str(&format!("-A UZ_FIREWALL -s {ip}/32 -j ACCEPT\n"));
         }
-        v4.push_str("-A UC_FIREWALL -p tcp -m tcp --dport 22 -j ACCEPT\n-A UC_FIREWALL -j DROP\n");
-        let v6 = "-N UC_FIREWALL\n-A UC_FIREWALL -i lo -j ACCEPT\n\
-                  -A UC_FIREWALL -i cni0 -j ACCEPT\n\
-                  -A UC_FIREWALL -p tcp -m tcp --dport 22 -j ACCEPT\n-A UC_FIREWALL -j DROP\n";
+        v4.push_str("-A UZ_FIREWALL -p tcp -m tcp --dport 22 -j ACCEPT\n-A UZ_FIREWALL -j DROP\n");
+        let v6 = "-N UZ_FIREWALL\n-A UZ_FIREWALL -i lo -j ACCEPT\n\
+                  -A UZ_FIREWALL -i cni0 -j ACCEPT\n\
+                  -A UZ_FIREWALL -p tcp -m tcp --dport 22 -j ACCEPT\n-A UZ_FIREWALL -j DROP\n";
         let host = Host {
             name: name.into(),
             enabled: true,
@@ -1067,7 +1067,7 @@ On every host:
 On cp-1, cp-2:
   tcp 6443   anyone           Kubernetes API (IPv4 only)
 
-Your own rules: none on any host yet (e.g. uc net firewall allow HOST tcp:443).
+Your own rules: none on any host yet (e.g. uz net firewall allow HOST tcp:443).
 "
         );
     }

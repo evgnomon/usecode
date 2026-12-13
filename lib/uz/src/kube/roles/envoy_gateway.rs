@@ -1,0 +1,2334 @@
+// License-Identifier: HGL
+// Copyright (C) The Usecode Authors (see AUTHORS)
+
+//! `envoy_gateway`: the cluster's edge, [Envoy Gateway](https://gateway.envoyproxy.io)
+//! (`oci://docker.io/envoyproxy/gateway-helm`), in place of k3s's Traefik
+//! (ADR-0001).
+//!
+//! Traefik is controller and proxy in one, so the pod on the edge holds an
+//! API token that reads Secrets. Here the two are apart: the controller runs
+//! on the controllers (the `system` zone), and the Envoy proxies get their
+//! config from it over xDS, with no Kubernetes permissions and no token the
+//! API server takes (theirs is for the controller's audience only).
+//!
+//! What the role sets up:
+//!
+//! * The pinned chart in `envoy-gateway-system`, which is labelled
+//!   `usecode.dev/zone=ingress` so the proxies may tolerate the ingress
+//!   zone's taint. Its own CRDs follow the chart on every run; the Gateway
+//!   API CRDs it brings (the experimental channel, with `TCPRoute`,
+//!   `UDPRoute` and `TLSRoute`) only go in where the cluster has none of its
+//!   own, so the ones k3s's Traefik installed stay as they are.
+//! * One `GatewayClass`, `usecode`, whose `EnvoyProxy` merges every role's
+//!   Gateway onto one fleet of Envoys behind one `LoadBalancer`, with
+//!   `externalTrafficPolicy: Local` so the backends see who connected. The
+//!   Envoys run on every ingress node when the cluster has an ingress zone,
+//!   else on every worker, as Traefik does.
+//! * The `edge` Gateway: port 80 for every name. The roles put their
+//!   HTTP-to-HTTPS redirects on it, and cert-manager its HTTP-01 answers.
+//!   Each role brings its own Gateway for 443 (see [`Site`]), so its
+//!   certificate stays in its own namespace.
+//! * The `letsencrypt` ClusterIssuer, answering HTTP-01 through the edge,
+//!   once cert-manager is there (`lib/infra/k8s/cert-manager/install.sh`,
+//!   which turns its Gateway API support on).
+//!
+//! Ports that aren't HTTP (mail, DNS, git over SSH) are a [`Passthrough`]:
+//! a role's own Gateway with TCP and UDP listeners, and routes that pass
+//! the bytes through, with the PROXY protocol where the backend wants the
+//! client's address. Once the edge is Envoy's alone, every backend's
+//! namespace takes connections only from the Envoys ([`edge_only`]).
+//!
+//! While Traefik still runs, its ServiceLB pods hold ports 80 and 443, so
+//! Envoy stays inert: the roles keep their Ingresses for Traefik next to
+//! their Gateways, and the issuer keeps answering through Traefik. Once
+//! Traefik is off (`uz kube traefik off`, on every controller), Envoy takes
+//! the ports, and the next `uz kube sync` deletes what the roles left for
+//! Traefik ([`forget_traefik`]), moves the issuer over, and moves mail and
+//! DNS from their own `LoadBalancer`s onto the edge ([`release_lb`]).
+//!
+//! Every HTTPS Gateway in the class, a role's or not, runs behind
+//! [Coraza](https://coraza.io), a web application firewall with the OWASP
+//! Core Rule Set, as a Wasm filter in the Envoys themselves
+//! ([coraza-proxy-wasm](https://github.com/corazawaf/coraza-proxy-wasm)).
+//! No third party ends TLS or sees the traffic. Each Gateway gets an
+//! `EnvoyExtensionPolicy` with the module pinned by digest and
+//! `failOpen: false`, so a module that won't load means a 5xx, never
+//! traffic that skipped the WAF. The controller fetches the module and
+//! hands it to the Envoys, so the ingress nodes still need no way out:
+//! from a copy the role keeps in `registry_host` when the cluster has a
+//! registry, pulled with its login through a ReferenceGrant, else from
+//! ghcr.io. Floods are not Coraza's; nor is traffic whose TLS ends in the
+//! app (the registry, mail, Forgejo SSH).
+//!
+//! Variables (`-e` or the user config):
+//!
+//! * `envoy_gateway_version`: the chart version (default: the one this role
+//!   was written against).
+//! * `envoy_gateway_memory`: the Envoys' memory limit (default: 3Gi with
+//!   the WAF on, enough for about 10 namespaces of sites; 512Mi without).
+//!   The WAF waits for Envoys with enough for its policies.
+//! * `envoy_gateway_waf`: `off`, `detect` (log what the rules would block)
+//!   or `block` (default: `block`).
+//! * `envoy_gateway_waf_sites`: a Gateway's own mode, by its name or
+//!   `namespace/name`, e.g. `{forgejo: detect, rustfs: off}`.
+//! * `envoy_gateway_waf_directives`: Coraza directives of a namespace's
+//!   own, by namespace, run before the Core Rule Set: exclusions such as
+//!   `SecRule REQUEST_FILENAME "@beginsWith /upload" "id:10200,phase:1,pass,nolog,ctl:ruleRemoveById=920420"`.
+//!   uz's own sites bring theirs (the console's in
+//!   [`console::WAF_DIRECTIVES`](super::console::WAF_DIRECTIVES)).
+
+use crate::configure::ctx::Ctx;
+use crate::configure::engine::{Outcome, Plan, Task};
+use crate::configure::modules::copy;
+use crate::configure::vars::Vars;
+use crate::kube::cluster::{
+    CONTROL_PLANE, Cluster, TRAEFIK_CLASS, ZONE_INGRESS, ZONE_LABEL, ZONE_TAINT_KEY,
+};
+use crate::kube::oci::{self, Repo};
+use crate::kube::roles::console::{registry_auth, registry_login};
+use crate::kube::{apply, files_dir, get_json, helm, kubectl, var};
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
+use std::path::Path;
+use std::sync::Arc;
+
+pub const NAMESPACE: &str = "envoy-gateway-system";
+const RELEASE: &str = "envoy-gateway";
+const CHART: &str = "oci://docker.io/envoyproxy/gateway-helm";
+/// The chart version this role was written against. It brings Gateway API
+/// v1.6.1.
+const CHART_VERSION: &str = "v1.10.0";
+const CONTROLLER: &str = "gateway.envoyproxy.io/gatewayclass-controller";
+/// The GatewayClass every role's Gateway is in, and its EnvoyProxy.
+pub const CLASS: &str = "usecode";
+/// The Gateway that takes port 80.
+pub const EDGE: &str = "edge";
+/// Its one listener.
+pub const EDGE_HTTP: &str = "http";
+/// The ClusterIssuer every role's certificate comes from.
+pub const ISSUER: &str = "letsencrypt";
+/// The label EG puts on the Envoys and their Service.
+pub const OWNING_CLASS: &str = "gateway.envoyproxy.io/owning-gatewayclass";
+/// The labels ServiceLB puts on the pods that publish a `LoadBalancer`.
+const LB_SERVICE: &str = "svccontroller.k3s.cattle.io/svcname";
+const LB_NAMESPACE: &str = "svccontroller.k3s.cattle.io/svcnamespace";
+/// ServiceLB (k3s's `LoadBalancer`) only runs on nodes with this label
+/// once any node has it: `uz kube enable --zone ingress` gives it the
+/// ingress nodes.
+pub const ENABLE_LB: &str = "svccontroller.k3s.cattle.io/enablelb";
+/// The tolerations ServiceLB's pods get for a Service.
+const LB_TOLERATIONS: &str = "svccontroller.k3s.cattle.io/tolerations";
+/// The taint hardened controllers carry, which `system` pods tolerate.
+const CRITICAL_ADDONS: &str = "CriticalAddonsOnly";
+/// The audiences the k3s API server takes tokens for.
+const API_AUDIENCES: [&str; 2] = ["https://kubernetes.default.svc.cluster.local", "k3s"];
+/// The task the roles' Gateways wait for: the class and the edge exist.
+pub const READY: &str = "envoy_gateway/edge";
+/// The roles whose Gateways the WAF waits for, so a Gateway made in this
+/// run gets its policy in this run too.
+const SITE_ROLES: [&str; 4] = ["forgejo/*", "rustfs/*", "console/*", "mail/*"];
+/// Where coraza-proxy-wasm is published, and its repository.
+const CORAZA_SOURCE: &str = "ghcr.io";
+const CORAZA_REPO: &str = "corazawaf/coraza-proxy-wasm";
+/// The release pinned: Coraza 3.3.3 with CRS 4.14.0.
+const CORAZA_VERSION: &str = "0.6.0";
+/// Its image manifest (`linux/amd64`; the module itself runs anywhere).
+/// Envoy Gateway refuses an image with any other digest.
+const CORAZA_DIGEST: &str = "65d6009b9da2e8965e592a08b74a86725435fc01aa39c756dce0bd5ea64b3f4e";
+/// The label on every WAF policy the role made.
+const WAF_LABEL: &str = "usecode.dev/waf";
+/// The registry's login the controller pulls the module with, and the
+/// ReferenceGrant that lets the policies name it.
+const WAF_PULL: &str = "waf-pull";
+/// How much of a request body Envoy may hold for Coraza: more than the
+/// 128KiB `SecRequestBodyLimit` of its recommended settings, plus a chunk.
+const WAF_BUFFER: &str = "1Mi";
+/// The Envoys' memory limit, unless `envoy_gateway_memory` says otherwise.
+const MEMORY: &str = "512Mi";
+/// The default with the WAF on: about 10 policies' worth (see
+/// [`waf_memory_mib`]); on core, 7 take each Envoy to ~1.2Gi.
+const WAF_MEMORY: &str = "3Gi";
+
+/// How the WAF treats a Gateway's requests.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Waf {
+    /// No policy.
+    Off,
+    /// The rules run and log, and let everything through.
+    Detect,
+    /// A request the rules match gets 403.
+    #[default]
+    Block,
+}
+
+impl Waf {
+    /// `off`, `detect` or `block`; YAML 1.1's `off` (false) too.
+    fn parse(value: &Value) -> Result<Waf> {
+        match value {
+            Value::Bool(false) => Ok(Waf::Off),
+            Value::String(s) => match s.trim().to_lowercase().as_str() {
+                "off" | "false" => Ok(Waf::Off),
+                "detect" => Ok(Waf::Detect),
+                "block" => Ok(Waf::Block),
+                other => bail!("{other:?} is not off, detect or block"),
+            },
+            other => bail!("{other} is not off, detect or block"),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Waf::Off => "off",
+            Waf::Detect => "detect",
+            Waf::Block => "block",
+        }
+    }
+
+    /// Coraza's `SecRuleEngine` for it.
+    fn engine(self) -> &'static str {
+        match self {
+            Waf::Off => "Off",
+            Waf::Detect => "DetectionOnly",
+            Waf::Block => "On",
+        }
+    }
+}
+
+/// What the user decided, from the variables, and what the cluster is.
+#[derive(Debug, Clone, Default)]
+pub struct Settings {
+    pub version: String,
+    /// The ingress nodes, where the Envoys run; none means the workers.
+    pub ingress_nodes: Vec<String>,
+    /// k3s's Traefik still runs.
+    pub traefik: bool,
+    /// The WAF's mode for every HTTPS Gateway.
+    pub waf: Waf,
+    /// Gateways with a mode of their own, by `namespace/name` or name.
+    pub waf_sites: BTreeMap<String, Waf>,
+    /// Directives of a namespace's own, from `envoy_gateway_waf_directives`.
+    pub waf_directives: BTreeMap<String, Vec<String>>,
+    /// `registry_host`, which keeps the copy of the module the controller
+    /// pulls, when the cluster has a registry.
+    pub registry: Option<String>,
+    /// The Envoys' memory limit.
+    pub memory: String,
+}
+
+impl Settings {
+    pub fn load(vars: &Vars, cluster: &Cluster) -> Result<Settings> {
+        let waf = match var::<Value>(vars, "envoy_gateway_waf")? {
+            Some(v) => Waf::parse(&v).context("envoy_gateway_waf")?,
+            None => Waf::default(),
+        };
+        let waf_sites = var::<BTreeMap<String, Value>>(vars, "envoy_gateway_waf_sites")?
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(site, v)| {
+                let mode =
+                    Waf::parse(&v).with_context(|| format!("envoy_gateway_waf_sites.{site}"))?;
+                Ok((site, mode))
+            })
+            .collect::<Result<_>>()?;
+        let registry = var::<String>(vars, "registry_host")?
+            .map(|n| n.trim().trim_end_matches('.').to_lowercase())
+            .filter(|n| !n.is_empty());
+        Ok(Settings {
+            version: var(vars, "envoy_gateway_version")?.unwrap_or_else(|| CHART_VERSION.into()),
+            memory: String::new(),
+            ingress_nodes: cluster
+                .ingress_nodes()
+                .iter()
+                .map(|n| n.name.clone())
+                .collect(),
+            traefik: cluster.traefik(),
+            waf,
+            waf_sites,
+            waf_directives: var(vars, "envoy_gateway_waf_directives")?.unwrap_or_default(),
+            registry,
+        }
+        .with_memory(var(vars, "envoy_gateway_memory")?))
+    }
+
+    /// Sets the memory limit: the one given, else enough for the WAF when
+    /// it's on anywhere.
+    fn with_memory(mut self, memory: Option<String>) -> Settings {
+        self.memory =
+            memory.unwrap_or_else(|| if self.waf_used() { WAF_MEMORY } else { MEMORY }.into());
+        self
+    }
+
+    /// The directives a namespace's WAF runs before the Core Rule Set:
+    /// uz's own for its sites, then the user's.
+    fn waf_extra(&self, namespace: &str) -> Vec<String> {
+        let builtin: &[&str] = match namespace {
+            super::console::NAMESPACE => super::console::WAF_DIRECTIVES,
+            super::mail::NAMESPACE => super::mail::WAF_DIRECTIVES,
+            super::forgejo::NAMESPACE => super::forgejo::WAF_DIRECTIVES,
+            _ => &[],
+        };
+        builtin
+            .iter()
+            .map(|d| d.to_string())
+            .chain(
+                self.waf_directives
+                    .get(namespace)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            )
+            .collect()
+    }
+
+    fn zoned(&self) -> bool {
+        !self.ingress_nodes.is_empty()
+    }
+
+    /// The mode for the Gateway `namespace/name`.
+    pub fn waf_for(&self, namespace: &str, name: &str) -> Waf {
+        self.waf_sites
+            .get(&format!("{namespace}/{name}"))
+            .or_else(|| self.waf_sites.get(name))
+            .copied()
+            .unwrap_or(self.waf)
+    }
+
+    /// Whether any Gateway can have the WAF on.
+    fn waf_used(&self) -> bool {
+        self.waf != Waf::Off || self.waf_sites.values().any(|m| *m != Waf::Off)
+    }
+
+    /// The module's image, by digest.
+    pub fn waf_image(&self) -> String {
+        let host = self.registry.as_deref().unwrap_or(CORAZA_SOURCE);
+        format!("{host}/{CORAZA_REPO}@sha256:{CORAZA_DIGEST}")
+    }
+
+    /// The Gateways the WAF covers, by namespace and mode: each group is
+    /// one policy, so one Coraza per Envoy thread, not one per Gateway.
+    pub fn waf_groups(
+        &self,
+        gateways: &[(String, String)],
+    ) -> BTreeMap<(String, Waf), Vec<String>> {
+        let mut groups: BTreeMap<(String, Waf), Vec<String>> = BTreeMap::new();
+        for (ns, name) in gateways {
+            let mode = self.waf_for(ns, name);
+            if mode != Waf::Off {
+                groups
+                    .entry((ns.clone(), mode))
+                    .or_default()
+                    .push(name.clone());
+            }
+        }
+        groups
+    }
+
+    /// The `EnvoyExtensionPolicy` that puts Coraza in `mode` on the
+    /// `gateways` of `namespace`.
+    pub fn waf_policy(&self, namespace: &str, mode: Waf, gateways: &[String]) -> Value {
+        let mut image = json!({"url": self.waf_image(), "sha256": CORAZA_DIGEST});
+        if self.registry.is_some() {
+            image["pullSecretRef"] =
+                json!({"kind": "Secret", "name": WAF_PULL, "namespace": NAMESPACE});
+        }
+        json!({
+            "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+            "kind": "EnvoyExtensionPolicy",
+            "metadata": {
+                "name": waf_policy_name(mode, self.waf),
+                "namespace": namespace,
+                "labels": {WAF_LABEL: mode.name()},
+            },
+            "spec": {
+                "targetRefs": targets(gateways),
+                "wasm": [{
+                    "name": "coraza",
+                    "code": {"type": "Image", "image": image},
+                    "config": {
+                        "directives_map": {"default": waf_directives(mode, &self.waf_extra(namespace))},
+                        "default_directives": "default",
+                    },
+                    // A module that won't load means a 5xx, not traffic
+                    // that skipped the WAF.
+                    "failOpen": false,
+                }],
+            },
+        })
+    }
+
+    /// The memory limit, in MiB, when it reads as a quantity.
+    fn memory_mib(&self) -> Option<u64> {
+        mebibytes(&self.memory)
+    }
+
+    /// The ReferenceGrant that lets the policies in `namespaces` pull with
+    /// the registry's login in envoy-gateway-system, when there's a registry.
+    fn waf_grant(&self, namespaces: &BTreeSet<&str>) -> Option<Value> {
+        self.registry.as_ref()?;
+        if namespaces.is_empty() {
+            return None;
+        }
+        let from: Vec<Value> = namespaces
+            .iter()
+            .map(|ns| {
+                json!({"group": "gateway.envoyproxy.io", "kind": "EnvoyExtensionPolicy", "namespace": ns})
+            })
+            .collect();
+        Some(json!({
+            "apiVersion": "gateway.networking.k8s.io/v1beta1",
+            "kind": "ReferenceGrant",
+            "metadata": {"name": WAF_PULL, "namespace": NAMESPACE},
+            "spec": {"from": from, "to": [{"group": "", "kind": "Secret", "name": WAF_PULL}]},
+        }))
+    }
+
+    /// The chart values: the controller on the controllers.
+    pub fn values(&self) -> Value {
+        json!({
+            "deployment": {"pod": {
+                "nodeSelector": {CONTROL_PLANE: "true"},
+                "tolerations": [{"key": CRITICAL_ADDONS, "operator": "Exists"}],
+            }},
+        })
+    }
+
+    /// The namespace, the EnvoyProxy, the GatewayClass and the edge.
+    pub fn manifest(&self) -> Value {
+        let ingress_toleration = json!({
+            "key": ZONE_TAINT_KEY,
+            "operator": "Equal",
+            "value": ZONE_INGRESS,
+            "effect": "NoExecute",
+        });
+        let (placement, tolerations) = if self.zoned() {
+            (
+                json!({"key": ZONE_LABEL, "operator": "In", "values": [ZONE_INGRESS]}),
+                json!([ingress_toleration]),
+            )
+        } else {
+            (
+                json!({"key": CONTROL_PLANE, "operator": "DoesNotExist"}),
+                json!([]),
+            )
+        };
+        let mut service = json!({
+            "type": "LoadBalancer",
+            // Keeps the clients' addresses; every node ServiceLB answers on
+            // runs an Envoy, so none drops what it takes.
+            "externalTrafficPolicy": "Local",
+        });
+        if self.zoned() {
+            // ServiceLB's pods run in kube-system, which may tolerate it.
+            service["annotations"] =
+                json!({LB_TOLERATIONS: json!([ingress_toleration]).to_string()});
+        }
+        let proxy = json!({
+            "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+            "kind": "EnvoyProxy",
+            "metadata": {"name": CLASS, "namespace": NAMESPACE},
+            "spec": {
+                // One fleet and one LoadBalancer for every role's Gateway.
+                "mergeGateways": true,
+                "provider": {"type": "Kubernetes", "kubernetes": {
+                    "envoyDaemonSet": {
+                        "pod": {
+                            "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+                                "nodeSelectorTerms": [{"matchExpressions": [placement]}],
+                            }}},
+                            "tolerations": tolerations,
+                        },
+                        "container": {"resources": {
+                            "requests": {"cpu": "50m", "memory": "64Mi"},
+                            "limits": {"memory": self.memory},
+                        }},
+                    },
+                    "envoyService": service,
+                }},
+            },
+        });
+        let class = json!({
+            "apiVersion": "gateway.networking.k8s.io/v1",
+            "kind": "GatewayClass",
+            "metadata": {"name": CLASS},
+            "spec": {
+                "controllerName": CONTROLLER,
+                "parametersRef": {
+                    "group": "gateway.envoyproxy.io",
+                    "kind": "EnvoyProxy",
+                    "name": CLASS,
+                    "namespace": NAMESPACE,
+                },
+            },
+        });
+        let edge = json!({
+            "apiVersion": "gateway.networking.k8s.io/v1",
+            "kind": "Gateway",
+            "metadata": {"name": EDGE, "namespace": NAMESPACE},
+            "spec": {
+                "gatewayClassName": CLASS,
+                "listeners": [{
+                    "name": EDGE_HTTP,
+                    "port": 80,
+                    "protocol": "HTTP",
+                    "allowedRoutes": {"namespaces": {"from": "All"}},
+                }],
+            },
+        });
+        json!({"apiVersion": "v1", "kind": "List", "items": [proxy, class, edge]})
+    }
+
+    /// The `letsencrypt` ClusterIssuer: HTTP-01 through Traefik while it
+    /// runs, through the edge after.
+    pub fn issuer(&self) -> Value {
+        let solver = if self.traefik {
+            json!({"ingress": {"ingressClassName": TRAEFIK_CLASS}})
+        } else {
+            json!({"gatewayHTTPRoute": {"parentRefs": [{
+                "kind": "Gateway",
+                "name": EDGE,
+                "namespace": NAMESPACE,
+                "sectionName": EDGE_HTTP,
+            }]}})
+        };
+        json!({
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "ClusterIssuer",
+            "metadata": {"name": ISSUER},
+            "spec": {"acme": {
+                "server": "https://acme-v02.api.letsencrypt.org/directory",
+                "privateKeySecretRef": {"name": "letsencrypt-account-key"},
+                "solvers": [{"http01": solver}],
+            }},
+        })
+    }
+}
+
+/// The namespace the Envoys run in, labelled into the ingress zone.
+fn namespace() -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": {"name": NAMESPACE, "labels": {ZONE_TAINT_KEY: ZONE_INGRESS}},
+    })
+}
+
+/// The name of a namespace's WAF policies in `mode`: `waf` for the
+/// cluster's own mode, `waf-<mode>` for sites set apart. Switching the
+/// cluster's mode then changes the policy in place, which the Envoys take
+/// at once; a new policy fails closed for a few seconds while they load
+/// the module.
+fn waf_policy_name(mode: Waf, default: Waf) -> String {
+    if mode == default {
+        "waf".into()
+    } else {
+        format!("waf-{}", mode.name())
+    }
+}
+
+/// `targetRefs` for the Gateways `names`.
+fn targets(names: &[String]) -> Value {
+    names
+        .iter()
+        .map(|name| json!({"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": name}))
+        .collect()
+}
+
+/// What the Envoys need, in MiB, for `policies` WAF policies: Envoy
+/// itself, and one Coraza with the Core Rule Set per policy per thread
+/// (3 threads on 2 CPUs), with room to grow. On core, 7 policies take
+/// each Envoy to ~1.15Gi, about 160MiB a policy; this asks for 256MiB.
+fn waf_memory_mib(policies: usize) -> u64 {
+    256 + 256 * policies as u64
+}
+
+/// A Kubernetes memory quantity in MiB: `512Mi`, `3Gi`, `1G`, bytes.
+fn mebibytes(quantity: &str) -> Option<u64> {
+    let q = quantity.trim();
+    let split = q
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(q.len());
+    let (number, unit) = q.split_at(split);
+    let number: f64 = number.parse().ok()?;
+    let bytes = match unit {
+        "" => 1.0,
+        "Ki" => 1024.0,
+        "Mi" => 1024.0 * 1024.0,
+        "Gi" => 1024.0 * 1024.0 * 1024.0,
+        "Ti" => 1024.0_f64.powi(4),
+        "k" => 1e3,
+        "M" => 1e6,
+        "G" => 1e9,
+        "T" => 1e12,
+        _ => return None,
+    };
+    Some((number * bytes / (1024.0 * 1024.0)) as u64)
+}
+
+/// Coraza's directives: the recommended settings (which alone only
+/// detect), the mode, the CRS setup, `extra` (exclusions that act at run
+/// time, before the rules they touch), then the Core Rule Set.
+fn waf_directives(mode: Waf, extra: &[String]) -> Vec<String> {
+    let mut directives: Vec<String> = vec![
+        "Include @recommended-conf".into(),
+        format!("SecRuleEngine {}", mode.engine()),
+        // The recommended settings hold back up to 512KiB of every HTML or
+        // text response to read it, more than Envoy buffers (32KiB), which
+        // breaks big pages; and a rule on the response can't block once
+        // the headers are on their way anyway.
+        "SecResponseBodyAccess Off".into(),
+        "Include @crs-setup-conf".into(),
+    ];
+    directives.extend(extra.iter().cloned());
+    directives.push("Include @owasp_crs/*.conf".into());
+    directives
+}
+
+/// The `BackendTrafficPolicy` that lets Envoy hold as much of a request
+/// body as Coraza reads (the first 128KiB) on the WAF's Gateways: past
+/// its own 32KiB, Envoy turns the request down with 413. `LimitOnly`
+/// raises the limit and buffers nothing itself, so uploads still stream.
+fn waf_buffer(namespace: &str, name: &str, gateways: &[String]) -> Value {
+    json!({
+        "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+        "kind": "BackendTrafficPolicy",
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": {WAF_LABEL: "buffer"},
+        },
+        "spec": {
+            "targetRefs": targets(gateways),
+            "requestBuffer": {"limit": WAF_BUFFER, "mode": "LimitOnly"},
+        },
+    })
+}
+
+/// The HTTPS Gateways of the class in a `GatewayList`, as
+/// (namespace, name): the ones the WAF covers.
+fn https_gateways(list: &Value) -> Vec<(String, String)> {
+    list["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|g| g["spec"]["gatewayClassName"] == CLASS)
+        .filter(|g| {
+            g["spec"]["listeners"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|l| l["protocol"] == "HTTPS")
+        })
+        .filter_map(|g| {
+            let meta = &g["metadata"];
+            Some((
+                meta["namespace"].as_str()?.to_string(),
+                meta["name"].as_str()?.to_string(),
+            ))
+        })
+        .collect()
+}
+
+pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()> {
+    let settings = Arc::new(Settings::load(vars, cluster)?);
+    let values_file = files_dir(vars, cluster).join("envoy-gateway-values.yaml");
+    let values_yaml = format!(
+        "# Written by `uz kube sync -t envoy_gateway` for context {}.\n\
+         # It is rewritten on every run: change the variables, not this file.\n{}",
+        cluster.context,
+        serde_yaml::to_string(&settings.values())?
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new("envoy_gateway/report", "Plan the edge: where Envoy runs")
+            .tags(&["envoy_gateway", "edge"])
+            .run(move |ctx| async move { report(&ctx, &c, &s).await }),
+    );
+
+    let c = cluster.clone();
+    let ns = namespace().to_string();
+    plan.add(
+        Task::new(
+            "envoy_gateway/namespace",
+            "Create envoy-gateway-system in the ingress zone",
+        )
+        .tags(&["envoy_gateway", "edge"])
+        .after(["envoy_gateway/report"])
+        .run(move |ctx| async move { apply(&ctx, &c, &ns).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "envoy_gateway/crds",
+            "Install Envoy Gateway's CRDs, and the Gateway API's where missing",
+        )
+        .tags(&["envoy_gateway", "edge"])
+        .after(["envoy_gateway/report"])
+        .run(move |ctx| async move { crds(&ctx, &c, &s).await }),
+    );
+
+    let vf = values_file.clone();
+    plan.add(
+        Task::new("envoy_gateway/files", "Write the chart values")
+            .tags(&["envoy_gateway", "edge"])
+            .after(["envoy_gateway/report"])
+            .run(move |ctx| async move {
+                let outcome = copy::content(&ctx, &values_yaml, &vf, Some(0o644), false).await?;
+                ctx.log(&vf.display().to_string());
+                Ok(outcome)
+            }),
+    );
+
+    let (c, s, vf) = (cluster.clone(), settings.clone(), values_file);
+    plan.add(
+        Task::new(
+            "envoy_gateway/install",
+            "Install Envoy Gateway on the controllers with helm",
+        )
+        .tags(&["envoy_gateway", "edge"])
+        .after([
+            "envoy_gateway/namespace",
+            "envoy_gateway/crds",
+            "envoy_gateway/files",
+        ])
+        .run(move |ctx| async move { install(&ctx, &c, &s, &vf).await }),
+    );
+
+    let (c, manifest) = (cluster.clone(), settings.manifest().to_string());
+    plan.add(
+        Task::new(
+            READY,
+            "Make the usecode GatewayClass, its Envoys and the edge on port 80",
+        )
+        .tags(&["envoy_gateway", "edge"])
+        .after(["envoy_gateway/install"])
+        .run(move |ctx| async move {
+            // Under --check the CRDs may not be there to diff against yet.
+            if ctx.check() && ctx.deps_changed() {
+                return Ok(Outcome::Changed);
+            }
+            apply(&ctx, &c, &manifest).await
+        }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "envoy_gateway/issuer",
+            "Keep the letsencrypt ClusterIssuer answering through the edge",
+        )
+        .tags(&["envoy_gateway", "edge"])
+        .after([READY])
+        .run(move |ctx| async move { issuer(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "envoy_gateway/verify",
+            "Check the Envoys run where they should, with no API token",
+        )
+        .tags(&["envoy_gateway", "edge"])
+        .after([READY])
+        .run(move |ctx| async move { verify(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "envoy_gateway/waf_image",
+            "Keep a copy of the Coraza module in the cluster's registry",
+        )
+        .tags(&["envoy_gateway", "edge", "waf"])
+        .after(["registry/*"])
+        .when(
+            settings.registry.is_some(),
+            "no registry_host: the controller pulls the module from ghcr.io",
+        )
+        .when(settings.waf_used(), "envoy_gateway_waf is off")
+        .run(move |ctx| async move { waf_image(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "envoy_gateway/waf",
+            "Put Coraza, the WAF, on every HTTPS Gateway",
+        )
+        .tags(&["envoy_gateway", "edge", "waf"])
+        .after([READY, "envoy_gateway/waf_image"])
+        .after(SITE_ROLES)
+        .run(move |ctx| async move { waf(&ctx, &c, &s).await }),
+    );
+    Ok(())
+}
+
+/// Copies the pinned coraza-proxy-wasm into `registry_host`, unless it is
+/// there already.
+async fn waf_image(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let Some(registry) = &s.registry else {
+        return Ok(Outcome::Ok);
+    };
+    let digest = format!("sha256:{CORAZA_DIGEST}");
+    let Some(login) = registry_auth(cluster).await else {
+        if ctx.check() {
+            return Ok(Outcome::Changed);
+        }
+        bail!(
+            "the registry has no login yet: run `uz kube sync -t registry` first, \
+             or leave registry_host out to pull the module from {CORAZA_SOURCE}"
+        );
+    };
+    let mut to = Repo::new(registry, CORAZA_REPO, Some(login));
+    if to.has_manifest(&digest).await? {
+        return Ok(Outcome::Ok);
+    }
+    ctx.log(&format!(
+        "copying {CORAZA_SOURCE}/{CORAZA_REPO}:{CORAZA_VERSION} to {registry}"
+    ));
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let mut from = Repo::new(CORAZA_SOURCE, CORAZA_REPO, None);
+    oci::copy(&mut from, &mut to, &digest, CORAZA_VERSION).await?;
+    Ok(Outcome::Changed)
+}
+
+/// Makes sure the Envoys can hold `policies` WAF policies before they get
+/// them: Envoy runs a Coraza per policy per thread, and an Envoy over its
+/// memory limit is killed, which takes the edge down. Waits for the
+/// Envoys to roll out with the limit `envoy_gateway_memory` sets.
+async fn envoys_fit(ctx: &Ctx, cluster: &Cluster, s: &Settings, policies: usize) -> Result<()> {
+    let need = waf_memory_mib(policies);
+    let Some(limit) = s.memory_mib() else {
+        bail!(
+            "envoy_gateway_memory {:?} is not a memory quantity",
+            s.memory
+        );
+    };
+    if limit < need {
+        bail!(
+            "{policies} WAF policies need about {need}Mi for each Envoy, and \
+             envoy_gateway_memory is {}: raise it (e.g. `envoy_gateway_memory: {}Mi`), \
+             or turn sites off with envoy_gateway_waf_sites",
+            s.memory,
+            need.div_ceil(256) * 256
+        );
+    }
+    if ctx.check() {
+        return Ok(());
+    }
+    let selector = envoys();
+    let mut short = Vec::new();
+    for _ in 0..60 {
+        let pods = get_json(
+            ctx,
+            cluster,
+            &["-n", NAMESPACE, "get", "pods", "-l", &selector],
+        )
+        .await?;
+        short = envoys_short(&pods, need);
+        if short.is_empty() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+    bail!(
+        "the Envoys can't hold the WAF's {policies} policies yet ({need}Mi each): {}",
+        short.join(", ")
+    )
+}
+
+/// The Envoy pods in `pods` that aren't ready, or whose limit is under
+/// `need` MiB, and why; none at all is one problem too.
+fn envoys_short(pods: &Value, need: u64) -> Vec<String> {
+    let items = pods["items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        return vec!["no Envoy runs".into()];
+    }
+    let mut short = Vec::new();
+    for pod in &items {
+        let name = pod["metadata"]["name"].as_str().unwrap_or("?");
+        let limit = pod["spec"]["containers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["name"] == "envoy")
+            .and_then(|c| c["resources"]["limits"]["memory"].as_str())
+            .and_then(mebibytes);
+        match limit {
+            Some(l) if l >= need => {}
+            Some(l) => short.push(format!("{name} has {l}Mi")),
+            None => short.push(format!("{name} has no memory limit uz reads")),
+        }
+        if pod["metadata"]["deletionTimestamp"].is_string() || !condition(pod, "Ready") {
+            short.push(format!("{name} is not ready"));
+        }
+    }
+    short
+}
+
+/// Puts a WAF policy on every HTTPS Gateway of the class whose mode isn't
+/// `off`, and takes the role's policies off the rest.
+async fn waf(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    // Under --check the CRDs may not be there to look at yet.
+    if ctx.check() && ctx.deps_changed() {
+        return Ok(Outcome::Changed);
+    }
+    let gateways = https_gateways(&get_json(ctx, cluster, &["get", "gateways", "-A"]).await?);
+    let groups = s.waf_groups(&gateways);
+    let mut policies = Vec::new();
+    let mut covered = Vec::new();
+    for ((ns, mode), names) in &groups {
+        covered.extend(names.iter().map(|n| format!("{ns}/{n} ({})", mode.name())));
+        policies.push(s.waf_policy(ns, *mode, names));
+        policies.push(waf_buffer(ns, &waf_policy_name(*mode, s.waf), names));
+    }
+    if !groups.is_empty() {
+        envoys_fit(ctx, cluster, s, groups.len()).await?;
+    }
+    let mut changed = false;
+
+    let namespaces: BTreeSet<&str> = policies
+        .iter()
+        .filter_map(|p| p["metadata"]["namespace"].as_str())
+        .collect();
+    let mut items = policies.clone();
+    if let Some(grant) = s.waf_grant(&namespaces) {
+        let registry = s.registry.as_deref().unwrap_or_default();
+        let login = registry_login(ctx, cluster, NAMESPACE, WAF_PULL, registry).await?;
+        changed |= matches!(login, Outcome::Changed);
+        items.push(grant);
+    }
+    if !items.is_empty() {
+        let list = json!({"apiVersion": "v1", "kind": "List", "items": items});
+        let applied = apply(ctx, cluster, &list.to_string()).await?;
+        changed |= matches!(applied, Outcome::Changed);
+    }
+
+    // The role's policies on Gateways that are gone or turned off.
+    let key = |p: &Value| {
+        let meta = &p["metadata"];
+        Some((
+            p["kind"].as_str()?.to_string(),
+            meta["namespace"].as_str()?.to_string(),
+            meta["name"].as_str()?.to_string(),
+        ))
+    };
+    let wanted: BTreeSet<_> = policies.iter().filter_map(key).collect();
+    for kind in ["envoyextensionpolicies", "backendtrafficpolicies"] {
+        let have = get_json(ctx, cluster, &["get", kind, "-A", "-l", WAF_LABEL]).await?;
+        for policy in have["items"].as_array().into_iter().flatten() {
+            let Some(found) = key(policy) else { continue };
+            if wanted.contains(&found) {
+                continue;
+            }
+            let (kind, ns, name) = found;
+            ctx.log(&format!("removing the WAF from {ns}: {kind}/{name}"));
+            changed = true;
+            if ctx.check() {
+                continue;
+            }
+            kubectl(ctx, cluster)
+                .args(["-n", &ns, "delete", &kind, &name, "--ignore-not-found"])
+                .output()
+                .await?;
+        }
+    }
+
+    if covered.is_empty() {
+        ctx.log("no HTTPS Gateway has the WAF on");
+    } else {
+        ctx.log(&format!(
+            "Coraza {CORAZA_VERSION} from {} on {}",
+            s.registry.as_deref().unwrap_or(CORAZA_SOURCE),
+            covered.join(", ")
+        ));
+    }
+    Ok(Outcome::changed(changed))
+}
+
+async fn report(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    if s.zoned() {
+        ctx.note(&format!(
+            "Envoy runs on the ingress nodes: {}",
+            s.ingress_nodes.join(", ")
+        ));
+        let unlisted: Vec<&str> = cluster
+            .ingress_nodes()
+            .into_iter()
+            .filter(|n| n.label(ENABLE_LB) != Some("true"))
+            .map(|n| n.name.as_str())
+            .collect();
+        if !unlisted.is_empty() {
+            ctx.note(&format!(
+                "warning: {} lack {ENABLE_LB}=true, so ServiceLB answers on every node; \
+                 `uz kube enable HOST --to CONTROLLER --zone ingress` sets it",
+                unlisted.join(", ")
+            ));
+        }
+    } else {
+        ctx.note("Envoy runs on every worker: the cluster has no ingress zone");
+    }
+    if s.traefik {
+        ctx.note(
+            "k3s's Traefik still holds ports 80 and 443, so Envoy waits behind it and \
+             the roles keep their Ingresses; disable Traefik to cut over",
+        );
+    }
+
+    // cert-manager makes a Gateway's certificates only with its Gateway API
+    // support on.
+    let mut config = String::new();
+    let mut installed = false;
+    for what in ["deployment/cert-manager", "configmaps"] {
+        let out = kubectl(ctx, cluster)
+            .args(["-n", "cert-manager", "get", what, "-o", "json"])
+            .any_code()
+            .read_only()
+            .output()
+            .await?;
+        installed |= out.success() && what.starts_with("deployment");
+        config.push_str(&out.stdout);
+    }
+    if installed
+        && !config.contains("enableGatewayAPI: true")
+        && !config.contains("--enable-gateway-api")
+    {
+        ctx.note(
+            "warning: cert-manager has its Gateway API support off, so the roles' \
+             Gateways get no certificates; run lib/infra/k8s/cert-manager/install.sh",
+        );
+    }
+    Ok(Outcome::Ok)
+}
+
+/// One CRD from the chart.
+#[derive(Deserialize)]
+struct Crd {
+    metadata: CrdMeta,
+    spec: CrdSpec,
+}
+
+#[derive(Deserialize)]
+struct CrdMeta {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct CrdSpec {
+    group: String,
+}
+
+/// The chart's CRDs `kubectl apply` gets: Envoy Gateway's own always, the
+/// Gateway API's only where the cluster has none (`existing`).
+fn wanted_crds(all: &str, existing: &BTreeSet<String>) -> Result<Vec<serde_yaml::Value>> {
+    let mut wanted = Vec::new();
+    for doc in serde_yaml::Deserializer::from_str(all) {
+        let value = serde_yaml::Value::deserialize(doc)?;
+        if value.is_null() {
+            continue;
+        }
+        let crd: Crd = serde_yaml::from_value(value.clone()).context("reading the chart's CRDs")?;
+        let ours = crd.spec.group == "gateway.envoyproxy.io";
+        if ours || !existing.contains(&crd.metadata.name) {
+            wanted.push(value);
+        }
+    }
+    Ok(wanted)
+}
+
+async fn crds(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let shown = ctx
+        .cmd("helm")
+        .args(["show", "crds", CHART, "--version", &s.version])
+        .read_only()
+        .output()
+        .await?;
+    let existing = kubectl(ctx, cluster)
+        .args(["get", "crd", "-o", "name"])
+        .read_only()
+        .output()
+        .await?;
+    let existing: BTreeSet<String> = existing
+        .stdout
+        .lines()
+        .filter_map(|l| {
+            l.trim()
+                .strip_prefix("customresourcedefinition.apiextensions.k8s.io/")
+        })
+        .map(str::to_string)
+        .collect();
+    let wanted = wanted_crds(&shown.stdout, &existing)?;
+    let list = json!({
+        "apiVersion": "v1",
+        "kind": "List",
+        "items": serde_json::to_value(&wanted)?,
+    })
+    .to_string();
+    // Server-side: the CRDs are too big for the last-applied annotation,
+    // and server-side apply says "serverside-applied" changed or not.
+    let diff = kubectl(ctx, cluster)
+        .args(["diff", "--server-side", "--force-conflicts", "-f", "-"])
+        .stdin(list.clone())
+        .ok_codes(&[0, 1])
+        .read_only()
+        .output()
+        .await?;
+    if diff.code == 0 {
+        return Ok(Outcome::Ok);
+    }
+    kubectl(ctx, cluster)
+        .args(["apply", "--server-side", "--force-conflicts", "-f", "-"])
+        .stdin(list)
+        .run_step()
+        .await
+}
+
+async fn install(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    s: &Settings,
+    values_file: &Path,
+) -> Result<Outcome> {
+    let list = helm(ctx, cluster)
+        .args([
+            "list",
+            "-n",
+            NAMESPACE,
+            "--filter",
+            &format!("^{RELEASE}$"),
+            "-o",
+            "json",
+        ])
+        .read_only()
+        .output()
+        .await?;
+    let releases: Vec<Value> = serde_json::from_str(&list.stdout)?;
+    let deployed = releases.first().is_some_and(|r| {
+        r["status"] == "deployed" && r["chart"] == format!("gateway-helm-{}", s.version)
+    });
+    if deployed {
+        let got = helm(ctx, cluster)
+            .args(["get", "values", RELEASE, "-n", NAMESPACE, "-o", "json"])
+            .read_only()
+            .output()
+            .await?;
+        let got: Value = serde_json::from_str(&got.stdout)?;
+        if got == s.values() {
+            return Ok(Outcome::Ok);
+        }
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let installed = helm(ctx, cluster)
+        .args(["upgrade", "--install", RELEASE, CHART, "-n", NAMESPACE])
+        .args(["--version", &s.version])
+        // envoy_gateway/crds sees to them.
+        .arg("--skip-crds")
+        .arg("-f")
+        .arg(values_file.display().to_string())
+        .args(["--wait", "--timeout", "5m"])
+        .output()
+        .await;
+    if let Err(err) = installed {
+        bail!("{err:#}\n\n{}", logs(ctx, cluster).await);
+    }
+    Ok(Outcome::Changed)
+}
+
+async fn issuer(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let crd = kubectl(ctx, cluster)
+        .args(["get", "crd", "clusterissuers.cert-manager.io", "-o", "name"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if !crd.success() {
+        return Ok(Outcome::Skipped(
+            "cert-manager is not installed: lib/infra/k8s/cert-manager/install.sh".into(),
+        ));
+    }
+    let outcome = apply(ctx, cluster, &s.issuer().to_string()).await?;
+    if s.traefik {
+        ctx.log("HTTP-01 answers go through Traefik until it is off");
+    } else {
+        ctx.log(&format!("HTTP-01 answers go through {NAMESPACE}/{EDGE}"));
+    }
+    Ok(outcome)
+}
+
+async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    if ctx.check() && ctx.deps_changed() {
+        return Ok(Outcome::Skipped("checked once it is installed".into()));
+    }
+    let mut problems = Vec::new();
+
+    let class = get_json(ctx, cluster, &["get", "gatewayclass", CLASS]).await?;
+    if !condition(&class, "Accepted") {
+        problems.push(format!(
+            "the GatewayClass {CLASS} is not accepted: {}",
+            message(&class, "Accepted")
+        ));
+    }
+
+    let selector = envoys();
+    // The controller makes the Envoys a little after the class is accepted.
+    let mut pods = Vec::new();
+    for _ in 0..30 {
+        let got = get_json(
+            ctx,
+            cluster,
+            &["-n", NAMESPACE, "get", "pods", "-l", &selector],
+        )
+        .await?;
+        pods = got["items"].as_array().cloned().unwrap_or_default();
+        if !pods.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    }
+    if !pods.is_empty() {
+        let ready = kubectl(ctx, cluster)
+            .args(["-n", NAMESPACE, "wait", "pod", "-l", &selector])
+            .args(["--for=condition=Ready", "--timeout=300s"])
+            .any_code()
+            .read_only()
+            .output()
+            .await?;
+        if !ready.success() {
+            problems.push(format!(
+                "the Envoys are not ready: {}",
+                ready.combined().trim()
+            ));
+        }
+    }
+    if pods.is_empty() {
+        problems.push(format!("no Envoy runs yet (pods with {selector})"));
+    }
+    for pod in &pods {
+        let name = pod["metadata"]["name"].as_str().unwrap_or("?");
+        let node = pod["spec"]["nodeName"].as_str().unwrap_or_default();
+        if s.zoned() && !node.is_empty() && !s.ingress_nodes.iter().any(|n| n == node) {
+            problems.push(format!("{name} runs on {node}, outside the ingress zone"));
+        }
+        problems.extend(token_problems(pod));
+    }
+
+    let services = get_json(
+        ctx,
+        cluster,
+        &["-n", NAMESPACE, "get", "services", "-l", &selector],
+    )
+    .await?;
+    let answers: Vec<String> = answers(&services).iter().map(IpAddr::to_string).collect();
+    if answers.is_empty() {
+        if s.traefik {
+            ctx.note("Envoy has no address yet: Traefik holds ports 80 and 443");
+        } else {
+            problems.push("the Envoys' LoadBalancer has no address yet".into());
+        }
+    } else {
+        ctx.log(&format!("the edge answers on {}", answers.join(", ")));
+    }
+
+    if !problems.is_empty() {
+        bail!("{}\n\n{}", problems.join("\n"), logs(ctx, cluster).await);
+    }
+    Ok(Outcome::Ok)
+}
+
+/// What is wrong with an Envoy pod's credentials: it must get no service
+/// account token, and the token it uses for xDS must not be for the API
+/// server.
+fn token_problems(pod: &Value) -> Vec<String> {
+    let name = pod["metadata"]["name"].as_str().unwrap_or("?");
+    let mut problems = Vec::new();
+    if pod["spec"]["automountServiceAccountToken"] != json!(false) {
+        problems.push(format!("{name} mounts a service account token"));
+    }
+    let tokens = pod["spec"]["volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|v| {
+            v["projected"]["sources"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter(|src| src.get("serviceAccountToken").is_some());
+    for src in tokens {
+        let audience = src["serviceAccountToken"]["audience"]
+            .as_str()
+            .unwrap_or_default();
+        if audience.is_empty() || API_AUDIENCES.contains(&audience) {
+            problems.push(format!(
+                "{name} has a token the API server takes (audience {:?})",
+                if audience.is_empty() {
+                    "the API server's"
+                } else {
+                    audience
+                }
+            ));
+        }
+    }
+    problems
+}
+
+fn condition(obj: &Value, kind: &str) -> bool {
+    obj["status"]["conditions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|c| c["type"] == kind && c["status"] == "True")
+}
+
+fn message(obj: &Value, kind: &str) -> String {
+    obj["status"]["conditions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c["type"] == kind)
+        .and_then(|c| c["message"].as_str())
+        .unwrap_or("no status yet")
+        .to_string()
+}
+
+/// The tail of the controller's logs, for a failure message.
+async fn logs(ctx: &Ctx, cluster: &Cluster) -> String {
+    let args = ["logs", "deployment/envoy-gateway", "--tail=30"];
+    match kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE])
+        .args(args)
+        .any_code()
+        .read_only()
+        .output()
+        .await
+    {
+        Ok(out) => format!(
+            "kubectl {}:\n{}\n",
+            args.join(" "),
+            out.combined().trim_end()
+        ),
+        Err(_) => String::new(),
+    }
+}
+
+/// The header every site answers with over HTTPS, so a browser that has
+/// been there once never tries plain HTTP for it again.
+pub const HSTS: (&str, &str) = ("Strict-Transport-Security", "max-age=31536000");
+
+/// What a role puts on the edge for a name it serves over HTTPS: its own
+/// Gateway with one HTTPS listener for `host` (cert-manager makes the
+/// certificate in `tls_secret`), an HTTPRoute from it to
+/// `service:port` that adds [`HSTS`] to every answer, and a route on the
+/// edge's port 80 that sends plain HTTP to HTTPS.
+#[derive(Debug, Clone, Copy)]
+pub struct Site<'a> {
+    pub namespace: &'a str,
+    /// The Gateway's and the routes' name.
+    pub name: &'a str,
+    pub host: &'a str,
+    pub tls_secret: &'a str,
+    pub service: &'a str,
+    pub port: u16,
+}
+
+impl Site<'_> {
+    /// The Gateway and its routes.
+    pub fn objects(&self) -> Vec<Value> {
+        let meta = |name: &str| json!({"name": name, "namespace": self.namespace});
+        let gateway = json!({
+            "apiVersion": "gateway.networking.k8s.io/v1",
+            "kind": "Gateway",
+            "metadata": {
+                "name": self.name,
+                "namespace": self.namespace,
+                "annotations": {"cert-manager.io/cluster-issuer": ISSUER},
+            },
+            "spec": {
+                "gatewayClassName": CLASS,
+                "listeners": [{
+                    "name": "https",
+                    "port": 443,
+                    "protocol": "HTTPS",
+                    "hostname": self.host,
+                    "tls": {
+                        "mode": "Terminate",
+                        "certificateRefs": [{"kind": "Secret", "name": self.tls_secret}],
+                    },
+                    "allowedRoutes": {"namespaces": {"from": "Same"}},
+                }],
+            },
+        });
+        let route = json!({
+            "apiVersion": "gateway.networking.k8s.io/v1",
+            "kind": "HTTPRoute",
+            "metadata": meta(self.name),
+            "spec": {
+                "parentRefs": [{"name": self.name, "sectionName": "https"}],
+                "hostnames": [self.host],
+                "rules": [{
+                    "backendRefs": [{"name": self.service, "port": self.port}],
+                    // No limit on a request, as with Traefik: a git push or
+                    // an upload is one long one. Envoy still drops an idle one.
+                    "timeouts": {"request": "0s"},
+                    // Browsers keep to HTTPS for the name for a year.
+                    "filters": [{
+                        "type": "ResponseHeaderModifier",
+                        "responseHeaderModifier": {"set": [{"name": HSTS.0, "value": HSTS.1}]},
+                    }],
+                }],
+            },
+        });
+        vec![
+            gateway,
+            route,
+            redirect(self.namespace, self.name, self.host),
+        ]
+    }
+
+    /// The Ingress Traefik serves the name with until it is off. Its
+    /// certificate is the Gateway's too: cert-manager keeps the Ingress's
+    /// and leaves the Gateway's alone while both are there.
+    pub fn traefik_ingress(&self) -> Value {
+        json!({
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "Ingress",
+            "metadata": {
+                "name": self.name,
+                "namespace": self.namespace,
+                "annotations": {
+                    "cert-manager.io/cluster-issuer": ISSUER,
+                    "traefik.ingress.kubernetes.io/router.middlewares":
+                        format!("{}-{TRAEFIK_REDIRECT}@kubernetescrd", self.namespace),
+                },
+            },
+            "spec": {
+                "ingressClassName": TRAEFIK_CLASS,
+                "tls": [{"hosts": [self.host], "secretName": self.tls_secret}],
+                "rules": [{"host": self.host, "http": {"paths": [{
+                    "path": "/",
+                    "pathType": "Prefix",
+                    "backend": {"service": {"name": self.service, "port": {"number": self.port}}},
+                }]}}],
+            },
+        })
+    }
+}
+
+/// The route on the edge's port 80 that sends `host` to HTTPS.
+pub fn redirect(namespace: &str, name: &str, host: &str) -> Value {
+    json!({
+        "apiVersion": "gateway.networking.k8s.io/v1",
+        "kind": "HTTPRoute",
+        "metadata": {"name": format!("{name}-redirect"), "namespace": namespace},
+        "spec": {
+            "parentRefs": [{"name": EDGE, "namespace": NAMESPACE, "sectionName": EDGE_HTTP}],
+            "hostnames": [host],
+            "rules": [{"filters": [{
+                "type": "RequestRedirect",
+                "requestRedirect": {"scheme": "https", "statusCode": 301},
+            }]}],
+        },
+    })
+}
+
+/// The label selector of the Envoys and their Service.
+pub fn envoys() -> String {
+    format!("{OWNING_CLASS}={CLASS}")
+}
+
+/// The addresses a `LoadBalancer` Service answers on, or every Service of
+/// a `List`.
+pub fn answers(services: &Value) -> Vec<IpAddr> {
+    let one = std::slice::from_ref(services);
+    let all = services["items"].as_array().map_or(one, Vec::as_slice);
+    let mut ips: Vec<IpAddr> = all
+        .iter()
+        .flat_map(|svc| {
+            svc["status"]["loadBalancer"]["ingress"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter_map(|i| i["ip"].as_str()?.parse().ok())
+        .collect();
+    ips.sort();
+    ips.dedup();
+    ips
+}
+
+/// Where the edge answers: the addresses of the Envoys' `LoadBalancer`.
+pub async fn edge_addresses(ctx: &Ctx, cluster: &Cluster) -> Result<Vec<IpAddr>> {
+    let services = get_json(
+        ctx,
+        cluster,
+        &["-n", NAMESPACE, "get", "services", "-l", &envoys()],
+    )
+    .await?;
+    Ok(answers(&services))
+}
+
+/// One port a [`Passthrough`] takes.
+#[derive(Debug, Clone, Copy)]
+pub struct Port<'a> {
+    /// The listener's name, and its route's after the Gateway's.
+    pub name: &'a str,
+    /// The port the edge answers on, and the backend Service's.
+    pub port: u16,
+    pub udp: bool,
+}
+
+/// What a role puts on the edge for ports that aren't HTTP: mail, DNS,
+/// git over SSH. A Gateway of its own with a TCP or UDP listener for each
+/// port, and a `TCPRoute` or `UDPRoute` from it to the same port of
+/// `service`. Envoy passes the bytes through as they are, so TLS (mail's
+/// implicit and STARTTLS alike) ends at the backend, and no key of it sits
+/// in the ingress zone. With `proxy_protocol`, Envoy opens every TCP
+/// connection with a PROXY protocol v2 header, so the backend still sees
+/// who connected; the backend has to expect it.
+#[derive(Debug, Clone, Copy)]
+pub struct Passthrough<'a> {
+    pub namespace: &'a str,
+    /// The Gateway's name.
+    pub name: &'a str,
+    pub service: &'a str,
+    pub ports: &'a [Port<'a>],
+    pub proxy_protocol: bool,
+}
+
+impl Passthrough<'_> {
+    pub fn route_name(&self, port: &Port) -> String {
+        format!("{}-{}", self.name, port.name)
+    }
+
+    /// The Gateway, its routes, and the policy that turns the PROXY
+    /// protocol on.
+    pub fn objects(&self) -> Vec<Value> {
+        let kind = |p: &Port| if p.udp { "UDPRoute" } else { "TCPRoute" };
+        let listeners: Vec<Value> = self
+            .ports
+            .iter()
+            .map(|p| {
+                json!({
+                    "name": p.name,
+                    "port": p.port,
+                    "protocol": if p.udp { "UDP" } else { "TCP" },
+                    "allowedRoutes": {
+                        "namespaces": {"from": "Same"},
+                        "kinds": [{"kind": kind(p)}],
+                    },
+                })
+            })
+            .collect();
+        let mut objects = vec![json!({
+            "apiVersion": "gateway.networking.k8s.io/v1",
+            "kind": "Gateway",
+            "metadata": {"name": self.name, "namespace": self.namespace},
+            "spec": {"gatewayClassName": CLASS, "listeners": listeners},
+        })];
+        objects.extend(self.ports.iter().map(|p| {
+            json!({
+                "apiVersion": "gateway.networking.k8s.io/v1",
+                "kind": kind(p),
+                "metadata": {"name": self.route_name(p), "namespace": self.namespace},
+                "spec": {
+                    "parentRefs": [{"name": self.name, "sectionName": p.name}],
+                    "rules": [{"backendRefs": [{"name": self.service, "port": p.port}]}],
+                },
+            })
+        }));
+        let tcp: Vec<Value> = self
+            .ports
+            .iter()
+            .filter(|p| !p.udp)
+            .map(|p| {
+                json!({
+                    "group": "gateway.networking.k8s.io",
+                    "kind": "TCPRoute",
+                    "name": self.route_name(p),
+                })
+            })
+            .collect();
+        if self.proxy_protocol && !tcp.is_empty() {
+            objects.push(json!({
+                "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+                "kind": "BackendTrafficPolicy",
+                "metadata": {
+                    "name": format!("{}-proxy-protocol", self.name),
+                    "namespace": self.namespace,
+                },
+                "spec": {"targetRefs": tcp, "proxyProtocol": {"version": "V2"}},
+            }));
+        }
+        objects
+    }
+}
+
+/// The headers a client could name another address in, which
+/// [`client_address`] takes off before Envoy looks at a request.
+pub const CLIENT_ADDRESS_HEADERS: [&str; 2] = ["X-Forwarded-For", "Forwarded"];
+
+/// [`client_address`]'s name, for `gateway`.
+pub fn client_address_name(gateway: &str) -> String {
+    format!("{gateway}-client-address")
+}
+
+/// The `ClientTrafficPolicy` that lets the backend behind `gateway` trust
+/// `X-Forwarded-For` for who connected. Envoy adds the address it took the
+/// connection from to the end of that header, after whatever the client
+/// sent, and a backend that reads the first entry (Stalwart does, and
+/// `Forwarded` before it) would go by the client's word: anyone could get
+/// any address banned, or dodge a ban. So the client's own
+/// [`CLIENT_ADDRESS_HEADERS`] go first, before Envoy does anything else
+/// with the request (`earlyRequestHeaders`), and the header the backend
+/// gets holds one address, the one Envoy saw. The Envoys see the client's
+/// own address: their Service keeps it (`externalTrafficPolicy: Local`).
+pub fn client_address(namespace: &str, gateway: &str) -> Value {
+    json!({
+        "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+        "kind": "ClientTrafficPolicy",
+        "metadata": {"name": client_address_name(gateway), "namespace": namespace},
+        "spec": {
+            "targetRefs": [{
+                "group": "gateway.networking.k8s.io",
+                "kind": "Gateway",
+                "name": gateway,
+            }],
+            "headers": {"earlyRequestHeaders": {"remove": CLIENT_ADDRESS_HEADERS}},
+        },
+    })
+}
+
+/// Whether Envoy Gateway took a policy (`ClientTrafficPolicy`,
+/// `BackendTrafficPolicy`, ...): `Accepted` on each Gateway it targets.
+/// Its message when it didn't, else `None`.
+pub fn policy_refused(policy: &Value) -> Option<String> {
+    let ancestors = policy["status"]["ancestors"].as_array();
+    let Some(ancestors) = ancestors.filter(|a| !a.is_empty()) else {
+        return Some("no status yet".into());
+    };
+    // An ancestor carries its conditions itself, not under `status`.
+    let accepted = |a: &Value| {
+        a["conditions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["type"] == "Accepted")
+            .cloned()
+    };
+    ancestors.iter().find_map(|a| match accepted(a) {
+        Some(c) if c["status"] == "True" => None,
+        Some(c) => Some(c["message"].as_str().unwrap_or("not accepted").to_string()),
+        None => Some("no status yet".into()),
+    })
+}
+
+/// The NetworkPolicy that keeps a backend's namespace to connections
+/// from the Envoys, its own pods, and the namespaces in `also` (ADR-0001:
+/// the backends take nothing straight from the internet, or from the
+/// rest of the cluster). The kubelet's probes come from the node, which
+/// k3s's policies always let in.
+pub fn edge_only(namespace: &str, also: &[&str]) -> Value {
+    let mut from = vec![
+        json!({
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": NAMESPACE}},
+            "podSelector": {"matchLabels": {OWNING_CLASS: CLASS}},
+        }),
+        json!({"podSelector": {}}),
+    ];
+    from.extend(also.iter().map(
+        |ns| json!({"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": ns}}}),
+    ));
+    json!({
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": EDGE_ONLY, "namespace": namespace},
+        "spec": {
+            "podSelector": {},
+            "policyTypes": ["Ingress"],
+            "ingress": [{"from": from}],
+        },
+    })
+}
+
+/// [`edge_only`]'s name.
+pub const EDGE_ONLY: &str = "from-the-edge";
+
+/// Adds [`edge_only`] to the kubectl `List` `manifest` once the edge is
+/// Envoy's alone: while Traefik runs, its pods and ServiceLB's reach the
+/// backends from kube-system.
+pub fn guarded(mut manifest: Value, cluster: &Cluster, namespace: &str, also: &[&str]) -> Value {
+    if cluster.traefik() {
+        return manifest;
+    }
+    if let Some(items) = manifest["items"].as_array_mut() {
+        items.push(edge_only(namespace, also));
+    }
+    manifest
+}
+
+/// Takes `namespace/service` off ServiceLB when it is still a
+/// `LoadBalancer`, so its ports are free for the Envoys' own: ServiceLB's
+/// pods hold them on the nodes, and while they do the Envoys' can't start
+/// there, for any port. A role moving its ports onto the edge calls it
+/// before it applies its Gateway.
+pub async fn release_lb(
+    ctx: &Ctx,
+    cluster: &Cluster,
+    namespace: &str,
+    service: &str,
+) -> Result<Outcome> {
+    let found = kubectl(ctx, cluster)
+        .args(["-n", namespace, "get", "service", service])
+        .args(["-o", "jsonpath={.spec.type}"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if !found.success() || found.stdout.trim() != "LoadBalancer" {
+        return Ok(Outcome::Ok);
+    }
+    ctx.log(&format!(
+        "{namespace}/{service} leaves ServiceLB for the edge"
+    ));
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    kubectl(ctx, cluster)
+        .args(["-n", namespace, "delete", "service", service, "--wait"])
+        .output()
+        .await?;
+    // None left is fine too: kubectl says so with an error.
+    kubectl(ctx, cluster)
+        .args(["-n", "kube-system", "wait", "--for=delete", "pod"])
+        .arg("-l")
+        .arg(format!("{LB_SERVICE}={service},{LB_NAMESPACE}={namespace}"))
+        .arg("--timeout=180s")
+        .any_code()
+        .output()
+        .await?;
+    Ok(Outcome::Changed)
+}
+
+/// The Traefik Middleware the roles' Ingresses redirect to HTTPS with.
+pub const TRAEFIK_REDIRECT: &str = "redirect-https";
+
+/// That Middleware, in `namespace`.
+pub fn traefik_redirect(namespace: &str) -> Value {
+    json!({
+        "apiVersion": "traefik.io/v1alpha1",
+        "kind": "Middleware",
+        "metadata": {"name": TRAEFIK_REDIRECT, "namespace": namespace},
+        "spec": {"redirectScheme": {"scheme": "https", "permanent": true}},
+    })
+}
+
+/// Adds the Ingresses Traefik serves `sites` with to the kubectl `List`
+/// `manifest`, and their redirect, while Traefik runs.
+pub fn with_traefik(mut manifest: Value, cluster: &Cluster, sites: &[Site]) -> Value {
+    if !cluster.traefik() || sites.is_empty() {
+        return manifest;
+    }
+    if let Some(items) = manifest["items"].as_array_mut() {
+        items.push(traefik_redirect(sites[0].namespace));
+        items.extend(sites.iter().map(Site::traefik_ingress));
+    }
+    manifest
+}
+
+/// What a role made for Traefik, to delete once Traefik is gone.
+#[derive(Debug, Clone, Default)]
+pub struct Leftovers<'a> {
+    pub namespace: &'a str,
+    pub ingresses: &'a [&'a str],
+    /// Objects of Traefik's own CRDs, as (`kind.traefik.io`, name).
+    pub traefik: &'a [(&'a str, &'a str)],
+    /// The Gateways that take the Ingresses' certificates over.
+    pub gateways: &'a [&'a str],
+}
+
+/// Deletes what a role left for Traefik, once Traefik is gone. The Ingresses
+/// go in the foreground, so the Certificates cert-manager made for them go
+/// with them; then the Gateways are touched, so cert-manager makes their
+/// Certificates anew, from the secrets that are still there.
+pub async fn forget_traefik(ctx: &Ctx, cluster: &Cluster, left: &Leftovers<'_>) -> Result<Outcome> {
+    let ns = left.namespace;
+    let mut gone = Vec::new();
+    let objects = left
+        .ingresses
+        .iter()
+        .map(|i| ("ingress", *i))
+        .chain(left.traefik.iter().copied());
+    for (kind, name) in objects {
+        // A kind whose CRD is gone has nothing left either.
+        let found = kubectl(ctx, cluster)
+            .args(["-n", ns, "get", kind, name, "-o", "name"])
+            .any_code()
+            .read_only()
+            .output()
+            .await?;
+        if !found.success() {
+            continue;
+        }
+        gone.push(format!("{kind}/{name}"));
+        if ctx.check() {
+            continue;
+        }
+        kubectl(ctx, cluster)
+            .args(["-n", ns, "delete", kind, name])
+            .args(["--cascade=foreground", "--wait", "--ignore-not-found"])
+            .output()
+            .await?;
+    }
+    if gone.is_empty() {
+        return Ok(Outcome::Ok);
+    }
+    ctx.log(&format!(
+        "removed what Traefik served in {ns}: {}",
+        gone.join(", ")
+    ));
+    if !ctx.check() && !left.ingresses.is_empty() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or_default();
+        for gateway in left.gateways {
+            kubectl(ctx, cluster)
+                .args(["-n", ns, "annotate", "gateway", gateway, "--overwrite"])
+                .arg(format!("usecode.dev/left-traefik={stamp}"))
+                .any_code()
+                .output()
+                .await?;
+        }
+    }
+    Ok(Outcome::Changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(zoned: bool, traefik: bool) -> Settings {
+        Settings {
+            version: CHART_VERSION.into(),
+            memory: MEMORY.into(),
+            ingress_nodes: if zoned {
+                vec!["ingress-1".into()]
+            } else {
+                vec![]
+            },
+            traefik,
+            waf: Waf::Detect,
+            ..Settings::default()
+        }
+    }
+
+    fn item<'a>(list: &'a Value, kind: &str) -> &'a Value {
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["kind"] == kind)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_controller_runs_on_the_controllers() {
+        let v = settings(false, false).values();
+        assert_eq!(
+            v["deployment"]["pod"]["nodeSelector"][CONTROL_PLANE],
+            "true"
+        );
+        assert_eq!(
+            v["deployment"]["pod"]["tolerations"][0]["key"],
+            CRITICAL_ADDONS
+        );
+    }
+
+    #[test]
+    fn envoy_runs_in_the_ingress_zone_when_there_is_one() {
+        let m = settings(true, false).manifest();
+        let k8s = &item(&m, "EnvoyProxy")["spec"]["provider"]["kubernetes"];
+        let pod = &k8s["envoyDaemonSet"]["pod"];
+        assert_eq!(
+            pod["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
+                [0]["matchExpressions"][0],
+            json!({"key": ZONE_LABEL, "operator": "In", "values": [ZONE_INGRESS]})
+        );
+        assert_eq!(pod["tolerations"][0]["key"], ZONE_TAINT_KEY);
+        assert_eq!(k8s["envoyService"]["externalTrafficPolicy"], "Local");
+        let lb: Value = serde_json::from_str(
+            k8s["envoyService"]["annotations"][LB_TOLERATIONS]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(lb[0]["value"], ZONE_INGRESS);
+    }
+
+    #[test]
+    fn envoy_runs_on_the_workers_without_zones() {
+        let m = settings(false, false).manifest();
+        let k8s = &item(&m, "EnvoyProxy")["spec"]["provider"]["kubernetes"];
+        let pod = &k8s["envoyDaemonSet"]["pod"];
+        assert_eq!(
+            pod["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
+                [0]["matchExpressions"][0],
+            json!({"key": CONTROL_PLANE, "operator": "DoesNotExist"})
+        );
+        assert_eq!(pod["tolerations"], json!([]));
+        assert!(k8s["envoyService"].get("annotations").is_none());
+    }
+
+    #[test]
+    fn every_gateway_shares_one_fleet() {
+        let m = settings(false, false).manifest();
+        assert_eq!(item(&m, "EnvoyProxy")["spec"]["mergeGateways"], true);
+        let class = item(&m, "GatewayClass");
+        assert_eq!(class["spec"]["controllerName"], CONTROLLER);
+        assert_eq!(class["spec"]["parametersRef"]["name"], CLASS);
+        let edge = item(&m, "Gateway");
+        assert_eq!(edge["spec"]["listeners"][0]["port"], 80);
+        assert_eq!(
+            edge["spec"]["listeners"][0]["allowedRoutes"]["namespaces"]["from"],
+            "All"
+        );
+        assert_eq!(
+            namespace()["metadata"]["labels"][ZONE_TAINT_KEY],
+            ZONE_INGRESS
+        );
+    }
+
+    #[test]
+    fn the_issuer_answers_where_port_80_is() {
+        let with = settings(false, true).issuer();
+        let solver = &with["spec"]["acme"]["solvers"][0]["http01"];
+        assert_eq!(solver["ingress"]["ingressClassName"], TRAEFIK_CLASS);
+        let without = settings(false, false).issuer();
+        let solver = &without["spec"]["acme"]["solvers"][0]["http01"];
+        assert_eq!(
+            solver["gatewayHTTPRoute"]["parentRefs"][0],
+            json!({"kind": "Gateway", "name": EDGE, "namespace": NAMESPACE, "sectionName": EDGE_HTTP})
+        );
+    }
+
+    #[test]
+    fn a_site_is_a_gateway_a_route_and_a_redirect() {
+        let site = Site {
+            namespace: "rustfs",
+            name: "rustfs",
+            host: "s3.example.com",
+            tls_secret: "rustfs-tls",
+            service: "rustfs",
+            port: 9000,
+        };
+        let objects = site.objects();
+        let gateway = &objects[0];
+        assert_eq!(
+            gateway["metadata"]["annotations"]["cert-manager.io/cluster-issuer"],
+            ISSUER
+        );
+        let listener = &gateway["spec"]["listeners"][0];
+        assert_eq!(listener["hostname"], "s3.example.com");
+        assert_eq!(listener["tls"]["certificateRefs"][0]["name"], "rustfs-tls");
+        let route = &objects[1];
+        assert_eq!(
+            route["spec"]["rules"][0]["backendRefs"][0],
+            json!({"name": "rustfs", "port": 9000})
+        );
+        assert_eq!(route["spec"]["rules"][0]["timeouts"]["request"], "0s");
+        let filter = &route["spec"]["rules"][0]["filters"][0];
+        assert_eq!(filter["type"], "ResponseHeaderModifier");
+        assert_eq!(
+            filter["responseHeaderModifier"]["set"][0],
+            json!({"name": "Strict-Transport-Security", "value": "max-age=31536000"})
+        );
+        let redirect = &objects[2];
+        assert_eq!(redirect["spec"]["parentRefs"][0]["name"], EDGE);
+        assert_eq!(redirect["spec"]["parentRefs"][0]["namespace"], NAMESPACE);
+        assert_eq!(
+            redirect["spec"]["rules"][0]["filters"][0]["requestRedirect"]["scheme"],
+            "https"
+        );
+        let ingress = site.traefik_ingress();
+        assert_eq!(ingress["spec"]["tls"][0]["secretName"], "rustfs-tls");
+        assert_eq!(ingress["spec"]["ingressClassName"], TRAEFIK_CLASS);
+    }
+
+    #[test]
+    fn the_gateway_api_crds_stay_when_the_cluster_has_them() {
+        let all = "\
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: envoyproxies.gateway.envoyproxy.io}
+spec: {group: gateway.envoyproxy.io}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: gateways.gateway.networking.k8s.io}
+spec: {group: gateway.networking.k8s.io}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: tcproutes.gateway.networking.k8s.io}
+spec: {group: gateway.networking.k8s.io}
+";
+        let existing: BTreeSet<String> = [
+            "envoyproxies.gateway.envoyproxy.io",
+            "gateways.gateway.networking.k8s.io",
+        ]
+        .map(String::from)
+        .into();
+        let names: Vec<String> = wanted_crds(all, &existing)
+            .unwrap()
+            .iter()
+            .map(|c| c["metadata"]["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "envoyproxies.gateway.envoyproxy.io",
+                "tcproutes.gateway.networking.k8s.io"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_envoy_with_an_api_token_is_a_problem() {
+        let pod = |automount: bool, audience: &str| {
+            json!({"metadata": {"name": "envoy"}, "spec": {
+                "automountServiceAccountToken": automount,
+                "volumes": [{"name": "sa-token", "projected": {"sources": [
+                    {"serviceAccountToken": {"audience": audience, "path": "sa-token"}}
+                ]}}],
+            }})
+        };
+        let ok = "envoy-gateway.envoy-gateway-system.svc.cluster.local";
+        assert!(token_problems(&pod(false, ok)).is_empty());
+        assert_eq!(token_problems(&pod(true, ok)).len(), 1);
+        assert_eq!(token_problems(&pod(false, API_AUDIENCES[0])).len(), 1);
+        assert_eq!(token_problems(&pod(false, "")).len(), 1);
+    }
+
+    #[test]
+    fn a_client_cant_name_its_own_address() {
+        let p = client_address("mail", "stalwart");
+        assert_eq!(p["kind"], "ClientTrafficPolicy");
+        assert_eq!(p["metadata"]["name"], "stalwart-client-address");
+        assert_eq!(p["metadata"]["namespace"], "mail");
+        assert_eq!(
+            p["spec"]["targetRefs"],
+            json!([{"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "stalwart"}])
+        );
+        assert_eq!(
+            p["spec"]["headers"]["earlyRequestHeaders"],
+            json!({"remove": ["X-Forwarded-For", "Forwarded"]})
+        );
+        // Envoy appends, so nothing else may decide where it appends.
+        assert!(p["spec"].get("clientIPDetection").is_none());
+    }
+
+    #[test]
+    fn tells_whether_a_policy_was_accepted() {
+        let ancestor = |status: &str, message: &str| {
+            json!({"ancestorRef": {"name": "stalwart"}, "conditions": [
+                {"type": "Accepted", "status": status, "message": message}
+            ]})
+        };
+        let policy = |a: Vec<Value>| json!({"status": {"ancestors": a}});
+        let ok = ancestor("True", "Policy has been accepted.");
+        assert_eq!(policy_refused(&policy(vec![ok.clone()])), None);
+        assert_eq!(
+            policy_refused(&policy(vec![ok, ancestor("False", "conflicts")])).as_deref(),
+            Some("conflicts")
+        );
+        assert_eq!(policy_refused(&json!({})).as_deref(), Some("no status yet"));
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn the_waf_is_coraza_pinned_by_digest_and_never_skipped() {
+        let s = settings(false, false);
+        let p = s.waf_policy("shop", Waf::Detect, &names(&["api", "console"]));
+        assert_eq!(p["metadata"]["name"], "waf");
+        assert_eq!(p["metadata"]["namespace"], "shop");
+        assert_eq!(p["metadata"]["labels"][WAF_LABEL], "detect");
+        assert_eq!(
+            p["spec"]["targetRefs"],
+            json!([
+                {"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "api"},
+                {"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "console"},
+            ])
+        );
+        let wasm = &p["spec"]["wasm"][0];
+        assert_eq!(wasm["failOpen"], false);
+        let image = &wasm["code"]["image"];
+        assert_eq!(wasm["code"]["type"], "Image");
+        assert_eq!(
+            image["url"],
+            format!("ghcr.io/corazawaf/coraza-proxy-wasm@sha256:{CORAZA_DIGEST}")
+        );
+        assert_eq!(image["sha256"], CORAZA_DIGEST);
+        assert!(image.get("pullSecretRef").is_none());
+        assert_eq!(
+            wasm["config"]["directives_map"]["default"],
+            json!([
+                "Include @recommended-conf",
+                "SecRuleEngine DetectionOnly",
+                "SecResponseBodyAccess Off",
+                "Include @crs-setup-conf",
+                "Include @owasp_crs/*.conf",
+            ])
+        );
+        assert_eq!(wasm["config"]["default_directives"], "default");
+
+        let buffer = waf_buffer("console", "waf", &names(&["api", "console"]));
+        assert_eq!(buffer["kind"], "BackendTrafficPolicy");
+        assert_eq!(buffer["metadata"]["name"], "waf");
+        assert_eq!(buffer["spec"]["targetRefs"], p["spec"]["targetRefs"]);
+        assert_eq!(
+            buffer["spec"]["requestBuffer"],
+            json!({"limit": WAF_BUFFER, "mode": "LimitOnly"})
+        );
+        assert!(buffer["metadata"]["labels"].get(WAF_LABEL).is_some());
+
+        let block = s.waf_policy("console", Waf::Block, &names(&["api"]));
+        assert_eq!(block["metadata"]["name"], "waf-block");
+        assert_eq!(
+            block["spec"]["wasm"][0]["config"]["directives_map"]["default"][1],
+            "SecRuleEngine On"
+        );
+    }
+
+    #[test]
+    fn one_policy_per_namespace_and_mode() {
+        let mut s = settings(false, false);
+        s.waf = Waf::Block;
+        s.waf_sites = [
+            ("forgejo".to_string(), Waf::Detect),
+            ("rustfs".to_string(), Waf::Off),
+            ("console/api".to_string(), Waf::Off),
+            ("api".to_string(), Waf::Detect),
+        ]
+        .into();
+        let gateways: Vec<(String, String)> = [
+            ("console", "console"),
+            ("console", "admin"),
+            ("console", "api"),
+            ("forgejo", "forgejo"),
+            ("rustfs", "rustfs"),
+            ("other", "api"),
+            ("other", "web"),
+        ]
+        .iter()
+        .map(|(ns, n)| (ns.to_string(), n.to_string()))
+        .collect();
+        let groups = s.waf_groups(&gateways);
+        let want: BTreeMap<(String, Waf), Vec<String>> = [
+            (
+                ("console".to_string(), Waf::Block),
+                names(&["console", "admin"]),
+            ),
+            (("forgejo".to_string(), Waf::Detect), names(&["forgejo"])),
+            (("other".to_string(), Waf::Detect), names(&["api"])),
+            (("other".to_string(), Waf::Block), names(&["web"])),
+        ]
+        .into();
+        // rustfs is off, and namespace/name wins over the name alone.
+        assert_eq!(groups, want);
+        assert!(s.waf_used());
+        s.waf = Waf::Off;
+        s.waf_sites.clear();
+        assert!(!s.waf_used());
+        assert!(s.waf_groups(&gateways).is_empty());
+    }
+
+    #[test]
+    fn the_waf_waits_for_envoys_with_the_memory_for_it() {
+        assert_eq!(mebibytes("512Mi"), Some(512));
+        assert_eq!(mebibytes("3Gi"), Some(3072));
+        assert_eq!(mebibytes("1.5Gi"), Some(1536));
+        assert_eq!(mebibytes("1G"), Some(953));
+        assert_eq!(mebibytes("1048576"), Some(1));
+        assert_eq!(mebibytes("lots"), None);
+        // core: 7 namespaces with sites behind the WAF, and Forgejo's,
+        // fit in 3Gi.
+        assert!(waf_memory_mib(8) <= 3072);
+        assert!(waf_memory_mib(2) > 512);
+
+        let pod = |name: &str, limit: &str, ready: &str| {
+            json!({
+                "metadata": {"name": name},
+                "spec": {"containers": [
+                    {"name": "envoy", "resources": {"limits": {"memory": limit}}},
+                    {"name": "shutdown-manager"},
+                ]},
+                "status": {"conditions": [{"type": "Ready", "status": ready}]},
+            })
+        };
+        let pods = |items: Vec<Value>| json!({"items": items});
+        assert!(
+            envoys_short(
+                &pods(vec![pod("a", "3Gi", "True"), pod("b", "3Gi", "True")]),
+                2944
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            envoys_short(
+                &pods(vec![pod("a", "3Gi", "True"), pod("b", "512Mi", "True")]),
+                2944
+            ),
+            ["b has 512Mi"]
+        );
+        assert_eq!(
+            envoys_short(&pods(vec![pod("a", "3Gi", "False")]), 2944),
+            ["a is not ready"]
+        );
+        assert_eq!(envoys_short(&pods(vec![]), 640), ["no Envoy runs"]);
+    }
+
+    #[test]
+    fn a_namespace_brings_its_own_directives_before_the_rules() {
+        let mut s = settings(false, false);
+        s.waf_directives = [(
+            "clusterlean".to_string(),
+            vec!["SecRuleRemoveById 920420".to_string()],
+        )]
+        .into();
+        let directives = |ns: &str| {
+            s.waf_policy(ns, Waf::Block, &names(&["web"]))["spec"]["wasm"][0]["config"]
+                ["directives_map"]["default"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d.as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let console = directives("console");
+        let heartbeat = console
+            .iter()
+            .position(|d| d.contains("/hosts/heartbeat"))
+            .unwrap();
+        let crs = console
+            .iter()
+            .position(|d| d == "Include @owasp_crs/*.conf")
+            .unwrap();
+        let setup = console
+            .iter()
+            .position(|d| d == "Include @crs-setup-conf")
+            .unwrap();
+        assert!(setup < heartbeat && heartbeat < crs);
+        assert!(console[heartbeat].contains("ctl:requestBodyAccess=Off"));
+        let mail = directives("mail");
+        let jmap = mail.iter().position(|d| d.contains("/jmap")).unwrap();
+        assert!(
+            jmap < mail
+                .iter()
+                .position(|d| d == "Include @owasp_crs/*.conf")
+                .unwrap()
+        );
+        assert!(
+            mail.iter()
+                .any(|d| d.contains("/dav/") && d.contains("911100"))
+        );
+        let forgejo = directives("forgejo");
+        assert!(forgejo.iter().any(|d| d.contains("git-receive-pack")));
+        let clusterlean = directives("clusterlean");
+        assert_eq!(
+            clusterlean[clusterlean.len() - 2],
+            "SecRuleRemoveById 920420"
+        );
+        assert_eq!(directives("rustfs").len(), 5);
+    }
+
+    #[test]
+    fn the_envoys_get_the_memory_for_the_waf_unless_told() {
+        let on = Settings::default().with_memory(None);
+        assert_eq!(on.waf, Waf::Block);
+        assert_eq!(on.memory, WAF_MEMORY);
+        let off = Settings {
+            waf: Waf::Off,
+            ..Settings::default()
+        }
+        .with_memory(None);
+        assert_eq!(off.memory, MEMORY);
+        let given = Settings::default().with_memory(Some("2Gi".into()));
+        assert_eq!(given.memory, "2Gi");
+    }
+
+    #[test]
+    fn with_a_registry_the_module_comes_from_its_copy() {
+        let mut s = settings(false, false);
+        s.registry = Some("registry.example.com".into());
+        let p = s.waf_policy("rustfs", Waf::Detect, &names(&["rustfs"]));
+        let image = &p["spec"]["wasm"][0]["code"]["image"];
+        assert_eq!(
+            image["url"],
+            format!("registry.example.com/corazawaf/coraza-proxy-wasm@sha256:{CORAZA_DIGEST}")
+        );
+        assert_eq!(
+            image["pullSecretRef"],
+            json!({"kind": "Secret", "name": WAF_PULL, "namespace": NAMESPACE})
+        );
+        let grant = s.waf_grant(&["console", "rustfs"].into()).unwrap();
+        assert_eq!(grant["metadata"]["namespace"], NAMESPACE);
+        assert_eq!(
+            grant["spec"]["from"][1],
+            json!({"group": "gateway.envoyproxy.io", "kind": "EnvoyExtensionPolicy", "namespace": "rustfs"})
+        );
+        assert_eq!(grant["spec"]["to"][0]["name"], WAF_PULL);
+        assert!(s.waf_grant(&BTreeSet::new()).is_none());
+        assert!(
+            settings(false, false)
+                .waf_grant(&["rustfs"].into())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_waf_covers_the_https_gateways_of_the_class() {
+        let list = json!({"items": [
+            {"metadata": {"namespace": "forgejo", "name": "forgejo"},
+             "spec": {"gatewayClassName": CLASS, "listeners": [{"protocol": "HTTPS"}]}},
+            {"metadata": {"namespace": NAMESPACE, "name": EDGE},
+             "spec": {"gatewayClassName": CLASS, "listeners": [{"protocol": "HTTP"}]}},
+            {"metadata": {"namespace": "dns", "name": "pdns"},
+             "spec": {"gatewayClassName": CLASS, "listeners": [{"protocol": "UDP"}, {"protocol": "TCP"}]}},
+            {"metadata": {"namespace": "other", "name": "web"},
+             "spec": {"gatewayClassName": "traefik", "listeners": [{"protocol": "HTTPS"}]}},
+            {"metadata": {"namespace": "default", "name": "nginx"},
+             "spec": {"gatewayClassName": CLASS, "listeners": [{"protocol": "HTTP"}, {"protocol": "HTTPS"}]}},
+        ]});
+        assert_eq!(
+            https_gateways(&list),
+            [
+                ("forgejo".to_string(), "forgejo".to_string()),
+                ("default".to_string(), "nginx".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_waf_mode_reads_off_detect_and_block() {
+        assert_eq!(Waf::parse(&json!("off")).unwrap(), Waf::Off);
+        assert_eq!(Waf::parse(&json!(false)).unwrap(), Waf::Off);
+        assert_eq!(Waf::parse(&json!("Detect")).unwrap(), Waf::Detect);
+        assert_eq!(Waf::parse(&json!("block")).unwrap(), Waf::Block);
+        assert!(Waf::parse(&json!("on")).is_err());
+        assert!(Waf::parse(&json!(true)).is_err());
+        assert_eq!(Waf::default(), Waf::Block);
+    }
+}

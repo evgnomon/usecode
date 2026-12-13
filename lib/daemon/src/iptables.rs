@@ -14,10 +14,10 @@ use crate::error::{Context, Result};
 use crate::net::{join_host_port, split_host_port};
 use crate::wg::run;
 
-/// Chain names uc net mesh owns exclusively, one per hook it needs.
-const PRE_CHAIN: &str = "UC_DAEMON_PRE"; // nat/PREROUTING: DNAT forward rules
-const POST_CHAIN: &str = "UC_DAEMON_POST"; // nat/POSTROUTING: masquerade
-const FWD_CHAIN: &str = "UC_DAEMON_FWD"; // filter/FORWARD: accept tunnel traffic
+/// Chain names uz net mesh owns exclusively, one per hook it needs.
+const PRE_CHAIN: &str = "UZ_DAEMON_PRE"; // nat/PREROUTING: DNAT forward rules
+const POST_CHAIN: &str = "UZ_DAEMON_POST"; // nat/POSTROUTING: masquerade
+const FWD_CHAIN: &str = "UZ_DAEMON_FWD"; // filter/FORWARD: accept tunnel traffic
 
 /// A (table, builtin chain, owned chain) hookpoint.
 const JUMPS: [(&str, &str, &str); 3] = [
@@ -26,8 +26,8 @@ const JUMPS: [(&str, &str, &str); 3] = [
     ("filter", "FORWARD", FWD_CHAIN),
 ];
 
-/// (Re)build uc net mesh's chains from `cfg`. Safe to call repeatedly; it
-/// replaces any previous uc net mesh ruleset atomically-enough (flush, then
+/// (Re)build uz net mesh's chains from `cfg`. Safe to call repeatedly; it
+/// replaces any previous uz net mesh ruleset atomically-enough (flush, then
 /// rebuild) for a rarely-changed forwarding table.
 pub fn apply(cfg: &Config) -> Result<()> {
     flush()?;
@@ -98,7 +98,7 @@ fn gateway_rules(cfg: &Config) -> Result<Vec<Vec<String>>> {
         "ACCEPT",
     ])];
     for g in &gateways {
-        let comment = format!("uc-daemon:gateway:{}:{}", g.destination, g.port);
+        let comment = format!("uz-daemon:gateway:{}:{}", g.destination, g.port);
         rules.push(words(&[
             "-A",
             FWD_CHAIN,
@@ -142,7 +142,7 @@ fn gateway_rules(cfg: &Config) -> Result<Vec<Vec<String>>> {
     Ok(rules)
 }
 
-/// Remove uc net mesh's jump rules and chains, if present. A no-op (not an
+/// Remove uz net mesh's jump rules and chains, if present. A no-op (not an
 /// error) if nothing was ever applied.
 pub fn flush() -> Result<()> {
     for (table, builtin, owned) in JUMPS {
@@ -153,7 +153,7 @@ pub fn flush() -> Result<()> {
     Ok(())
 }
 
-/// uc net mesh's chains as text, for `uc net mesh status`.
+/// uz net mesh's chains as text, for `uz net mesh status`.
 pub fn ruleset() -> Result<String> {
     let mut b = String::new();
     for (table, _, owned) in JUMPS {
@@ -168,7 +168,7 @@ pub fn ruleset() -> Result<String> {
         b.push('\n');
     }
     if b.is_empty() {
-        bail!("no uc-daemon iptables chains found");
+        bail!("no uz-daemon iptables chains found");
     }
     Ok(b)
 }
@@ -195,7 +195,7 @@ fn preroute(s: &Service) -> Result<Vec<String>> {
         "-m".into(),
         "comment".into(),
         "--comment".into(),
-        format!("uc-daemon:{}", s.name),
+        format!("uz-daemon:{}", s.name),
     ]);
     Ok(args)
 }
@@ -218,13 +218,13 @@ mod tests {
         assert!(!rule.contains(&"-d".to_string()), "{rule:?}");
         assert_eq!(rule[5], "tcp", "protocol defaults to tcp: {rule:?}");
         assert!(rule.contains(&"10.10.0.3:8443".to_string()), "{rule:?}");
-        assert!(rule.contains(&"uc-daemon:web".to_string()), "{rule:?}");
+        assert!(rule.contains(&"uz-daemon:web".to_string()), "{rule:?}");
     }
 
     #[test]
     fn a_bastion_passes_on_its_destinations_only() {
         let mut cfg = Config::default();
-        cfg.interface.name = "wg-uc".into();
+        cfg.interface.name = "wg-uz".into();
         cfg.interface.address = "10.10.0.1/24".into();
         assert!(gateway_rules(&cfg).unwrap().is_empty());
 
@@ -236,14 +236,14 @@ mod tests {
             .collect();
         assert!(
             rules[1].starts_with(
-                "-A UC_DAEMON_FWD -i wg-uc -p tcp -d 203.0.113.5 --dport 6443 -j ACCEPT"
+                "-A UZ_DAEMON_FWD -i wg-uz -p tcp -d 203.0.113.5 --dport 6443 -j ACCEPT"
             )
         );
         assert!(rules[2].starts_with(
-            "-t nat -A UC_DAEMON_POST -s 10.10.0.1/24 -p tcp -d 203.0.113.5 --dport 6443 -j \
+            "-t nat -A UZ_DAEMON_POST -s 10.10.0.1/24 -p tcp -d 203.0.113.5 --dport 6443 -j \
              MASQUERADE"
         ));
-        assert_eq!(rules.last().unwrap(), "-A UC_DAEMON_FWD -i wg-uc -j DROP");
+        assert_eq!(rules.last().unwrap(), "-A UZ_DAEMON_FWD -i wg-uz -j DROP");
     }
 
     #[test]

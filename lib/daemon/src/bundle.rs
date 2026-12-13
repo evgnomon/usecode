@@ -8,17 +8,17 @@
 //!
 //! The mesh has one: a member's keypair and its config.toml, which is
 //! derived from the whole topology, so it is rendered on the control
-//! node, which has the inventory and the vault. `uc net mesh apply`
+//! node, which has the inventory and the vault. `uz net mesh apply`
 //! builds and delivers it.
 //!
 //! The firewall has one too: the host's [`crate::firewall::Settings`],
-//! edited with `uc net firewall` and delivered so the daemon on the host
+//! edited with `uz net firewall` and delivered so the daemon on the host
 //! picks the policy up.
 //!
 //! And Kubernetes: the host's [`crate::kube::Settings`], written by
-//! `uc kube` so the daemon there runs it as a k3s controller.
+//! `uz kube` so the daemon there runs it as a k3s controller.
 //!
-//! And calling home: the [`crate::callhome::Settings`] `uc daemon register`
+//! And calling home: the [`crate::callhome::Settings`] `uz daemon register`
 //! hands a host, a one-time token to register with usecode.dev.
 //!
 //! The file can hold a private key: it only ever sits in 0700
@@ -44,15 +44,15 @@ pub struct Bundle {
     pub host: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh: Option<mesh::Delivery>,
-    /// The host's firewall settings, when `uc net firewall` delivered a
+    /// The host's firewall settings, when `uz net firewall` delivered a
     /// new policy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firewall: Option<Settings>,
-    /// The host's Kubernetes settings, when `uc kube` delivered them.
+    /// The host's Kubernetes settings, when `uz kube` delivered them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kube: Option<kube::Settings>,
     /// Where to call home and the token to register with, when
-    /// `uc daemon register` delivered them.
+    /// `uz daemon register` delivered them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callhome: Option<callhome::Settings>,
 }
@@ -69,14 +69,14 @@ impl Bundle {
             .host(name)
             .ok_or_else(|| err!("{name} is not in the inventory"))?;
         if !host.mesh_enabled {
-            bail!("{name} is not in the mesh; `uc net mesh add {name}` puts it there");
+            bail!("{name} is not in the mesh; `uz net mesh add {name}` puts it there");
         }
 
         let private_key = private_keys.get(name).cloned().unwrap_or_default();
         if private_key.is_empty() {
             bail!(
                 "no private key for {name} in group_vars/{GROUP}/secrets.yml. It is written \
-                 there by `uc net mesh add`; if the host predates that, re-add it or insert \
+                 there by `uz net mesh add`; if the host predates that, re-add it or insert \
                  the key with `ansible-vault edit`."
             );
         }
@@ -108,7 +108,7 @@ impl Bundle {
     /// and both go away afterwards.
     pub fn deliver(&self, target: &Target) -> Result<()> {
         let local = tempfile::Builder::new()
-            .prefix("uc-bundle-")
+            .prefix("uz-bundle-")
             .tempdir()
             .ctx("create a staging directory")?;
         let path = local.path().join("bundle.toml");
@@ -123,7 +123,7 @@ impl Bundle {
             ])
             .with_ctx(|| {
                 format!(
-                    "join (if the daemon is missing or older than this, `uc daemon install {}` \
+                    "join (if the daemon is missing or older than this, `uz daemon install {}` \
                      first)",
                     self.host
                 )
@@ -135,10 +135,10 @@ impl Bundle {
 
 fn config_header(name: &str) -> String {
     format!(
-        "# Written by `uc net mesh apply` for {name}.\n\
+        "# Written by `uz net mesh apply` for {name}.\n\
          #\n\
          # Derived from the mesh topology in the inventory, not written by hand:\n\
-         # the address below was allocated by `uc net mesh add`, and every [[peer]]\n\
+         # the address below was allocated by `uz net mesh add`, and every [[peer]]\n\
          # is another member of the {GROUP} group. There is no private_key here by\n\
          # design - it lives root-only in {dir}/private.key.\n\n",
         dir = crate::keys::DIR,

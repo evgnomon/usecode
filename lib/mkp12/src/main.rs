@@ -24,7 +24,7 @@ fn openssl_args(home: &str, key: &str) -> Vec<String> {
     ]
 }
 
-const USAGE: &str = "usage: uc secret cert p12 KEYNAME
+const USAGE: &str = "usage: uz secret cert p12 KEYNAME
 
 Bundles the zygote function key and certificate KEYNAME (e.g. user_1.zygote)
 with the zygote CA into a PKCS#12 file, with openssl:
@@ -46,7 +46,7 @@ fn main() {
     let err = Command::new("openssl")
         .args(openssl_args(&home, &args[1]))
         .exec();
-    eprintln!("uc-secret-cert-p12-bundle: openssl: {err}");
+    eprintln!("uz-secret-cert-p12-bundle: openssl: {err}");
     exit(if err.kind() == io::ErrorKind::NotFound {
         127
     } else {

@@ -50,7 +50,7 @@ pub fn apply(cfg: &Config) -> Result<Progress> {
     }
     if !Path::new(keys::PRIVATE_KEY_PATH).exists() {
         return Ok(Progress::Waiting(format!(
-            "no private key at {} yet; skipping the mesh (`uc net mesh apply` puts it there)",
+            "no private key at {} yet; skipping the mesh (`uz net mesh apply` puts it there)",
             keys::PRIVATE_KEY_PATH
         )));
     }
@@ -116,7 +116,7 @@ fn flush_steering() -> Result<()> {
 }
 
 /// Reapply the WireGuard peer/service configuration without tearing down
-/// the interface, e.g. after `uc net mesh import`/`forward`.
+/// the interface, e.g. after `uz net mesh import`/`forward`.
 pub fn reload(cfg: &Config) -> Result<()> {
     up(cfg)
 }

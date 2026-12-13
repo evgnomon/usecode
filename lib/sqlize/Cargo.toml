@@ -11,7 +11,7 @@ authors.workspace = true
 publish = false
 
 [[bin]]
-name = "uc-db-migrate"
+name = "uz-db-migrate"
 path = "src/main.rs"
 
 [dependencies]

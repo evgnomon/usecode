@@ -47,7 +47,7 @@ pub fn load(file: &str) -> DebJson {
     }
     let content = String::from_utf8_lossy(&content);
     DebJson::parse(&content).unwrap_or_else(|e| {
-        eprintln!("uc-deb-build: cannot parse {file}: {e}");
+        eprintln!("uz-deb-build: cannot parse {file}: {e}");
         DebJson::default()
     })
 }

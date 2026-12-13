@@ -3,9 +3,9 @@ License-Identifier: HGL
 Copyright (C) The Usecode Authors (see AUTHORS)
 -->
 
-# uc net mesh
+# uz net mesh
 
-`uc net mesh` makes a program on one machine reachable through an IP address and
+`uz net mesh` makes a program on one machine reachable through an IP address and
 port on another machine, over a WireGuard mesh.
 
 There's no client/server "mode" to pick. Every host runs the same commands;
@@ -23,7 +23,7 @@ addresses start to collide once there are more.
 ## Install
 
 ```sh
-cargo build -p uc-daemon --release     # the binary lands in ../../target/release/uc-net-mesh
+cargo build -p uz-daemon --release     # the binary lands in ../../target/release/uz-net-mesh
 ```
 
 That is all the control node needs - no Ansible run required to install
@@ -37,7 +37,7 @@ the first of them - more (think cluster setup, log collection) slot in
 next to it as the daemon grows, without a new service or a new binary.
 
 Each module knows what it needs and gets the host there by itself. The
-mesh module waits for a config and a key in `/etc/uc`; once they show
+mesh module waits for a config and a key in `/etc/uz`; once they show
 up it installs WireGuard (and iptables, if you forward ports), and brings
 the tunnel up. If something isn't there yet it leaves a note in the
 journal and tries again a minute later - it never takes the service
@@ -49,7 +49,7 @@ The daemon also listens on a small control socket,
 from another machine over ssh:
 
 ```sh
-uc daemon reload edge          # from your machine: a host in the inventory, or any ssh alias
+uz daemon reload edge          # from your machine: a host in the inventory, or any ssh alias
 ssh root@edge usecoded reload  # the same thing by hand
 # mesh: ok
 ```
@@ -63,31 +63,31 @@ root-only, same as `systemctl reload`. If you'd rather not go through
 ### The firewall
 
 The daemon also closes the host down. One of its modules owns an inbound
-`iptables` chain (`UC_FIREWALL`) and, by default, drops everything except
+`iptables` chain (`UZ_FIREWALL`) and, by default, drops everything except
 SSH - no settings file needed. It applies to IPv4 and IPv6, and keeps the
 loopback interface, established traffic, the DHCP client, and the
 WireGuard listen port and tunnel interface open, so turning it on doesn't
 break the mesh or the host's own network.
 
-Open a port, or move SSH off 22, from wherever you run `uc`:
+Open a port, or move SSH off 22, from wherever you run `uz`:
 
 ```sh
-uc net firewall status                      # every host: what they all share, then the rest
-uc net firewall status edge                 # what gets in, from where and why
-uc net firewall status edge --raw           # the same, plus the iptables rules
-uc net firewall allow edge tcp:443          # from anywhere
-uc net firewall allow edge udp:8000-8100:10.0.0.0/8
-uc net firewall allow edge tcp:443:2001:db8::/32   # IPv6 source
-uc net firewall ssh-port edge 2657          # sshd isn't on 22
+uz net firewall status                      # every host: what they all share, then the rest
+uz net firewall status edge                 # what gets in, from where and why
+uz net firewall status edge --raw           # the same, plus the iptables rules
+uz net firewall allow edge tcp:443          # from anywhere
+uz net firewall allow edge udp:8000-8100:10.0.0.0/8
+uz net firewall allow edge tcp:443:2001:db8::/32   # IPv6 source
+uz net firewall ssh-port edge 2657          # sshd isn't on 22
 ```
 
 Each of those keeps the settings in your inventory first (`usecode_firewall`
 in `~/.config/usecode/inventory/host_vars/edge.yml`), then writes
-`/etc/uc/firewall.toml` on the host and reloads the daemon there, which
+`/etc/uz/firewall.toml` on the host and reloads the daemon there, which
 reapplies the chain. So your allow-lists, DDNS names included, live in
 your config next to everything else, and a rebuilt host gets them back with
-`uc net firewall apply edge`. Settings made before the inventory kept them
-are taken in with `uc net firewall save`. The module never touches a rule
+`uz net firewall apply edge`. Settings made before the inventory kept them
+are taken in with `uz net firewall save`. The module never touches a rule
 it doesn't own, so anything else on the host keeps its own firewall
 rules. Because the daemon is the rules' owner now, it also turns off an
 enabled `nftables.service` (whose config usually `flush ruleset`s
@@ -98,14 +98,14 @@ locked.
 ### Kubernetes
 
 Want a cluster? The daemon can turn a host into a Kubernetes controller
-with [k3s](https://k3s.io), and you only ever talk to `uc kube`:
+with [k3s](https://k3s.io), and you only ever talk to `uz kube`:
 
 ```sh
-uc kube enable edge --control    # a one-node cluster, and kubectl pointed at it
+uz kube enable edge --control    # a one-node cluster, and kubectl pointed at it
 kubectl get nodes
 ```
 
-That's the whole thing. `enable` writes `/etc/uc/kube.toml` on the host
+That's the whole thing. `enable` writes `/etc/uz/kube.toml` on the host
 and reloads the daemon there, which downloads k3s, starts it and keeps it
 running. Then it waits for the cluster to come up and adds it to your
 `~/.kube/config` (or the first file in `$KUBECONFIG`) as a context named
@@ -118,7 +118,7 @@ founds it - an existing single-node cluster works fine as the founder, k3s
 moves its data over - and the rest join:
 
 ```sh
-uc kube enable edge cave attic --control
+uz kube enable edge cave attic --control
 ```
 
 When you grow it later, list the whole control plane again; it's safe to
@@ -129,19 +129,19 @@ without `--control`. They run your workloads and leave running the
 cluster to the controllers:
 
 ```sh
-uc kube enable box-1 box-2 --to edge
+uz kube enable box-1 box-2 --to edge
 ```
 
 The daemon on each worker installs k3s as an agent and joins `edge`
-with the cluster's token, which `uc kube` fetches for you. Workers run
+with the cluster's token, which `uz kube` fetches for you. Workers run
 the same k3s release as the controller unless you pass `--version`.
-Done with one? `uc kube remove box-1`.
+Done with one? `uz kube remove box-1`.
 
 Machines get old, so swapping one is a single command, controller or
 worker:
 
 ```sh
-uc kube replace cave den
+uz kube replace cave den
 ```
 
 `den` joins in `cave`'s role at the k3s release the cluster already
@@ -158,20 +158,20 @@ etcd, and moves your kubectl contexts over to `den`. Is `cave` already
 dead? Add `--via edge` (any controller still up) and it goes on without
 it.
 
-`uc kube remove cave` does the second half on its own, for when you're
+`uz kube remove cave` does the second half on its own, for when you're
 shrinking rather than swapping.
 
 A few more things you can do:
 
 ```sh
-uc kube connect edge                 # (re)add the cluster to your kubeconfig
-uc kube connect edge --server k8s.example.com --name prod
-uc kube status edge                  # settings, k3s, and the nodes
-uc kube enable edge --control --version v1.31.4+k3s1   # pin (or upgrade to) a release
-uc kube disable edge                 # stop k3s, keep its data
-uc kube disable edge --purge         # uninstall k3s and wipe it
-uc kube replace cave den --no-drain  # swap without waiting for pods to move
-uc kube remove box-1 --via edge      # take out a host that is already gone
+uz kube connect edge                 # (re)add the cluster to your kubeconfig
+uz kube connect edge --server k8s.example.com --name prod
+uz kube status edge                  # settings, k3s, and the nodes
+uz kube enable edge --control --version v1.31.4+k3s1   # pin (or upgrade to) a release
+uz kube disable edge                 # stop k3s, keep its data
+uz kube disable edge --purge         # uninstall k3s and wipe it
+uz kube replace cave den --no-drain  # swap without waiting for pods to move
+uz kube remove box-1 --via edge      # take out a host that is already gone
 ```
 
 It plays nicely with the rest of the daemon. If the hosts are in the
@@ -187,8 +187,8 @@ Got a handful of hosts and want to see them all in one place? Have them
 call home to usecode.dev:
 
 ```sh
-export UC_USECODE_API_KEY=...        # from https://usecode.dev; or usecode_api_key under uc: in config.yaml
-uc daemon register edge cave         # or --all for every host in the inventory
+export UZ_USECODE_API_KEY=...        # from https://usecode.dev; or usecode_api_key under uz: in config.yaml
+uz daemon register edge cave         # or --all for every host in the inventory
 ```
 
 Within a minute each host shows up in the console with the daemon's
@@ -197,13 +197,13 @@ version, the OS, the uptime and how each module is doing (`mesh: ok`,
 you can tell at a glance which box went quiet.
 
 Your API key stays on your machine. `register` asks usecode.dev for a
-one-time token for each host and hands it over in `/etc/uc/callhome.toml`.
+one-time token for each host and hands it over in `/etc/uz/callhome.toml`.
 The daemon registers with it, keeps the secret it gets back in
 `/var/lib/usecode/callhome.toml`, and throws the token away. A host only
 sends what's listed above, plus a hash of its machine id so a reinstall
 keeps its place. Nothing from the mesh, the firewall or the cluster is
 sent. Running your own usecode API? Point at it with `--usecode-api URL`
-(or `UC_USECODE_API`).
+(or `UZ_USECODE_API`).
 
 It's off until you run `register`. To stop a host calling, remove it in
 the console. The daemon notices on its next check-in and stops for good,
@@ -215,17 +215,17 @@ Got a box with systemd and ssh access? One command puts the daemon on
 it, binary and systemd service:
 
 ```sh
-uc daemon install edge root@203.0.113.10
+uz daemon install edge root@203.0.113.10
 ```
 
 Run it from anywhere. It checks that the host is reachable and runs
 systemd, adds it to the inventory, downloads the static `usecoded` for
-the host's architecture from the GitHub release your uc came from
+the host's architecture from the GitHub release your uz came from
 (checked against the release's `SHA256SUMS`), copies it over and runs
 `usecoded setup` there, which installs the binary and the unit. No
 vault, no keys, no addresses. Run it again for the same name and it just
 reinstalls - the service is restarted only when something changed.
-`uc daemon install --all` does that for every host, which is how a new
+`uz daemon install --all` does that for every host, which is how a new
 version of the daemon rolls out.
 
 Working on the daemon itself? Run it from inside a checkout of this repo
@@ -240,15 +240,15 @@ Already have the box as an ssh alias (servers made with usecode.dev get
 one in `~/.ssh/config.d/`)? Then the name is all it needs:
 
 ```sh
-uc daemon install worker-2
+uz daemon install worker-2
 ```
 
 The mesh starts out off. When you want the host in it, add it to the
 topology and hand every member the result:
 
 ```sh
-uc net mesh add edge -endpoint vpn.example.com   # -endpoint only for a public host
-uc net mesh apply
+uz net mesh add edge -endpoint vpn.example.com   # -endpoint only for a public host
+uz net mesh apply
 ```
 
 Automatic package installs use apt-get, so they happen on Debian-family
@@ -271,20 +271,20 @@ each one holds:
 ~/.config/usecode/inventory/host_vars/<host>.yml            one host's address, public key, endpoint, services
 ```
 
-You don't have to create it: the first `uc daemon install` or
-`uc net mesh add` starts an empty one with sensible defaults
+You don't have to create it: the first `uz daemon install` or
+`uz net mesh add` starts an empty one with sensible defaults
 (`10.10.0.0/24`, port 51820), and never touches it again after that.
 
 An address can only be picked safely by something that can see every
-other host, so nothing picks one on the host itself. `uc net mesh add` does
+other host, so nothing picks one on the host itself. `uz net mesh add` does
 it centrally:
 
 ```sh
 # a host with a public IP others dial
-uc net mesh add edge -endpoint vpn.example.com -ansible-host 203.0.113.10
+uz net mesh add edge -endpoint vpn.example.com -ansible-host 203.0.113.10
 
 # a host behind NAT, which only dials out
-uc net mesh add laptop -ansible-host 198.51.100.4
+uz net mesh add laptop -ansible-host 198.51.100.4
 ```
 
 Each `add` reads the whole topology, takes the lowest free address in
@@ -317,7 +317,7 @@ usecode_services:
 Then hand every member the topology:
 
 ```sh
-uc net mesh apply
+uz net mesh apply
 ```
 
 That works out each member's `config.toml` from the whole topology on
@@ -329,14 +329,14 @@ down: each host gets a `[[peer]]` for every other member automatically,
 with an `endpoint` only towards the ones that publish one, so the two
 sides of a link cannot drift apart.
 
-Growing the mesh is `uc net mesh add phone` and another
-`uc net mesh apply`; every existing host picks the new member up as a
+Growing the mesh is `uz net mesh add phone` and another
+`uz net mesh apply`; every existing host picks the new member up as a
 peer. Nothing else has to be edited.
 
 The vault password comes from `deploy/vault-pass.sh`, which `ansible.cfg`
 names as the `vault_password_file`; being executable, it is run and its
-stdout used, so the password stays in whatever `uc secret get` reads and
-never lands on disk here. `uc net mesh add` and `apply` read and write
+stdout used, so the password stays in whatever `uz secret get` reads and
+never lands on disk here. `uz net mesh add` and `apply` read and write
 the vault themselves - no ansible needed on your machine - but find the
 password just like `ansible-vault` run from this directory would, and
 the file stays one you can open with `ansible-vault edit`. The vault is only opened once a host has the mesh on. Swap the body of
@@ -350,16 +350,16 @@ so keeping track of which are taken is on you - that is the part the
 managed flow above takes over.
 
 **1. Generate each host's keypair and exchange descriptors.** Both machines
-need the `uc-net-mesh` binary plus `wireguard-tools`, `iproute2` and `iptables`
-already installed - `uc-net-mesh` does not install them. Order doesn't matter -
+need the `uz-net-mesh` binary plus `wireguard-tools`, `iproute2` and `iptables`
+already installed - `uz-net-mesh` does not install them. Order doesn't matter -
 run these in either order, on either machine:
 
 ```sh
 # on edge (has a public IP others can dial)
-sudo uc net mesh export -address 10.10.0.1/24 -endpoint vpn.example.com:51820 -out edge.peer.toml
+sudo uz net mesh export -address 10.10.0.1/24 -endpoint vpn.example.com:51820 -out edge.peer.toml
 
 # on laptop (behind NAT, dials out - no -endpoint)
-sudo uc net mesh export -address 10.10.0.2/24 -out laptop.peer.toml
+sudo uz net mesh export -address 10.10.0.2/24 -out laptop.peer.toml
 ```
 
 Copy `edge.peer.toml` to `laptop`, and `laptop.peer.toml` to `edge` (scp,
@@ -369,10 +369,10 @@ chat, USB stick - it's not secret, no private key is ever in it).
 
 ```sh
 # on laptop
-sudo uc net mesh import edge.peer.toml
+sudo uz net mesh import edge.peer.toml
 
 # on edge
-sudo uc net mesh import laptop.peer.toml
+sudo uz net mesh import laptop.peer.toml
 ```
 
 **3. Declare the service.** On `laptop`, say what's running locally; on
@@ -380,16 +380,16 @@ sudo uc net mesh import laptop.peer.toml
 
 ```sh
 # on laptop: "I run web on my port 8080"
-sudo uc net mesh forward web tcp 8080
+sudo uz net mesh forward web tcp 8080
 
 # on edge: "public port 80 forwards to laptop's port 8080"
-sudo uc net mesh forward web tcp 80:laptop:8080
+sudo uz net mesh forward web tcp 80:laptop:8080
 ```
 
 **4. Bring it up, on both:**
 
 ```sh
-sudo uc net mesh up
+sudo uz net mesh up
 ```
 
 `edge` sees a forward rule in its own config and turns on IP forwarding and
@@ -404,20 +404,20 @@ Adding a third host (say `phone`, also served through `edge`) doesn't touch
 
 ```sh
 # on phone
-sudo uc net mesh export -address 10.10.0.3/24 -out phone.peer.toml
+sudo uz net mesh export -address 10.10.0.3/24 -out phone.peer.toml
 # copy phone.peer.toml to edge, edge.peer.toml to phone
 
 # on edge
-sudo uc net mesh import phone.peer.toml
-sudo uc net mesh forward api tcp 443:phone:9000
+sudo uz net mesh import phone.peer.toml
+sudo uz net mesh forward api tcp 443:phone:9000
 
 # on phone
-sudo uc net mesh import edge.peer.toml
-sudo uc net mesh forward api tcp 9000
-sudo uc net mesh up
+sudo uz net mesh import edge.peer.toml
+sudo uz net mesh forward api tcp 9000
+sudo uz net mesh up
 
 # on edge, to pick up the new peer/service
-sudo uc net mesh reload
+sudo uz net mesh reload
 ```
 
 A host can hold public endpoints for some peers while being a plain leaf of
@@ -430,11 +430,11 @@ Fleet (on the control node, inside a checkout - `add` touches only the topology,
 `apply` delivers it to the members):
 
 ```text
-uc net mesh add NAME [-endpoint HOST[:PORT]] [-address IP] [-ansible-host HOST]
+uz net mesh add NAME [-endpoint HOST[:PORT]] [-address IP] [-ansible-host HOST]
                    [-ansible-user USER] [-inventory DIR] [-vault-password-file FILE]
                                      put a host into the mesh: allocate its address,
                                      mint its keypair, record it in the inventory
-uc net mesh apply [NAME...]         hand every member (or those named) its key and
+uz net mesh apply [NAME...]         hand every member (or those named) its key and
                                      config; its daemon sets the mesh up from there
 ```
 
@@ -445,30 +445,30 @@ without a port gets `usecode_listen_port`.
 Setup (on the host, mutate its config):
 
 ```text
-uc net mesh export  [-out FILE] [-address CIDR] [-endpoint HOST:PORT]
+uz net mesh export  [-out FILE] [-address CIDR] [-endpoint HOST:PORT]
                                      write this host's descriptor
-uc net mesh import  DESCRIPTOR_FILE add the host behind a descriptor as a peer
-uc net mesh forward NAME PROTO PORT
-uc net mesh forward NAME PROTO [BIND:]PORT:PEER:PEER_PORT
+uz net mesh import  DESCRIPTOR_FILE add the host behind a descriptor as a peer
+uz net mesh forward NAME PROTO PORT
+uz net mesh forward NAME PROTO [BIND:]PORT:PEER:PEER_PORT
                                      declare a service, or a forward rule to a peer
-uc net mesh unforward NAME          remove a service/forward declaration
+uz net mesh unforward NAME          remove a service/forward declaration
 ```
 
 Apply (act on the config already on disk):
 
 ```text
-sudo uc net mesh up     bring up the tunnel, and DNAT rules for any forward rules
-sudo uc net mesh down   tear down the tunnel and any DNAT rules
-sudo uc net mesh reload reapply the config to a running tunnel
-sudo uc net mesh status show the tunnel and forwarding state
-sudo uc net mesh validate check the config file without applying it
+sudo uz net mesh up     bring up the tunnel, and DNAT rules for any forward rules
+sudo uz net mesh down   tear down the tunnel and any DNAT rules
+sudo uz net mesh reload reapply the config to a running tunnel
+sudo uz net mesh status show the tunnel and forwarding state
+sudo uz net mesh validate check the config file without applying it
 ```
 
 Low-level (rarely needed directly - `export` calls these for you):
 
 ```text
-sudo uc net mesh pubkey          print this host's WireGuard public key
-sudo uc net mesh genkey [-force] (re)generate this host's WireGuard keypair
+sudo uz net mesh pubkey          print this host's WireGuard public key
+sudo uz net mesh genkey [-force] (re)generate this host's WireGuard keypair
 ```
 
 The `forward` port mapping reads left to right: everything before the last
@@ -486,7 +486,7 @@ sudo usecoded reload              # the same, and prints how each module did
 sudo journalctl -u usecode        # what each module did, or is waiting for
 ```
 
-The configuration is root-only at `/etc/uc/config.toml`. `uc-net-mesh` refuses
+The configuration is root-only at `/etc/uz/config.toml`. `uz-net-mesh` refuses
 to use a less protected file because it may contain a WireGuard preshared
 key. `export`/`import`/`forward`/`unforward` all rewrite the file in place
 (via a validated encode), so hand-written comments don't survive past the
@@ -495,11 +495,11 @@ kept as annotated references instead.
 
 ## Troubleshooting
 
-- **No connection:** confirm both descriptors were imported on the correct host (`uc net mesh validate` lists peer/service counts).
+- **No connection:** confirm both descriptors were imported on the correct host (`uz net mesh validate` lists peer/service counts).
 - **No handshake:** confirm the dialing side can reach the endpoint host's address:port over UDP.
-- **Handshake but no web page:** confirm the local program is listening on the port named in `forward`, the edge host's firewall allows the public port, and `uc net mesh status` shows the DNAT rule.
-- **Two hosts on the same address:** `uc net mesh apply` refuses to start and names both hosts. Fix the offending `host_vars` file; `uc net mesh add` won't allocate on top of a topology that already clashes either.
-- **Configuration error:** run `sudo uc net mesh validate` and follow the message - it reports every problem in the config at once, not just the first one.
+- **Handshake but no web page:** confirm the local program is listening on the port named in `forward`, the edge host's firewall allows the public port, and `uz net mesh status` shows the DNAT rule.
+- **Two hosts on the same address:** `uz net mesh apply` refuses to start and names both hosts. Fix the offending `host_vars` file; `uz net mesh add` won't allocate on top of a topology that already clashes either.
+- **Configuration error:** run `sudo uz net mesh validate` and follow the message - it reports every problem in the config at once, not just the first one.
 
 ## For developers
 
@@ -519,13 +519,13 @@ kept as annotated references instead.
   (packages, root-owned files) in `host.rs`, the control socket (`usecoded reload`) in `control.rs`,
   and one file per module - `mesh.rs` today. A new feature is
   a new module there, listed in `modules()`.
-- `src/app.rs` brings the tunnel and forwards up and down; the mesh module and `uc net mesh up` both use it.
-- `src/install.rs` is `uc daemon install`: build `usecoded`, copy it, run `usecoded setup`, per host.
-- `src/reload.rs` is `uc daemon reload`: run `usecoded reload` on each host over ssh.
-- `src/bin/uc-daemon-ctl.rs` is the control node's `uc daemon` binary: `install`, `reload`.
+- `src/app.rs` brings the tunnel and forwards up and down; the mesh module and `uz net mesh up` both use it.
+- `src/install.rs` is `uz daemon install`: build `usecoded`, copy it, run `usecoded setup`, per host.
+- `src/reload.rs` is `uz daemon reload`: run `usecoded reload` on each host over ssh.
+- `src/bin/uz-daemon-ctl.rs` is the control node's `uz daemon` binary: `install`, `reload`.
 - `src/setup.rs` is `usecoded setup` (install the binary and unit) and `usecoded join` (hand each bundle
   section to its module, then reload).
 - `src/bundle.rs` is what the control node delivers to a host, one section per module.
-- `src/apply.rs` is `uc net mesh apply`: a bundle to every member, then `join` there.
+- `src/apply.rs` is `uz net mesh apply`: a bundle to every member, then `join` there.
 - `init/systemd/usecode.service` is the unit `setup` installs (it is compiled into the binary).
-- `~/.config/usecode/inventory` is the topology itself; `uc net mesh apply` hands it to every member.
+- `~/.config/usecode/inventory` is the topology itself; `uz net mesh apply` hands it to every member.

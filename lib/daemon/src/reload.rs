@@ -1,13 +1,13 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `uc daemon reload`: have the daemon on hosts converge every module
+//! `uz daemon reload`: have the daemon on hosts converge every module
 //! now, from the control node.
 //!
 //! It runs `usecoded reload` on each host over ssh, which asks the
 //! running daemon through its control socket (see
 //! [`crate::daemon::control`]) and prints how each module did. A name
-//! in the inventory is reached the way `uc daemon install` reaches it;
+//! in the inventory is reached the way `uz daemon install` reaches it;
 //! any other name is taken as an ssh destination, so this works outside
 //! a checkout too.
 
@@ -16,8 +16,8 @@ use crate::inventory::{self, Inventory};
 use crate::remote::Target;
 use crate::setup;
 
-const USAGE: &str = "usage: uc daemon reload NODE...
-       uc daemon reload --all
+const USAGE: &str = "usage: uz daemon reload NODE...
+       uz daemon reload --all
 
 Have the usecode daemon on each NODE converge every module now, and
 print how each one did - the same as `systemctl reload usecode` there,

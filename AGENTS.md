@@ -11,15 +11,15 @@ General rules for working in the usecode project.
 # General rules for working in the usecode project:
 * Remove if's inside make files to keep them short.
 * Long logic should be implemented in scripts, not make files.
-* Prefer Rust-native solutions in the Rust code. Call HTTP APIs directly with `reqwest` (rustls) instead of running `curl`, a vendor CLI (`cf`, `hcloud`, ...) or `dig`, and use a crate before shelling out to a tool. Keep crates that build static for musl (like `uc`) free of C: use reqwest's `rustls-no-provider` with the pure-Rust `rustls-graviola` provider, not the default aws-lc or ring. The daemon (`usecoded`) is the exception: it only runs on Debian-family hosts, so C dependencies are fine there (see `lib/daemon/AGENTS.md`). Only run external programs when they are the thing being managed (`kubectl`, `helm`, `systemctl`, ...).
-* uc ships as a binary and a .deb, so no uc binary may need the usecode checkout: never read from, link into or clone it at run time. Files a binary needs are built into it (see `lib/uc/src/configure/AGENTS.md`).
-* Each time you change a component and the task is done, build and install that component only: `make` and then `sudo make install` in its own directory (e.g. `lib/uc`), not the top-level `make`, which builds every component.
+* Prefer Rust-native solutions in the Rust code. Call HTTP APIs directly with `reqwest` (rustls) instead of running `curl`, a vendor CLI (`cf`, `hcloud`, ...) or `dig`, and use a crate before shelling out to a tool. Keep crates that build static for musl (like `uz`) free of C: use reqwest's `rustls-no-provider` with the pure-Rust `rustls-graviola` provider, not the default aws-lc or ring. The daemon (`usecoded`) is the exception: it only runs on Debian-family hosts, so C dependencies are fine there (see `lib/daemon/AGENTS.md`). Only run external programs when they are the thing being managed (`kubectl`, `helm`, `systemctl`, ...).
+* uz ships as a binary and a .deb, so no uz binary may need the usecode checkout: never read from, link into or clone it at run time. Files a binary needs are built into it (see `lib/uz/src/configure/AGENTS.md`).
+* Each time you change a component and the task is done, build and install that component only: `make` and then `sudo make install` in its own directory (e.g. `lib/uz`), not the top-level `make`, which builds every component.
 * After changing the console (`lib/console`), deploy it once the task is done: `make` and then `make deploy` in `lib/console` (see `lib/console/AGENTS.md`).
 
 # Flags
-* A flag always has three ways to be given: on the command line (`--no-shell`), as an environment variable (`UC_NO_SHELL=1`), and in the user config (`no_shell: true` under `uc:` in `config.yaml`). The command line wins over the environment, the environment over the config.
-* Environment variables for flags always start with `UC_`.
-* Read flags with `uc::flag::on` rather than looking at the arguments yourself, so all three ways work.
+* A flag always has three ways to be given: on the command line (`--no-shell`), as an environment variable (`UZ_NO_SHELL=1`), and in the user config (`no_shell: true` under `uz:` in `config.yaml`). The command line wins over the environment, the environment over the config.
+* Environment variables for flags always start with `UZ_`.
+* Read flags with `uz::flag::on` rather than looking at the arguments yourself, so all three ways work.
 
 # Docs, README and such:
 * use a friendly language in a friendly way, that means "here's something I made that might be useful for you", instead of acting like you're some big giant new startup coming to change the world.
@@ -29,7 +29,7 @@ General rules for working in the usecode project.
 * Every host runs one service, `usecode.service`, running one binary: `usecoded run`.
 * Features are modules of that daemon in `lib/daemon/src/daemon/` (implement `Module`, add it to `modules()`); the WireGuard mesh is the first. A new feature (k8s, log collection, ...) is a new module, not a new service or binary.
 * Each module sets its part of the host up itself once its preconditions are there, and retries until they are. It logs what it's waiting for and never fails the service.
-* `uc daemon install` only puts `usecoded` and the unit on a host. The control node only delivers files (`usecoded join`, one bundle section per module, e.g. `uc net mesh apply`).
+* `uz daemon install` only puts `usecoded` and the unit on a host. The control node only delivers files (`usecoded join`, one bundle section per module, e.g. `uz net mesh apply`).
 * No Ansible role or playbook for installing. See `lib/daemon/AGENTS.md` for details.
 
 # The user's config

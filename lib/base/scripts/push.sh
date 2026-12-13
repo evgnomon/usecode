@@ -9,12 +9,12 @@
 #   push.sh <local image> <tag> [registry host]
 #
 # Without a registry host it's registry_host from the user config, the one
-# `uc ws up` pulls from (`uc ws registry`).
+# `uz ws up` pulls from (`uz ws registry`).
 set -euo pipefail
 
 image=$1
 tag=$2
-registry=${3:-$(uc ws registry)}
+registry=${3:-$(uz ws registry)}
 secret() {
   kubectl -n registry get secret registry-auth -o "jsonpath={.data.$1}" | base64 -d
 }

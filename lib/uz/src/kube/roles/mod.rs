@@ -1,0 +1,20 @@
+// License-Identifier: HGL
+// Copyright (C) The Usecode Authors (see AUTHORS)
+
+//! What `uz kube sync` sets up on a cluster, one module per role, as in
+//! [`configure::roles`](crate::configure::roles). Task ids are
+//! `<role>/<step>`, so `-t hcloud_csi` selects a role.
+
+pub mod ci;
+pub mod console;
+pub mod control_plane;
+pub mod dns;
+pub mod envoy_gateway;
+pub mod forgejo;
+pub mod hcloud_csi;
+pub mod isolation;
+pub mod mail;
+pub mod obs;
+pub mod registry;
+pub mod rustfs;
+pub mod workspace;

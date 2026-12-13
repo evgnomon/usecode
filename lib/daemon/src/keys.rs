@@ -20,11 +20,11 @@ use crate::error::{Context, Result};
 /// Where this host's WireGuard keypair is stored. It must stay
 /// root-only: anyone who reads private.key can impersonate this host on
 /// the tunnel.
-pub const DIR: &str = "/etc/uc/wireguard";
+pub const DIR: &str = "/etc/uz/wireguard";
 
 /// The files under [`DIR`].
-pub const PRIVATE_KEY_PATH: &str = "/etc/uc/wireguard/private.key";
-pub const PUBLIC_KEY_PATH: &str = "/etc/uc/wireguard/public.key";
+pub const PRIVATE_KEY_PATH: &str = "/etc/uz/wireguard/private.key";
+pub const PUBLIC_KEY_PATH: &str = "/etc/uz/wireguard/public.key";
 
 const B64: base64::engine::general_purpose::GeneralPurpose =
     base64::engine::general_purpose::STANDARD;
@@ -64,7 +64,7 @@ pub fn generate() -> Result<(String, String)> {
 }
 
 /// Create a WireGuard keypair without touching the filesystem. It is for
-/// keys that belong to some *other* host - `uc net mesh add` mints a new
+/// keys that belong to some *other* host - `uz net mesh add` mints a new
 /// mesh member's keypair on the control node, where [`DIR`] is neither
 /// writable nor the right place for it.
 pub fn new_pair() -> Result<(String, String)> {

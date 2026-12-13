@@ -3,7 +3,7 @@
 
 //! Pick lines in the terminal: type to narrow them down fuzzily, with the
 //! matched letters in colour, Enter to take one (Tab to take more when
-//! `multi`), Esc to take none. A small front to skim, run in-process, so uc
+//! `multi`), Esc to take none. A small front to skim, run in-process, so uz
 //! needs no fzf on the machine.
 //!
 //! ```no_run

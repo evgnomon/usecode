@@ -18,7 +18,7 @@ use rmcp::transport::stdio;
 use crate::config::Settings;
 use crate::server::UsecodeServer;
 
-const USAGE: &str = "usage: uc agent mcp
+const USAGE: &str = "usage: uz agent mcp
 
 The MCP server for operating the usecode agent, over stdin and stdout: an
 MCP client starts it and talks to it, it is not for typing at. It takes no

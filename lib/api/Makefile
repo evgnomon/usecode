@@ -2,7 +2,7 @@
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
 NAME := usecode-agent-api
-BIN := uc-agent-api
+BIN := uz-agent-api
 # The old name, kept for a release so scripts calling it carry on working.
 ALIASES := usecode-agent-api
 EXTRA_SOURCES := $(shell find migrations templates static model_image testdata -type f) build.rs ../console/public/icon.svg

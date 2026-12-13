@@ -19,7 +19,7 @@ use crate::store::ApiKeyRecord;
 
 /// The cookie a browser's session is in. It is an API key that runs out,
 /// set for the console's domain so the console's own server sees it too.
-pub const SESSION_COOKIE: &str = "uc_session";
+pub const SESSION_COOKIE: &str = "uz_session";
 
 /// The caller, authenticated by the `X-API-Key` header or, from a browser,
 /// the session cookie.

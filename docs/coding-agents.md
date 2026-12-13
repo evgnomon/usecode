@@ -10,17 +10,17 @@ also spin up servers, run the AI model container and look after its own
 workspace, all from the same chat. You just ask in plain words ("make me a
 small Ubuntu box", "start the model") and it picks the right tools.
 
-It works through `uc-agent-mcp`, a small MCP server that talks to
+It works through `uz-agent-mcp`, a small MCP server that talks to
 [usecode.dev](https://usecode.dev) out of the box. Set it up once and every
 session gets the usecode tools.
 
 ## What you need
 
 1. **An API key.** Sign in at [usecode.dev](https://usecode.dev) and grab one.
-2. **The `uc-agent-mcp` binary on your `PATH`.** From a checkout of this repo:
+2. **The `uz-agent-mcp` binary on your `PATH`.** From a checkout of this repo:
 
    ```bash
-   cd lib/bot && make install    # installs /usr/local/bin/uc-agent-mcp
+   cd lib/bot && make install    # installs /usr/local/bin/uz-agent-mcp
    ```
 
    If you ran the [kickstart](../README.txt), it's already there.
@@ -33,7 +33,7 @@ you got from usecode.dev.
 One line:
 
 ```bash
-claude mcp add usecode -e USECODE_MCP_API_KEY=<your API key> -- uc-agent-mcp
+claude mcp add usecode -e USECODE_MCP_API_KEY=<your API key> -- uz-agent-mcp
 ```
 
 Check it with `claude mcp list`, or run `/mcp` inside a session. To remove it:
@@ -48,7 +48,7 @@ Open **Settings → Developer → Edit Config** and add usecode to
 {
   "mcpServers": {
     "usecode": {
-      "command": "uc-agent-mcp",
+      "command": "uz-agent-mcp",
       "env": {
         "USECODE_MCP_API_KEY": "<your API key>"
       }
@@ -68,7 +68,7 @@ just one):
 {
   "mcpServers": {
     "usecode": {
-      "command": "uc-agent-mcp",
+      "command": "uz-agent-mcp",
       "env": {
         "USECODE_MCP_API_KEY": "<your API key>"
       }
@@ -89,7 +89,7 @@ workspace:
   "servers": {
     "usecode": {
       "type": "stdio",
-      "command": "uc-agent-mcp",
+      "command": "uz-agent-mcp",
       "env": {
         "USECODE_MCP_API_KEY": "<your API key>"
       }
@@ -105,7 +105,7 @@ keep the key out of it and set `USECODE_MCP_API_KEY` in your shell instead.
 ## GitHub Copilot CLI
 
 ```bash
-copilot mcp add usecode --env USECODE_MCP_API_KEY=<your API key> -- uc-agent-mcp
+copilot mcp add usecode --env USECODE_MCP_API_KEY=<your API key> -- uz-agent-mcp
 ```
 
 Check it with `copilot mcp list`. To remove it: `copilot mcp remove usecode`.
@@ -113,14 +113,14 @@ Check it with `copilot mcp list`. To remove it: `copilot mcp remove usecode`.
 ## OpenAI Codex CLI
 
 ```bash
-codex mcp add usecode --env USECODE_MCP_API_KEY=<your API key> -- uc-agent-mcp
+codex mcp add usecode --env USECODE_MCP_API_KEY=<your API key> -- uz-agent-mcp
 ```
 
 Or add it to `~/.codex/config.toml` by hand:
 
 ```toml
 [mcp_servers.usecode]
-command = "uc-agent-mcp"
+command = "uz-agent-mcp"
 env = { USECODE_MCP_API_KEY = "<your API key>" }
 ```
 
@@ -132,7 +132,7 @@ Add usecode to `~/.gemini/settings.json`:
 {
   "mcpServers": {
     "usecode": {
-      "command": "uc-agent-mcp",
+      "command": "uz-agent-mcp",
       "env": {
         "USECODE_MCP_API_KEY": "<your API key>"
       }
@@ -151,7 +151,7 @@ Add this to your Zed `settings.json`:
 {
   "context_servers": {
     "usecode": {
-      "command": "uc-agent-mcp",
+      "command": "uz-agent-mcp",
       "args": [],
       "env": {
         "USECODE_MCP_API_KEY": "<your API key>"
@@ -172,7 +172,7 @@ Add usecode to `~/.config/opencode/opencode.json` (for every project) or
   "mcp": {
     "usecode": {
       "type": "local",
-      "command": ["uc-agent-mcp"],
+      "command": ["uz-agent-mcp"],
       "enabled": true,
       "environment": {
         "USECODE_MCP_API_KEY": "<your API key>"
@@ -196,7 +196,7 @@ Add usecode to `~/.config/crush/crush.json` (for every project) or
   "mcp": {
     "usecode": {
       "type": "stdio",
-      "command": "uc-agent-mcp",
+      "command": "uz-agent-mcp",
       "env": {
         "USECODE_MCP_API_KEY": "<your API key>"
       }
@@ -213,7 +213,7 @@ Add usecode to `~/.codeium/windsurf/mcp_config.json`:
 {
   "mcpServers": {
     "usecode": {
-      "command": "uc-agent-mcp",
+      "command": "uz-agent-mcp",
       "env": {
         "USECODE_MCP_API_KEY": "<your API key>"
       }
@@ -235,7 +235,7 @@ project. Then add:
 {
   "mcpServers": {
     "usecode": {
-      "command": "uc-agent-mcp",
+      "command": "uz-agent-mcp",
       "env": {
         "USECODE_MCP_API_KEY": "<your API key>"
       }
@@ -251,7 +251,7 @@ Add usecode to `~/.grok/config.toml` (for every project) or
 
 ```toml
 [mcp_servers.usecode]
-command = "uc-agent-mcp"
+command = "uz-agent-mcp"
 env = { USECODE_MCP_API_KEY = "<your API key>" }
 ```
 
@@ -266,7 +266,7 @@ Add usecode to `~/.config/muse/settings.json`:
   "mcp_servers": {
     "usecode": {
       "transport": "stdio",
-      "command": "uc-agent-mcp",
+      "command": "uz-agent-mcp",
       "env": {
         "USECODE_MCP_API_KEY": "<your API key>"
       }
@@ -285,7 +285,7 @@ Add usecode to `~/.hermes/config.yaml`:
 ```yaml
 mcp_servers:
   usecode:
-    command: "uc-agent-mcp"
+    command: "uz-agent-mcp"
     env:
       USECODE_MCP_API_KEY: "<your API key>"
 ```
@@ -303,7 +303,7 @@ in a project:
 {
   "mcpServers": {
     "usecode": {
-      "command": "uc-agent-mcp",
+      "command": "uz-agent-mcp",
       "env": {
         "USECODE_MCP_API_KEY": "<your API key>"
       }
@@ -320,7 +320,7 @@ Or run `/mcp add` in a session and follow the prompts. Check it with
 One line:
 
 ```bash
-openclaw mcp add usecode --command uc-agent-mcp --env USECODE_MCP_API_KEY=<your API key>
+openclaw mcp add usecode --command uz-agent-mcp --env USECODE_MCP_API_KEY=<your API key>
 ```
 
 This saves it under `mcp.servers` in your OpenClaw config.
@@ -333,14 +333,14 @@ above and it's there whenever Ori starts it.
 
 ## Any other MCP client
 
-`uc-agent-mcp` is a plain stdio MCP server, so anything that speaks MCP can run
+`uz-agent-mcp` is a plain stdio MCP server, so anything that speaks MCP can run
 it. Most clients take something close to this:
 
 ```json
 {
   "mcpServers": {
     "usecode": {
-      "command": "uc-agent-mcp",
+      "command": "uz-agent-mcp",
       "env": {
         "USECODE_MCP_API_KEY": "<your API key>"
       }
@@ -364,7 +364,7 @@ Once it's connected, try asking your agent:
   adding `USECODE_MCP_API_BASE_URLS=http://localhost:8430/api,http://localhost:8431/api`
   next to the API key.
 - **"Command not found"?** Some desktop apps don't see your shell's `PATH`. Use
-  the full path, `/usr/local/bin/uc-agent-mcp`, as the command.
+  the full path, `/usr/local/bin/uz-agent-mcp`, as the command.
 - **Getting 401 errors?** Your key has probably expired or been revoked. Grab a
   fresh one from usecode.dev and update the config.
 - **Want every setting?** The full list of `USECODE_MCP_*` options and tools is

@@ -1,7 +1,7 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
-/uc-net-mesh
+/uz-net-mesh
 *.retry
 /target
 /pkg

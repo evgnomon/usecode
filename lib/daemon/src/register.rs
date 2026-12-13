@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `uc daemon register`: have hosts call home to usecode.dev, so they show
+//! `uz daemon register`: have hosts call home to usecode.dev, so they show
 //! up in the console with their version, uptime and how each module is
 //! doing.
 //!
@@ -18,8 +18,8 @@ use crate::error::{Context, Result};
 use crate::inventory::{self, Inventory};
 use crate::remote::Target;
 
-const USAGE: &str = "usage: uc daemon register [--usecode-api-key KEY] [--usecode-api URL] NODE...
-       uc daemon register [--usecode-api-key KEY] [--usecode-api URL] --all
+const USAGE: &str = "usage: uz daemon register [--usecode-api-key KEY] [--usecode-api URL] NODE...
+       uz daemon register [--usecode-api-key KEY] [--usecode-api URL] --all
 
 Have the usecode daemon on each NODE call home to usecode.dev: it
 registers the host and says it's alive every few minutes, with the
@@ -29,13 +29,13 @@ your hosts in one place. Remove a host in the console to stop it calling.
   NODE                    a host in the inventory, or any ssh destination
                           ([USER@]HOST or an alias from ~/.ssh/config)
   --all                   every host in the inventory
-  --usecode-api-key KEY   your usecode.dev API key; also UC_USECODE_API_KEY
+  --usecode-api-key KEY   your usecode.dev API key; also UZ_USECODE_API_KEY
                           (or USECODE_MCP_API_KEY), or usecode_api_key under
-                          uc: in config.yaml. It stays here: each host gets
+                          uz: in config.yaml. It stays here: each host gets
                           a one-time token instead
   --usecode-api URL       the usecode API to call home to, for your own
                           (default https://api.usecode.dev); also
-                          UC_USECODE_API, or usecode_api in config.yaml";
+                          UZ_USECODE_API, or usecode_api in config.yaml";
 
 pub const SUMMARY: &str = "have hosts call home to usecode.dev";
 
@@ -74,17 +74,17 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 
     let api_key = api_key
-        .or_else(|| env("UC_USECODE_API_KEY"))
+        .or_else(|| env("UZ_USECODE_API_KEY"))
         .or_else(|| env("USECODE_MCP_API_KEY"))
         .ok_or_else(|| {
             err!(
                 "this needs your usecode.dev API key: sign in at https://usecode.dev, make one, \
-                 and give it with --usecode-api-key, UC_USECODE_API_KEY or usecode_api_key \
-                 under uc: in config.yaml"
+                 and give it with --usecode-api-key, UZ_USECODE_API_KEY or usecode_api_key \
+                 under uz: in config.yaml"
             )
         })?;
     let endpoint = endpoint
-        .or_else(|| env("UC_USECODE_API"))
+        .or_else(|| env("UZ_USECODE_API"))
         .unwrap_or_else(|| callhome::DEFAULT_ENDPOINT.to_string());
     if !endpoint.starts_with("https://") && !endpoint.starts_with("http://") {
         bail!("--usecode-api {endpoint:?} must be an http(s):// URL");

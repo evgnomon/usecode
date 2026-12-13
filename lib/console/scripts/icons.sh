@@ -6,7 +6,7 @@
 # through svgo (npx), the PNGs of the web app with rsvg-convert
 # (librsvg2-bin) and ImageMagick, and the copy the usecode.dev site serves.
 # Run it after changing the art; the results are committed, so the build
-# needs none of these tools. lib/api and uc build icon.svg in from here.
+# needs none of these tools. lib/api and uz build icon.svg in from here.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

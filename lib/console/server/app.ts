@@ -29,7 +29,7 @@ export const SHELL = "/workspaces";
 const OLD_SHELL = "/shell";
 
 /** The <meta> the pages read the API's address from (src/lib/api.tsx). */
-export const API_META = "uc-api";
+export const API_META = "uz-api";
 
 /** What the server calls the API with; tests hand in their own. */
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -39,7 +39,7 @@ export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
  * null when it can't say, and then nobody is sent anywhere.
  */
 export async function loggedIn(config: Config, cookie: string | undefined, fetchApi: Fetch): Promise<boolean | null> {
-  if (!cookie?.includes("uc_session=")) return false;
+  if (!cookie?.includes("uz_session=")) return false;
   try {
     const res = await fetchApi(`${config.apiInternalUrl}/account`, {
       headers: { cookie },

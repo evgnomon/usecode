@@ -16,11 +16,11 @@ use crate::inventory::Inventory;
 
 /// The single mapping, host name -> WireGuard private key, that the
 /// vault file holds. Keeping every host in one file (rather than one
-/// vaulted file per host) is what lets `uc daemon install` resolve any
+/// vaulted file per host) is what lets `uz daemon install` resolve any
 /// host's key by name.
 pub const PRIVATE_KEYS_VAR: &str = "usecode_private_keys";
 
-/// uc net mesh reads and writes the ansible-vault format itself, so
+/// uz net mesh reads and writes the ansible-vault format itself, so
 /// ansible doesn't have to be installed, but the file is still exactly
 /// what `ansible-vault edit` expects, and the password comes from
 /// wherever ansible would find it (--vault-password-file,

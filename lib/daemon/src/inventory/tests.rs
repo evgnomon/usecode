@@ -141,7 +141,7 @@ fn check_address_rejects_what_allocation_would_never_hand_out() {
 }
 
 // Adding a host has to leave hosts.yml usable by Ansible and by the next
-// `uc net mesh add`, comments and all.
+// `uz net mesh add`, comments and all.
 #[test]
 fn add_to_group_preserves_the_file() {
     let (_tmp, inv) = new_inventory(DEFAULT_SETTINGS, &hosts_of(&[("edge", "10.10.0.1")]));
@@ -260,7 +260,7 @@ fn a_host_name_has_to_be_a_file_name() {
     }
 }
 
-// `uc daemon install` records a host with the mesh off: nothing but how
+// `uz daemon install` records a host with the mesh off: nothing but how
 // to reach it, and no vault involved.
 #[test]
 fn add_host_records_a_host_with_the_mesh_off() {

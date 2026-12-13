@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `uc net mesh apply [NAME...]`: hands every mesh member (or just the
+//! `uz net mesh apply [NAME...]`: hands every mesh member (or just the
 //! ones named) what the topology says it should have - its keypair and a
 //! config.toml with every other member as a peer - by running
 //! `usecoded join` on it. The daemon there reloads and its mesh module
@@ -28,7 +28,7 @@ use crate::remote::Target;
 
 pub fn run(args: &[String]) -> Result<()> {
     if args.iter().any(|a| a.starts_with('-')) {
-        bail!("usage: uc net mesh apply [NAME...]");
+        bail!("usage: uz net mesh apply [NAME...]");
     }
     let mut inv = Inventory::load(&inventory::find()?)?;
     inv.check_addresses()?;
@@ -47,7 +47,7 @@ pub fn run(args: &[String]) -> Result<()> {
         .map(|h| h.name.clone())
         .collect();
     if inv.members().next().is_none() {
-        println!("no host has the mesh on yet; `uc net mesh add NAME` adds one");
+        println!("no host has the mesh on yet; `uz net mesh add NAME` adds one");
         return Ok(());
     }
 
@@ -89,7 +89,7 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     if !failed.is_empty() {
         bail!(
-            "not applied on {}; the others have the new topology. Run `uc net mesh apply {}` \
+            "not applied on {}; the others have the new topology. Run `uz net mesh apply {}` \
              again once they are reachable",
             failed.join(", "),
             failed.join(" ")
@@ -129,7 +129,7 @@ fn ssh_through_bastion(inv: &Inventory, host: &Host) -> Result<()> {
     let mut settings = read_firewall(&target)?;
     if !settings.enabled && !want.is_empty() {
         eprintln!(
-            "{name}: its firewall is off, so SSH stays open; `uc net firewall enable {name}`"
+            "{name}: its firewall is off, so SSH stays open; `uz net firewall enable {name}`"
         );
     }
     if settings.ssh_via == want {
@@ -142,7 +142,7 @@ fn ssh_through_bastion(inv: &Inventory, host: &Host) -> Result<()> {
     if !want.is_empty() && !want.iter().any(|b| b == client) {
         bail!(
             "not locking SSH to {}: this machine reaches {name} from {client}, not through the \
-             bastion. Put it in the mesh (`uc net mesh add`), apply, and run this again",
+             bastion. Put it in the mesh (`uz net mesh add`), apply, and run this again",
             want.join(", ")
         );
     }
@@ -162,7 +162,7 @@ fn ssh_through_bastion(inv: &Inventory, host: &Host) -> Result<()> {
 }
 
 /// A host's firewall settings; none written yet is the default. Read as
-/// root: /etc/uc isn't the ssh user's to read, and a file it can't read
+/// root: /etc/uz isn't the ssh user's to read, and a file it can't read
 /// must not pass for a missing one, or every other setting is dropped.
 fn read_firewall(target: &Target) -> Result<Settings> {
     let body = target
@@ -178,7 +178,7 @@ fn read_firewall(target: &Target) -> Result<Settings> {
     Settings::parse(&body)
 }
 
-/// After `uc kube` changed the cluster: record each host's part in it
+/// After `uz kube` changed the cluster: record each host's part in it
 /// (`roles`, as `(name, role)`, an empty role for a host that left) in
 /// the inventory, and when a bastion follows the cluster (a
 /// `kube-nodes` / `kube-controllers` gateway), apply, so it passes SSH
@@ -197,7 +197,7 @@ pub fn follow_kube(roles: &[(&str, &str)]) -> Result<()> {
             if !role.is_empty() && inv.follows_kube() {
                 eprintln!(
                     "note: {name} is not in the inventory, so the bastion doesn't cover it; \
-                     `uc daemon install {name}` adds it, then `uc net mesh apply`"
+                     `uz daemon install {name}` adds it, then `uz net mesh apply`"
                 );
             }
             continue;
@@ -213,8 +213,8 @@ pub fn follow_kube(roles: &[(&str, &str)]) -> Result<()> {
     if !changed || !inv.follows_kube() {
         return Ok(());
     }
-    println!("\nThe bastion follows the cluster: uc net mesh apply");
-    run(&[]).ctx("putting the bastion in front of the nodes (`uc net mesh apply` retries)")
+    println!("\nThe bastion follows the cluster: uz net mesh apply");
+    run(&[]).ctx("putting the bastion in front of the nodes (`uz net mesh apply` retries)")
 }
 
 /// Let SSH into `host` in the usual way again, its own settings, before

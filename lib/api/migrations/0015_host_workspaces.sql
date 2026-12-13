@@ -3,7 +3,7 @@
 
 -- hosts: the workspaces a controller sees, and where its shell relay is
 --
--- A host that is a Kubernetes controller reports the workspaces (`uc ws`)
+-- A host that is a Kubernetes controller reports the workspaces (`uz ws`)
 -- of its cluster with each heartbeat and over its relay socket, with the
 -- cluster's id (the uid of kube-system), so the controllers of one cluster
 -- list each workspace once. `relay_url` is the API instance the host's

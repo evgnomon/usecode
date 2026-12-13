@@ -11,22 +11,22 @@ Every host runs one service (`usecode.service`) running one binary
 (`usecoded run`). Features are modules of that daemon in `src/daemon/`
 (implement `Module`, list it in `modules()`) - the mesh is one of them.
 Don't add a new service, binary or unit for a new feature, and don't
-put daemon features into `uc-net-mesh`, which is only the mesh's CLI.
+put daemon features into `uz-net-mesh`, which is only the mesh's CLI.
 
 ## Installing only puts the daemon on the host
 
-`uc daemon install` gets `usecoded` (the released `usecoded-ARCH`, or a
+`uz daemon install` gets `usecoded` (the released `usecoded-ARCH`, or a
 build when run inside a checkout), copies it to the host and runs
 `usecoded setup`, which installs the binary and the unit - nothing else.
 No keys, no vault, no packages, no feature setup.
 
 `usecoded` is built and packaged on its own (`make -C lib/daemon
-usecoded`, `dist`), never as part of the control-node build, and uc
+usecoded`, `dist`), never as part of the control-node build, and uz
 must never need the checkout to install it.
 
 ## C dependencies are allowed here
 
-Unlike `uc`, `usecoded` may depend on C code: it only runs on
+Unlike `uz`, `usecoded` may depend on C code: it only runs on
 Debian-family hosts, where the OS can provide libraries too. Prefer a
 production-grade crate with C (e.g. `ring` for TLS crypto) over an
 experimental pure-Rust one. Still prefer a static binary: vendor and

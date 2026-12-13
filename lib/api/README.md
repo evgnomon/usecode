@@ -3,7 +3,7 @@ License-Identifier: HGL
 Copyright (C) The Usecode Authors (see AUTHORS)
 -->
 
-# uc-agent-api
+# uz-agent-api
 
 Rust (axum + sqlx) backend for usecode agent: OTP login, API keys, cloud
 provider credentials, servers and their background tasks, the AI model
@@ -51,10 +51,10 @@ See [docs/usecode-agent-architecture.md](../../docs/usecode-agent-architecture.m
 ## Hosts calling home
 
 The usecode daemon (`usecoded`) on a host registers itself and checks in every few
-minutes; `uc daemon register` sets that up (see `lib/daemon/README.md`).
+minutes; `uz daemon register` sets that up (see `lib/daemon/README.md`).
 
 - `POST /hosts/enrollments` — with the user's `X-API-Key`: a one-time token, good for an
-  hour, that `uc daemon register` hands to a host. `{ "token", "expires_at" }`
+  hour, that `uz daemon register` hands to a host. `{ "token", "expires_at" }`
 - `POST /hosts/register` — `{ "token", "name", "machine_id", "version", "arch", "os" }`
   → `{ "id", "secret", "heartbeat_seconds" }`. Uses the token up. The same `machine_id`
   registering again for the same user keeps its row and gets a new secret.
@@ -73,7 +73,7 @@ sessions, so `host_enrollments` and `hosts` live with the user. Only their hashe
 
 ## AI model API
 
-Kick-starts `llama-server` as a container on the uc-agent-api host (via `podman`/`docker`).
+Kick-starts `llama-server` as a container on the uz-agent-api host (via `podman`/`docker`).
 All `/models/*` endpoints require an API key.
 
 - `GET /models/options` — configurable fields, each with its default and (where applicable) its
@@ -163,20 +163,20 @@ Horizontal scaling settings:
 
 - `GET /account` — who's looking (`user` is null for nobody), and their billing.
 - `POST /auth/email/signup`, `/auth/email/login`, `/auth/email/reset` — `{email, password}`;
-  mails a six digit code and sets the `uc_otp` cookie.
-- `POST /auth/email/verify` — `{code}`; logs the browser in with the `uc_session` cookie, a
+  mails a six digit code and sets the `uz_otp` cookie.
+- `POST /auth/email/verify` — `{code}`; logs the browser in with the `uz_session` cookie, a
   session API key good for 30 days. `X-API-Key` works everywhere the cookie does.
 - `POST /billing/checkout`, `/billing/portal` — `{url}` to send the browser to.
 - `POST /stripe/webhook` — Stripe's events, signed.
 
 An unsafe request with an `Origin` from a page the API doesn't know is turned away (403).
-`uc-agent-api import-console URL` copies the console's old database over.
+`uz-agent-api import-console URL` copies the console's old database over.
 
 ## Ship it
 
 `make deploy` builds the image at the latest push (origin/master), pushes it to the cluster's
 registry and rolls `console/api` out at it, then checks `https://api.<host>/health`.
-`make push` and `make rollout` do one half each. The `console` role of `uc kube sync` runs it;
+`make push` and `make rollout` do one half each. The `console` role of `uz kube sync` runs it;
 `make deploy` at the top of the checkout ships the API, then the console.
 
 ## Migrations
@@ -188,8 +188,8 @@ that's all. Once applied, a file is never edited: a change is a new file.
 They run on every start, and on their own:
 
 ```sh
-uc-agent-api migrate            # or `make migrate`
-uc-agent-api migrate --status   # or `make migrate-status`: applied and pending, per database
+uz-agent-api migrate            # or `make migrate`
+uz-agent-api migrate --status   # or `make migrate-status`: applied and pending, per database
 ```
 
 The `migrations` table is the ledger: each applied file with its checksum,

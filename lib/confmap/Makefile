@@ -2,7 +2,7 @@
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
 NAME := confmap
-BIN := uc-db-resources-configmap
+BIN := uz-db-resources-configmap
 # The old name, kept for a release so scripts calling it carry on working.
 ALIASES := confmap
 

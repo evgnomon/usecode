@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! Loads, validates, and mutates the uc net mesh configuration file. There
+//! Loads, validates, and mutates the uz net mesh configuration file. There
 //! is no client/server "mode": every host runs the same commands, and a
 //! host's role falls out of what its config contains - a `[[service]]`
 //! with only `local_port` is something this host runs; a `[[service]]`
@@ -19,11 +19,11 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Context, Error, Result};
 use crate::net::{parse_cidr, split_host_port};
 
-/// The well-known location for the uc net mesh config file.
-pub const DEFAULT_PATH: &str = "/etc/uc/config.toml";
+/// The well-known location for the uz net mesh config file.
+pub const DEFAULT_PATH: &str = "/etc/uz/config.toml";
 
 /// The local WireGuard interface settings. The private key is
-/// deliberately not part of the config file: uc net mesh generates and
+/// deliberately not part of the config file: uz net mesh generates and
 /// persists it itself (see [`crate::keys`]) so it never has to be typed,
 /// pasted, or committed anywhere.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -39,7 +39,7 @@ pub struct Interface {
 }
 
 /// A remote WireGuard peer. Peers are normally added with
-/// `uc net mesh import`, not hand-edited.
+/// `uz net mesh import`, not hand-edited.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Peer {
     #[serde(default)]
@@ -64,8 +64,8 @@ pub struct Peer {
 
 /// Either a local declaration ("I run this on `local_port`") or a
 /// forward rule ("public traffic on `remote_bind` goes to
-/// `client_address:local_port`"), set with `uc net mesh forward` /
-/// `uc net mesh unforward`. Which one it is follows from whether
+/// `client_address:local_port`"), set with `uz net mesh forward` /
+/// `uz net mesh unforward`. Which one it is follows from whether
 /// `remote_bind` is set - there is no separate flag for it.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Service {
@@ -102,7 +102,7 @@ impl Service {
     }
 }
 
-/// The root uc net mesh configuration.
+/// The root uz net mesh configuration.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Config {
     /// What this host passes on from the tunnel to the outside world, as
@@ -121,7 +121,7 @@ pub struct Config {
 }
 
 /// The small, non-secret bundle a host hands to another host so it can
-/// be added as a peer, via `uc net mesh export` / `uc net mesh import`. It never
+/// be added as a peer, via `uz net mesh export` / `uz net mesh import`. It never
 /// contains a private key.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Descriptor {
@@ -164,8 +164,8 @@ impl Config {
 
     /// Validate and write the config back to `path`, root-only. Hand
     /// edits and comments in an existing file are lost once this is
-    /// called - after the first `uc net mesh export`/`import`/`forward`, the
-    /// config file is owned by uc net mesh's own commands.
+    /// called - after the first `uz net mesh export`/`import`/`forward`, the
+    /// config file is owned by uz net mesh's own commands.
     pub fn save(&self, path: &str) -> Result<()> {
         self.validate()?;
 
@@ -207,7 +207,7 @@ impl Config {
     }
 
     /// Add `s`, or replace the existing service with the same name if
-    /// one exists (`uc net mesh forward` on an existing name repoints it
+    /// one exists (`uz net mesh forward` on an existing name repoints it
     /// instead of duplicating it).
     pub fn add_or_replace_service(&mut self, s: Service) {
         match self.services.iter_mut().find(|e| e.name == s.name) {
@@ -261,7 +261,7 @@ impl Config {
 
     /// Whether this host is in the mesh at all. The mesh is off until a
     /// `[wireguard]` section gives this host an address - which is how a
-    /// host comes out of `uc daemon install` - and everything that needs
+    /// host comes out of `uz daemon install` - and everything that needs
     /// the tunnel is skipped while it is.
     pub fn mesh_enabled(&self) -> bool {
         !self.interface.address.is_empty()
@@ -413,9 +413,9 @@ fn join_errs(errs: Vec<String>) -> Result<()> {
 }
 
 /// Make sure the directory holding the config exists. A directory
-/// uc net mesh creates is root-only from the start; one that already exists
+/// uz net mesh creates is root-only from the start; one that already exists
 /// is left at whatever mode its owner chose (`usecoded setup` gives
-/// /etc/uc 0750 so a group can list it).
+/// /etc/uz 0750 so a group can list it).
 fn ensure_private_dir(path: &str) -> Result<()> {
     let dir = Path::new(path).parent().unwrap_or(Path::new("."));
     if dir.is_dir() {
@@ -447,7 +447,7 @@ mod tests {
     fn base() -> Config {
         Config {
             interface: Interface {
-                name: "wg-uc".into(),
+                name: "wg-uz".into(),
                 address: "10.10.0.2/24".into(),
                 listen_port: 51820,
                 mtu: 0,

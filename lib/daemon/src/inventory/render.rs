@@ -3,7 +3,7 @@
 
 //! Derives one host's config.toml from the whole topology. Nothing here
 //! is decided per host: the address and key were recorded by
-//! `uc net mesh add`, and every other mesh member becomes a `[[peer]]`,
+//! `uz net mesh add`, and every other mesh member becomes a `[[peer]]`,
 //! so the two sides of a link are always built from the same facts.
 
 use std::collections::BTreeMap;
@@ -16,7 +16,7 @@ use crate::error::{Context, Result};
 use crate::inventory::{Host, Inventory};
 
 /// Fallbacks for the mesh-wide inputs an inventory may leave out.
-const DEFAULT_INTERFACE: &str = "wg-uc";
+const DEFAULT_INTERFACE: &str = "wg-uz";
 const DEFAULT_LISTEN_PORT: i64 = 51820;
 const DEFAULT_KEEPALIVE: i64 = 25;
 
@@ -79,7 +79,7 @@ impl Inventory {
         if host.address.is_empty() || host.public_key.is_empty() {
             bail!(
                 "{name} has no usecode_address/usecode_public_key. Hosts join the mesh with \
-                 `uc net mesh add {name}`, which allocates the address and mints the keypair - \
+                 `uz net mesh add {name}`, which allocates the address and mints the keypair - \
                  don't write host_vars by hand."
             );
         }
@@ -230,7 +230,7 @@ impl Inventory {
     /// Turn every gateway entry that names [`KUBE_NODES`] or
     /// [`KUBE_CONTROLLERS`] into one entry per such host, by its public
     /// address (`public` tells it). So a bastion follows the cluster as
-    /// `uc kube` adds and takes out nodes. Mesh members are left out:
+    /// `uz kube` adds and takes out nodes. Mesh members are left out:
     /// they are reached over the mesh itself.
     pub fn expand_gateways(&mut self, public: impl Fn(&Host) -> Option<Ipv4Addr>) -> Result<()> {
         if !self.follows_kube() {
@@ -323,7 +323,7 @@ impl Inventory {
     /// at `public`, by the address their traffic leaves with: a gateway
     /// to that address (or a CIDR holding it), to `kube-controllers` or to
     /// `kube-nodes`. Reads the gateways as written, so it works before
-    /// [`Inventory::expand_gateways`] and before `uc kube` has marked the
+    /// [`Inventory::expand_gateways`] and before `uz kube` has marked the
     /// host a controller. Empty when there is no such bastion.
     pub fn bastions_to(&self, public: &str, port: u16) -> Result<Vec<String>> {
         let ip: Option<Ipv4Addr> = public.parse().ok();

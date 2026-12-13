@@ -134,7 +134,7 @@ pub fn down(iface: &str) -> Result<()> {
 }
 
 /// The output of `wg show <iface>`. The output is returned even when the
-/// command fails, since that is what `uc net mesh status` wants to show.
+/// command fails, since that is what `uz net mesh status` wants to show.
 pub fn status(iface: &str) -> (String, Result<()>) {
     match Command::new("wg").args(["show", iface]).output() {
         Ok(out) => {
@@ -158,7 +158,7 @@ fn configure_device(cfg: &Config) -> Result<()> {
     // One directory for every key file this call needs; dropping it
     // wipes them all, whichever step failed.
     let dir = tempfile::Builder::new()
-        .prefix("uc-net-mesh-key-")
+        .prefix("uz-net-mesh-key-")
         .tempdir()
         .ctx("create temp key directory")?;
 
@@ -257,7 +257,7 @@ mod tests {
     fn only_what_lies_beyond_the_tunnel_network_is_routed() {
         let cfg = Config {
             interface: Interface {
-                name: "wg-uc".into(),
+                name: "wg-uz".into(),
                 address: "10.10.0.2/24".into(),
                 listen_port: 51820,
                 mtu: 0,
@@ -285,7 +285,7 @@ mod tests {
     fn a_bastions_destinations_are_left_to_steering() {
         let cfg = Config {
             interface: Interface {
-                name: "wg-uc".into(),
+                name: "wg-uz".into(),
                 address: "10.10.0.2/24".into(),
                 listen_port: 51820,
                 mtu: 0,

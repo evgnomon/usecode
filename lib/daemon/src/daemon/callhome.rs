@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! Calling home, as a daemon module: registering the host with
-//! usecode.dev once `uc daemon register` delivered a token, then a
+//! usecode.dev once `uz daemon register` delivered a token, then a
 //! heartbeat every few minutes with the daemon's version, the uptime,
 //! how every other module did and, from a Kubernetes controller, its
 //! cluster's workspaces. See [`crate::callhome`].
@@ -39,7 +39,7 @@ impl Module for CallHome {
 
         let Some(state) = State::load(callhome::STATE_PATH)? else {
             if force {
-                eprintln!("callhome: off; `uc daemon register` turns it on");
+                eprintln!("callhome: off; `uz daemon register` turns it on");
             }
             return Ok(());
         };
@@ -70,7 +70,7 @@ impl Module for CallHome {
                 forget(callhome::STATE_PATH)?;
                 eprintln!(
                     "callhome: {} doesn't know this host any more ({detail}); stopped calling. \
-                     `uc daemon register` registers it again",
+                     `uz daemon register` registers it again",
                     state.endpoint
                 );
             }
@@ -97,7 +97,7 @@ fn register(settings: &Settings) -> Result<()> {
         }
         Answer::Refused(detail) => eprintln!(
             "callhome: {} turned the enrollment token down ({detail}); \
-             `uc daemon register` hands out a new one",
+             `uz daemon register` hands out a new one",
             settings.endpoint
         ),
     }

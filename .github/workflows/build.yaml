@@ -49,4 +49,4 @@ jobs:
       - name: Dist
         run: make dist
       - name: Checksums
-        run: cd dist && sha256sum *.deb usecoded-* uc-*.tar.gz > SHA256SUMS
+        run: cd dist && sha256sum *.deb usecoded-* uz-*.tar.gz > SHA256SUMS

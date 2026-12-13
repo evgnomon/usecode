@@ -142,7 +142,7 @@ const RESERVED: &[&str] = &[
     "staff",
     "support",
     "system",
-    "uc",
+    "uz",
     "usecode",
     "user",
     "users",

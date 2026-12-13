@@ -20,7 +20,7 @@ running, so your agents can start working today:
   1. Sign in at https://usecode.dev (free for individuals) and get an API key.
   2. Hand it to your agent. For Claude Code that's one line:
 
-       claude mcp add usecode -e USECODE_MCP_API_KEY=<your key> -- uc-agent-mcp
+       claude mcp add usecode -e USECODE_MCP_API_KEY=<your key> -- uz-agent-mcp
 
 Cursor, Codex, Gemini CLI, opencode and friends, see:
 https://github.com/evgnomon/usecode/blob/master/docs/coding-agents.md
@@ -32,12 +32,12 @@ Running it yourself
 -------------------
 
 The code is here under the HGL General License (COPYING). On a Debian or
-Ubuntu box, put the `uc` and `uc-sync` binaries on your PATH, then:
+Ubuntu box, put the `uz` and `uz-sync` binaries on your PATH, then:
 
-  uc sync -t usecode -d
+  uz sync -t usecode -d
 
 It clones this repository, installs what the build needs, then builds and
-installs the rest of the tools. Then run `uc help`.
+installs the rest of the tools. Then run `uz help`.
 
 Everything usecode.dev hosts, like monitoring, the audit log and backups,
 you can run yourself too; it just takes machines and someone watching them.

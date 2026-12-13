@@ -29,7 +29,7 @@ members = [
     "lib/sqlize",
     "lib/terminal",
     "lib/trust_ca",
-    "lib/uc",
+    "lib/uz",
     "lib/vi",
     "lib/vm",
     "lib/ysys",

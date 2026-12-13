@@ -1,0 +1,8 @@
+{#
+License-Identifier: HGL
+Copyright (C) The Usecode Authors (see AUTHORS)
+-#}
+" Written by `uz sync` from `theme` and `themes: vim:` in config.yaml;
+" .vimrc sources it.
+set background={{ theme }}
+let g:uz_colorscheme = '{{ tool_themes.vim | replace("'", "''") }}'

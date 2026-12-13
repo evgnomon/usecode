@@ -7,7 +7,7 @@
 
 set -euo pipefail
 
-name=uc-api-test-db
+name=uz-api-test-db
 
 case "${1:?start or stop}" in
 start)
