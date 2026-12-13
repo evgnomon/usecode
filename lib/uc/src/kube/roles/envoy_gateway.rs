@@ -1572,6 +1572,65 @@ impl Passthrough<'_> {
     }
 }
 
+/// The headers a client could name another address in, which
+/// [`client_address`] takes off before Envoy looks at a request.
+pub const CLIENT_ADDRESS_HEADERS: [&str; 2] = ["X-Forwarded-For", "Forwarded"];
+
+/// [`client_address`]'s name, for `gateway`.
+pub fn client_address_name(gateway: &str) -> String {
+    format!("{gateway}-client-address")
+}
+
+/// The `ClientTrafficPolicy` that lets the backend behind `gateway` trust
+/// `X-Forwarded-For` for who connected. Envoy adds the address it took the
+/// connection from to the end of that header, after whatever the client
+/// sent, and a backend that reads the first entry (Stalwart does, and
+/// `Forwarded` before it) would go by the client's word: anyone could get
+/// any address banned, or dodge a ban. So the client's own
+/// [`CLIENT_ADDRESS_HEADERS`] go first, before Envoy does anything else
+/// with the request (`earlyRequestHeaders`), and the header the backend
+/// gets holds one address, the one Envoy saw. The Envoys see the client's
+/// own address: their Service keeps it (`externalTrafficPolicy: Local`).
+pub fn client_address(namespace: &str, gateway: &str) -> Value {
+    json!({
+        "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+        "kind": "ClientTrafficPolicy",
+        "metadata": {"name": client_address_name(gateway), "namespace": namespace},
+        "spec": {
+            "targetRefs": [{
+                "group": "gateway.networking.k8s.io",
+                "kind": "Gateway",
+                "name": gateway,
+            }],
+            "headers": {"earlyRequestHeaders": {"remove": CLIENT_ADDRESS_HEADERS}},
+        },
+    })
+}
+
+/// Whether Envoy Gateway took a policy (`ClientTrafficPolicy`,
+/// `BackendTrafficPolicy`, ...): `Accepted` on each Gateway it targets.
+/// Its message when it didn't, else `None`.
+pub fn policy_refused(policy: &Value) -> Option<String> {
+    let ancestors = policy["status"]["ancestors"].as_array();
+    let Some(ancestors) = ancestors.filter(|a| !a.is_empty()) else {
+        return Some("no status yet".into());
+    };
+    // An ancestor carries its conditions itself, not under `status`.
+    let accepted = |a: &Value| {
+        a["conditions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["type"] == "Accepted")
+            .cloned()
+    };
+    ancestors.iter().find_map(|a| match accepted(a) {
+        Some(c) if c["status"] == "True" => None,
+        Some(c) => Some(c["message"].as_str().unwrap_or("not accepted").to_string()),
+        None => Some("no status yet".into()),
+    })
+}
+
 /// The NetworkPolicy that keeps a backend's namespace to connections
 /// from the Envoys, its own pods, and the namespaces in `also` (ADR-0001:
 /// the backends take nothing straight from the internet, or from the
@@ -1958,6 +2017,41 @@ spec: {group: gateway.networking.k8s.io}
         assert_eq!(token_problems(&pod(true, ok)).len(), 1);
         assert_eq!(token_problems(&pod(false, API_AUDIENCES[0])).len(), 1);
         assert_eq!(token_problems(&pod(false, "")).len(), 1);
+    }
+
+    #[test]
+    fn a_client_cant_name_its_own_address() {
+        let p = client_address("mail", "stalwart");
+        assert_eq!(p["kind"], "ClientTrafficPolicy");
+        assert_eq!(p["metadata"]["name"], "stalwart-client-address");
+        assert_eq!(p["metadata"]["namespace"], "mail");
+        assert_eq!(
+            p["spec"]["targetRefs"],
+            json!([{"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "stalwart"}])
+        );
+        assert_eq!(
+            p["spec"]["headers"]["earlyRequestHeaders"],
+            json!({"remove": ["X-Forwarded-For", "Forwarded"]})
+        );
+        // Envoy appends, so nothing else may decide where it appends.
+        assert!(p["spec"].get("clientIPDetection").is_none());
+    }
+
+    #[test]
+    fn tells_whether_a_policy_was_accepted() {
+        let ancestor = |status: &str, message: &str| {
+            json!({"ancestorRef": {"name": "stalwart"}, "conditions": [
+                {"type": "Accepted", "status": status, "message": message}
+            ]})
+        };
+        let policy = |a: Vec<Value>| json!({"status": {"ancestors": a}});
+        let ok = ancestor("True", "Policy has been accepted.");
+        assert_eq!(policy_refused(&policy(vec![ok.clone()])), None);
+        assert_eq!(
+            policy_refused(&policy(vec![ok, ancestor("False", "conflicts")])).as_deref(),
+            Some("conflicts")
+        );
+        assert_eq!(policy_refused(&json!({})).as_deref(), Some("no status yet"));
     }
 
     fn names(names: &[&str]) -> Vec<String> {

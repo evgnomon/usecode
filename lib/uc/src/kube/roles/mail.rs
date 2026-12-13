@@ -24,9 +24,12 @@
 //! `mail/verify` tells when they don't. The mail name points at the edge, while
 //! Stalwart sends from the worker it runs on, which keeps the reverse DNS
 //! and SPF. A NetworkPolicy keeps the namespace to the Envoys. Web
-//! requests reach Stalwart from the Envoys themselves, so their networks
-//! are in its allowed list, or a scanner on the mail name gets the edge
-//! banned ([`proxy_bans`]); the edge's WAF is what stops scanners there.
+//! requests reach Stalwart from the Envoys themselves, so it takes the
+//! client's address from `X-Forwarded-For` (`useXForwarded`), which the
+//! edge writes itself and never takes from the client
+//! ([`envoy_gateway::client_address`]). Its auto-ban and rate limits then
+//! land on the client, not on the Envoy that passed the request on, which
+//! would shut the mail name's web pages for everyone ([`proxy_bans`]).
 //!
 //! While k3s's Traefik still runs, the Envoys have no address, so the mail
 //! ports stay a ServiceLB `LoadBalancer` with `externalTrafficPolicy:
@@ -422,6 +425,8 @@ impl Settings {
             items.push(mail);
             items.extend(self.passthrough().objects());
             items.push(envoy_gateway::edge_only(NAMESPACE, &[]));
+            // Stalwart goes by X-Forwarded-For, so only the edge writes it.
+            items.push(envoy_gateway::client_address(NAMESPACE, NAME));
         } else {
             mail["spec"]["type"] = json!("LoadBalancer");
             // Keeps the senders' addresses, which SPF and spam checks need.
@@ -477,39 +482,78 @@ pub fn listener_networks(listener: &Value) -> Vec<String> {
     nets
 }
 
-/// What keeps Stalwart's auto-ban from shutting the edge out: the Envoys'
-/// networks `want` that aren't in its allowed list (`x:AllowedIp`), and
-/// the bans (`x:BlockedIp`, as id and address) on an address in them.
+/// Entries of a Stalwart list, as (id, address).
+pub type Entries = Vec<(String, String)>;
+
+/// What keeps Stalwart's auto-ban off the clients and on the edge, as
+/// (id, address) of each: the entries of its allowed list (`x:AllowedIp`)
+/// that are a node's pod network (`pods`), and its bans (`x:BlockedIp`) on
+/// an address in the Envoys' networks `envoys`.
 ///
-/// Web requests reach Stalwart from the Envoy that passed them on, so a
-/// scanner probing the mail name through the edge gets that Envoy banned
-/// for `portScanning`, and with it every web request to the mail name
-/// (webmail, JMAP), until the ban is lifted. The mail ports aren't hit:
-/// their PROXY protocol carries the client's own address.
+/// Web requests reach Stalwart from the Envoy that passed them on. Until
+/// it went by `X-Forwarded-For`, a scanner probing the mail name through
+/// the edge got that Envoy banned for `portScanning`, and with it every
+/// web request to the mail name (webmail, JMAP), so uc put the Envoys'
+/// networks in the allowed list. Allowed addresses skip the auto-ban and
+/// the HTTP rate limits, so everything through the edge did too, password
+/// guessing on webmail included: those entries go. A ban on an Envoy is
+/// lifted, as a scan from before the change may have left one. The mail
+/// ports were never hit: their PROXY protocol carries the client's address.
 pub fn proxy_bans(
-    want: &[String],
+    envoys: &[String],
+    pods: &[String],
     allowed: &[Value],
     blocked: &[Value],
-) -> (Vec<String>, Vec<(String, String)>) {
-    let missing = want
+) -> (Entries, Entries) {
+    let entry = |v: &Value| {
+        let address = v["address"].as_str()?;
+        Some((
+            v["id"].as_str().unwrap_or_default().to_string(),
+            address.to_string(),
+        ))
+    };
+    let stale = allowed
         .iter()
-        .filter(|n| !allowed.iter().any(|a| a["address"] == n.as_str()))
-        .cloned()
+        .filter_map(entry)
+        .filter(|(_, a)| pods.contains(a))
         .collect();
     let banned = blocked
         .iter()
-        .filter_map(|b| {
-            let address = b["address"].as_str()?;
-            let ip: IpAddr = address.parse().ok()?;
-            want.iter().any(|n| in_network(ip, n)).then(|| {
-                (
-                    b["id"].as_str().unwrap_or_default().to_string(),
-                    address.to_string(),
-                )
-            })
+        .filter_map(entry)
+        .filter(|(_, a)| {
+            a.parse::<IpAddr>()
+                .is_ok_and(|ip| envoys.iter().any(|n| in_network(ip, n)))
         })
         .collect();
-    (missing, banned)
+    (stale, banned)
+}
+
+/// The addresses of `entries`, for a message.
+fn addresses(entries: &[(String, String)]) -> String {
+    entries
+        .iter()
+        .map(|(_, a)| a.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Every node's pod networks: what the allowed list may still hold from
+/// before Stalwart went by `X-Forwarded-For` ([`proxy_bans`]).
+pub fn pod_networks(cluster: &Cluster) -> Vec<String> {
+    let mut nets: Vec<String> = cluster
+        .nodes
+        .iter()
+        .flat_map(|n| n.pod_cidrs.iter().cloned())
+        .collect();
+    nets.sort();
+    nets.dedup();
+    nets
+}
+
+/// Whether Stalwart's `x:Http` takes the client's address from
+/// `X-Forwarded-For`.
+pub fn uses_forwarded(http: &Value) -> bool {
+    http["useXForwarded"] == json!(true)
 }
 
 /// Whether `ip` is in `cidr` (`10.42.5.0/24`, or one address).
@@ -533,43 +577,64 @@ fn in_network(ip: IpAddr, cidr: &str) -> bool {
     }
 }
 
-/// Puts the Envoys' networks `want` in Stalwart's allowed list and lifts
-/// its bans on them ([`proxy_bans`]). Whether it changed anything.
-async fn allow_proxies(ctx: &Ctx, stalwart: &Stalwart, want: &[String]) -> Result<bool> {
+/// Has Stalwart take the client's address from `X-Forwarded-For`, takes
+/// the nodes' networks off its allowed list and lifts its bans on the
+/// Envoys `envoys` ([`proxy_bans`]). Whether it changed anything.
+///
+/// Only once the edge writes that header itself (`edge_ready`,
+/// [`envoy_gateway::client_address`]): before that, a client could name
+/// any address in it. Until then the allowed list stays as it is, so a
+/// scan through the edge can't get the Envoys banned.
+async fn forward_clients(
+    ctx: &Ctx,
+    stalwart: &Stalwart,
+    envoys: &[String],
+    pods: &[String],
+    edge_ready: bool,
+) -> Result<bool> {
+    let forwarded = uses_forwarded(&stalwart.singleton("x:Http").await?);
     let allowed = stalwart.get("x:AllowedIp").await?;
     let blocked = stalwart.get("x:BlockedIp").await?;
-    let (missing, banned) = proxy_bans(want, &allowed, &blocked);
-    if missing.is_empty() && banned.is_empty() {
+    let (mut stale, banned) = proxy_bans(envoys, pods, &allowed, &blocked);
+    let forward = !forwarded && edge_ready;
+    if !forwarded && !edge_ready {
+        stale.clear();
+    }
+    if !forward && stale.is_empty() && banned.is_empty() {
         return Ok(false);
     }
-    if !missing.is_empty() {
+    if forward {
+        ctx.log("Stalwart takes the client's address from X-Forwarded-For, which the edge writes");
+    }
+    if !stale.is_empty() {
         ctx.log(&format!(
-            "Stalwart never bans the Envoys' networks {}",
-            missing.join(", ")
+            "Stalwart's auto-ban and rate limits cover {} again (off its allowed list)",
+            addresses(&stale)
         ));
     }
     if !banned.is_empty() {
         ctx.log(&format!(
             "Stalwart lifts its bans on the Envoys at {}",
-            banned
-                .iter()
-                .map(|(_, a)| a.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
+            addresses(&banned)
         ));
     }
     if ctx.check() {
         return Ok(true);
     }
-    for network in &missing {
+    // All of it takes effect together, on the reload below.
+    if forward {
         stalwart
-            .create("x:AllowedIp", json!({"address": network}))
+            .update("x:Http", "singleton", json!({"useXForwarded": true}))
             .await?;
+    }
+    for (id, _) in &stale {
+        stalwart.destroy("x:AllowedIp", id).await?;
     }
     for (id, _) in &banned {
         stalwart.destroy("x:BlockedIp", id).await?;
     }
-    // Stalwart keeps both lists in memory until told to read them again.
+    // Stalwart keeps its settings and both lists in memory until told to
+    // read them again.
     for action in ["ReloadSettings", "ReloadBlockedIps"] {
         stalwart
             .create("x:Action", json!({"@type": action}))
@@ -865,8 +930,8 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
 }
 
 /// Has Stalwart's mail listeners take the Envoys' PROXY protocol
-/// ([`proxy_networks`]), and restarts it for them, and keeps its auto-ban
-/// off the Envoys ([`proxy_bans`]). It runs after the mail
+/// ([`proxy_networks`]), and restarts it for them, and has its web side go
+/// by the client's address too ([`forward_clients`]). It runs after the mail
 /// ports moved to the edge, not before: until then ServiceLB may hand
 /// Stalwart connections from those very networks without the header.
 /// Moving them while Stalwart can't be asked fails the run, since mail
@@ -911,7 +976,28 @@ async fn trust_proxies(ctx: &Ctx, cluster: &Cluster, moved: bool) -> Result<Outc
             return Ok(Outcome::Ok);
         }
     };
-    let allowed = allow_proxies(ctx, &stalwart, &want).await?;
+    let refused = client_address_refused(ctx, cluster).await?;
+    if refused.is_some() && ctx.check() {
+        ctx.log(&format!(
+            "once the edge writes X-Forwarded-For for the mail name ({NAMESPACE}/{}), \
+             Stalwart takes the client's address from it, on a run that isn't a check",
+            envoy_gateway::client_address_name(NAME)
+        ));
+    } else if let Some(why) = &refused {
+        ctx.note(&format!(
+            "Stalwart keeps going by the Envoys' own address on the web: the edge doesn't \
+             write X-Forwarded-For itself yet ({NAMESPACE}/{}: {why})",
+            envoy_gateway::client_address_name(NAME)
+        ));
+    }
+    let allowed = forward_clients(
+        ctx,
+        &stalwart,
+        &want,
+        &pod_networks(cluster),
+        refused.is_none(),
+    )
+    .await?;
     let trusted: serde_json::Map<String, Value> =
         want.iter().map(|n| (n.clone(), json!(true))).collect();
     let wrong: Vec<(&str, u16)> = listeners
@@ -963,6 +1049,44 @@ async fn trust_proxies(ctx: &Ctx, cluster: &Cluster, moved: bool) -> Result<Outc
             .await?;
     }
     Ok(Outcome::Changed)
+}
+
+/// Why the edge doesn't write `X-Forwarded-For` for the mail name itself
+/// yet: Envoy Gateway hasn't accepted [`envoy_gateway::client_address`].
+/// `None` once it has. It waits a minute for a policy just applied, except
+/// in a check, where the policy may not be there at all yet.
+async fn client_address_refused(ctx: &Ctx, cluster: &Cluster) -> Result<Option<String>> {
+    let name = envoy_gateway::client_address_name(NAME);
+    let mut why = None;
+    for attempt in 0..20 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+        let out = kubectl(ctx, cluster)
+            .args([
+                "-n",
+                NAMESPACE,
+                "get",
+                "clienttrafficpolicy",
+                &name,
+                "-o",
+                "json",
+            ])
+            .any_code()
+            .read_only()
+            .output()
+            .await?;
+        why = if out.success() {
+            let policy: Value = serde_json::from_str(&out.stdout)?;
+            envoy_gateway::policy_refused(&policy)
+        } else {
+            Some("not there".into())
+        };
+        if why.is_none() || ctx.check() {
+            break;
+        }
+    }
+    Ok(why)
 }
 
 /// The tail of Stalwart's logs and the claim's events, for a failure
@@ -1206,10 +1330,11 @@ async fn proxy_trusted(ctx: &Ctx, cluster: &Cluster) -> Vec<String> {
             stalwart.get("x:NetworkListener").await?,
             stalwart.get("x:AllowedIp").await?,
             stalwart.get("x:BlockedIp").await?,
+            stalwart.singleton("x:Http").await?,
         ))
     }
     .await;
-    let (listeners, allowed, blocked) = match asked {
+    let (listeners, allowed, blocked, http) = match asked {
         Ok(found) => found,
         Err(err) => {
             ctx.note(&format!(
@@ -1240,23 +1365,43 @@ async fn proxy_trusted(ctx: &Ctx, cluster: &Cluster) -> Vec<String> {
             want.join(", ")
         ));
     }
-    let (missing, banned) = proxy_bans(&want, &allowed, &blocked);
+    let (stale, banned) = proxy_bans(&want, &pod_networks(cluster), &allowed, &blocked);
     if !banned.is_empty() {
         problems.push(format!(
             "Stalwart has banned the Envoys at {}, so the mail name's web pages fail: run \
              `uc kube sync -t mail`",
-            banned
-                .iter()
-                .map(|(_, a)| a.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
+            addresses(&banned)
         ));
-    } else if !missing.is_empty() {
-        ctx.note(&format!(
-            "Stalwart may ban the Envoys' networks {} (scanners through the edge look like \
-             them): `uc kube sync -t mail` allows them",
-            missing.join(", ")
+    }
+    if !uses_forwarded(&http) {
+        problems.push(
+            "Stalwart goes by the Envoys' own address on the web (useXForwarded is off), so a \
+             scan through the edge gets the edge banned, or the Envoys are on its allowed list \
+             and nothing through the edge is banned or rate limited: run `uc kube sync -t mail`"
+                .into(),
+        );
+    } else if !stale.is_empty() {
+        problems.push(format!(
+            "Stalwart's allowed list has {}, so its auto-ban and rate limits skip everything \
+             through the edge (password guessing on webmail too): run `uc kube sync -t mail`",
+            addresses(&stale)
         ));
+    } else {
+        match client_address_refused(ctx, cluster).await {
+            Ok(None) => ctx.log(
+                "Stalwart takes the client's address from X-Forwarded-For, which only the edge \
+                 writes",
+            ),
+            Ok(Some(why)) => problems.push(format!(
+                "Stalwart takes the client's address from X-Forwarded-For, but the edge passes \
+                 on what a client sends there ({NAMESPACE}/{}: {why}), so a client can choose \
+                 the address it bans: run `uc kube sync -t mail`",
+                envoy_gateway::client_address_name(NAME)
+            )),
+            Err(err) => ctx.note(&format!(
+                "can't tell whether the edge writes X-Forwarded-For itself ({err:#})"
+            )),
+        }
     }
     problems
 }
@@ -1409,6 +1554,14 @@ mod tests {
         assert_eq!(policy["spec"]["targetRefs"].as_array().unwrap().len(), 5);
         let netpol = item(&m, "NetworkPolicy");
         assert_eq!(netpol["metadata"]["namespace"], NAMESPACE);
+        let client = item(&m, "ClientTrafficPolicy");
+        assert_eq!(client["spec"]["targetRefs"][0]["name"], NAME);
+        assert_eq!(
+            client["spec"]["headers"]["earlyRequestHeaders"]["remove"],
+            json!(["X-Forwarded-For", "Forwarded"])
+        );
+        // While Traefik serves the web admin, the edge isn't in front of it.
+        assert!(items(&settings().manifest("10Gi", None), "ClientTrafficPolicy").is_empty());
     }
 
     #[test]
@@ -1447,17 +1600,30 @@ mod tests {
     }
 
     #[test]
-    fn stalwart_never_bans_the_envoys() {
-        let want = ["10.42.5.0/24".to_string(), "10.42.8.0/24".to_string()];
-        let allowed = [json!({"id": "a", "address": "10.42.5.0/24"})];
+    fn stalwart_bans_the_clients_not_the_envoys() {
+        let envoys = ["10.42.5.0/24".to_string(), "10.42.8.0/24".to_string()];
+        let pods = [
+            "10.42.3.0/24".to_string(),
+            "10.42.5.0/24".to_string(),
+            "10.42.8.0/24".to_string(),
+        ];
+        let allowed = [
+            json!({"id": "a1", "address": "10.42.5.0/24"}),
+            json!({"id": "a2", "address": "203.0.113.7"}),
+        ];
         let blocked = [
             json!({"id": "b1", "address": "10.42.8.7", "reason": "portScanning"}),
             json!({"id": "b2", "address": "45.148.10.62", "reason": "portScanning"}),
             json!({"id": "b3", "address": "10.42.3.12", "reason": "portScanning"}),
         ];
-        let (missing, banned) = proxy_bans(&want, &allowed, &blocked);
-        assert_eq!(missing, ["10.42.8.0/24"]);
+        let (stale, banned) = proxy_bans(&envoys, &pods, &allowed, &blocked);
+        // The Envoys' network goes; an address the user allowed stays.
+        assert_eq!(stale, [("a1".to_string(), "10.42.5.0/24".to_string())]);
         assert_eq!(banned, [("b1".to_string(), "10.42.8.7".to_string())]);
+
+        assert!(uses_forwarded(&json!({"useXForwarded": true})));
+        assert!(!uses_forwarded(&json!({"useXForwarded": false})));
+        assert!(!uses_forwarded(&json!({})));
 
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
         assert!(in_network(ip("10.42.5.255"), "10.42.5.0/24"));
