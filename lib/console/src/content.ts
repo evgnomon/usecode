@@ -70,9 +70,10 @@ export const STORY = {
   problem: {
     title: "AI builds it, Sure! But you lose it without protection!",
     body:
-      "Every AI builder keeps what it makes for you on its own cloud. They don't " +
-      "even need to flip a switch to send you back past the stone age. Keeping " +
-      "it to themselves is enough.",
+      "Most AI tools that build your app leave you with a prototype, not a " +
+      "product. The ones that put it live run it on someone else's cloud. It's " +
+      "yours to use, not yours to keep. They don't even need to flip a switch " +
+      "to send you back past the stone age. Keeping it to themselves is enough.",
   },
   turn: {
     title: "What if it ran on yours?",
