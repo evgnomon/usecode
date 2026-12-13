@@ -1638,6 +1638,13 @@ async fn run(url: Option<&str>) -> Result<()> {
             PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
         );
     }
+    // tmux answers no to that but hands them on as CSI u to a program that
+    // asks with xterm's modifyOtherKeys, when its extended-keys is on.
+    let other_keys = !enhanced && std::env::var_os("TMUX").is_some();
+    if other_keys {
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), b"\x1b[>4;2m");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    }
     let mut events = EventStream::new();
     let mut ticker = tokio::time::interval(Duration::from_millis(120));
     let result: Result<()> = async {
@@ -1673,6 +1680,10 @@ async fn run(url: Option<&str>) -> Result<()> {
     .await;
     if enhanced {
         let _ = crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+    }
+    if other_keys {
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), b"\x1b[>4m");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
     }
     let _ = crossterm::execute!(
         std::io::stdout(),

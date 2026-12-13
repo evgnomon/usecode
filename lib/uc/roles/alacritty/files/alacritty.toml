@@ -42,4 +42,9 @@ duration = 0
 bindings = [
     { key = "C", mods = "Control|Shift", action = "Copy" },
     { key = "V", mods = "Control|Shift", action = "Paste" },
+    # Through tmux these would come as Ctrl-T and Tab; as CSI u, tmux hands
+    # them on whole to the programs that ask (uc --tui) and plain to the rest.
+    { key = "T", mods = "Control|Shift", chars = "\u001b[84;6u" },
+    { key = "Tab", mods = "Control", chars = "\u001b[9;5u" },
+    { key = "Tab", mods = "Control|Shift", chars = "\u001b[9;6u" },
 ]
