@@ -373,61 +373,85 @@ export const ProblemSketch = () => (
   </Sketch>
 );
 
-/** Their door, small and faded in the back: shut, a padlock on its hasp. */
-const TheirDoor = () => (
-  <g opacity={0.5} className="text-muted-foreground">
-    <rect x={48} y={128} width={76} height={144} stroke="none" className="fill-background" />
-    <path d={box(48, 128, 76, 144)} />
-    <path d={box(58, 142, 46, 56) + box(58, 210, 46, 50)} strokeWidth={1.2} />
-    <circle cx={112} cy={204} r={3} />
-    <Padlock x={118} y={176} s={0.8} />
-  </g>
-);
-
-/** Your front door, in the accent: a frame, a leaf with two panels, a lock plate with its keyhole at (301, 164), a mat. */
-const YourDoor = () => {
+/** A hand saw standing on its tip, the blade sunk into the ground at 272: back edge at x 180, teeth down the right. */
+const Saw = () => {
   const hatch = useHatch();
+  const teeth = Array.from({ length: 19 }, (_, i) => {
+    const t = i / 18;
+    return `${i ? "L" : "M"}${r1(236 - 26 * t + (i % 2 ? 5 : 0))} ${r1(120 + 152 * t)}`;
+  }).join("");
+  const handle = "M174 124L174 62Q174 40 198 40L236 40Q258 40 258 64L258 98Q258 124 236 124Z";
+  const hole = "M194 58L230 58Q240 58 240 68L240 86Q240 96 230 96L194 96Q186 96 186 86L186 68Q186 58 194 58Z";
   return (
-    <g className="text-primary-text">
-      <rect x={196} y={58} width={132} height={214} stroke="none" className="fill-background" />
-      <rect x={206} y={68} width={112} height={204} stroke="none" fill={hatch.mine} opacity={0.35} />
-      <path d={box(196, 58, 132, 214)} />
-      <path d={box(206, 68, 112, 204)} />
-      <path d={box(220, 86, 60, 72) + box(220, 174, 60, 82)} strokeWidth={1.5} />
-      <rect x={293} y={150} width={16} height={42} stroke="none" className="fill-background" />
-      <path d={box(293, 150, 16, 42)} strokeWidth={1.5} />
-      <circle cx={301} cy={182} r={5} />
-      <path d={box(214, 274, 96, 7)} strokeWidth={1.5} />
+    <g>
+      <path d="M180 120L236 120L210 272L180 272Z" stroke="none" className="fill-background" />
+      <path d={line(180, 120, 180, 272) + teeth} />
+      <path d={line(190, 150, 190, 228)} strokeWidth={1} className="text-muted-foreground" />
+      <path d={handle} stroke="none" className="fill-background" />
+      <path d={handle} stroke="none" fill={hatch.ink} opacity={0.6} />
+      <path d={hole} stroke="none" className="fill-background" />
+      <path d={handle} />
+      <path d={hole} />
+      <circle cx={192} cy={134} r={2.5} fill="currentColor" stroke="none" />
+      <circle cx={222} cy={134} r={2.5} fill="currentColor" stroke="none" />
     </g>
   );
 };
 
-/** Your hand coming up from the bottom right, holding the key in your door's keyhole. */
-const KeyInHand = () => (
-  <g className="text-primary-text">
-    <path d={line(302, 164, 330, 164)} strokeWidth={2.5} />
-    <path d={ellipse(339, 164, 9, 10)} />
-    <path d={`M346 180Q362 190 374 300M360 176Q380 182 398 290`} />
-    <path d={`M346 180Q336 166 344 154Q354 146 362 156Q368 168 360 176Z`} className="fill-background" />
-    <path d="M344 160L357 158M344 167L359 166" strokeWidth={1.4} />
+/** A snake's coils round the blade, three turns up from the ground: the halves behind the blade, or the ones in front. */
+function coils(front: boolean): string {
+  const turns = 3;
+  const n = turns * 24;
+  const at = (i: number) => `${r1(205 + 40 * Math.sin((i / n) * turns * 2 * Math.PI))} ${r1(262 - (i / n) * 112)}`;
+  let d = "";
+  let on = false;
+  for (let i = 0; i < n; i++) {
+    // A step is in front when its middle is on the near side of the blade.
+    const near = Math.cos(((i + 0.5) / n) * turns * 2 * Math.PI) > 0;
+    if (near === front) {
+      d += on ? `L${at(i + 1)}` : `M${at(i)}L${at(i + 1)}`;
+      on = true;
+    } else on = false;
+  }
+  return d;
+}
+
+/** A snake's body along d: an outline 12 wide, hollow inside. */
+const Body = ({ d }: { d: string }) => (
+  <g strokeLinecap="butt">
+    <path d={d} strokeWidth={12} />
+    <path d={d} strokeWidth={7} className="stroke-background" />
   </g>
 );
 
-/** Same prompt, your ground: their door shut and faded behind; your key turns in your own front door. */
+/** The snake's tail on the ground, and its neck and head rising past the teeth, its tongue out. */
+const SnakeEnds = () => (
+  <g>
+    <Body d="M128 270Q170 272 205 262" />
+    <Body d="M205 150Q248 150 266 132" />
+    <path d={ellipse(275, 126, 12, 8)} className="fill-background" />
+    <circle cx={278} cy={123} r={2} fill="currentColor" stroke="none" />
+    <path d="M287 126L297 124M297 124L302 119M297 124L302 128" strokeWidth={1.5} />
+  </g>
+);
+
+/** Same prompt, your ground: a saw, the tool, stood in the ground, and a snake, yours, coiled round its blade. */
 export const TurnSketch = () => (
   <Sketch id="sk-turn">
-    <Ground y={272} />
-    <Part at={0}>
-      <TheirDoor />
-    </Part>
     <Part at={1}>
-      <YourDoor />
+      <g className="text-primary-text">
+        <Body d={coils(false)} />
+      </g>
     </Part>
-    <Part at={2}>
-      <KeyInHand />
+    <Part at={0}>
+      <Saw />
     </Part>
-    <Part at={3}>
-      <Arrow x1={318} y1={146} cx={338} cy={116} x2={362} y2={140} />
+    <Ground y={272} />
+    <Part at={1}>
+      <g className="text-primary-text">
+        <Body d={coils(true)} />
+        <SnakeEnds />
+      </g>
     </Part>
   </Sketch>
 );
