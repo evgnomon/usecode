@@ -249,23 +249,6 @@ const Padlock = ({ x, y, open = false, s = 1 }: { x: number; y: number; open?: b
   </At>
 );
 
-/** A price tag with the price going up. */
-const PriceUp = ({ x, y }: { x: number; y: number }) => (
-  <At x={x} y={y}>
-    <path d="M-18 -10L4 -10L14 0L4 10L-18 10Z" />
-    <circle cx={5} cy={0} r={2.2} />
-    <path d="M-12 -3L-3 -3M-12 3L-6 3" strokeWidth={1.5} />
-    <path d="M28 14L28 -18M21 -10L28 -18L35 -10" />
-  </At>
-);
-
-const Power = ({ x, y }: { x: number; y: number }) => (
-  <At x={x} y={y}>
-    <path d="M-8 -9A12 12 0 1 0 8 -9" />
-    <path d="M0 -15L0 -2" />
-  </At>
-);
-
 const Rocket = ({ x, y }: { x: number; y: number }) => (
   <At x={x} y={y}>
     <path d="M0 -18C9 -10 8 6 5 11L-5 11C-8 6 -9 -10 0 -18Z" />
@@ -349,24 +332,72 @@ const Barrier = ({ x, y }: { x: number; y: number }) => (
 
 // The screens' sketches, in the page's order.
 
-/** Someone else owns it: your page sits in their cloud, behind their lock, their prices and their off switch. */
+/** A drop of blood, its point up, its round bottom on (x, y). */
+const Drop = ({ x, y, s = 1 }: { x: number; y: number; s?: number }) => (
+  <At x={x} y={y} s={s} className="text-destructive">
+    <path d="M0 -11C2 -6 4 -3 4 0A4 4 0 0 1 -4 0C-4 -3 -2 -6 0 -11Z" fill="currentColor" strokeWidth={1} />
+  </At>
+);
+
+/** A hand coming up out of the ground at (x, y), leaning by tilt degrees. */
+const ZombieHand = ({ x, y, tilt = 0 }: { x: number; y: number; tilt?: number }) => (
+  <g transform={`translate(${x} ${y}) rotate(${tilt})`} className="text-muted-foreground">
+    <path d="M-16 0Q0 -9 16 0" />
+    <path d="M-5 -3L-6 -26Q-9 -34 -7 -40M5 -3L6 -26L7 -38" />
+    <path d="M-7 -40L-11 -50M-3 -41L-4 -55M1 -41L2 -56M5 -39L8 -51M6 -29L13 -35" strokeWidth={1.8} />
+  </g>
+);
+
+/** An umbrella over (cx, top), 144 wide; its canopy spattered and dripping. */
+const Umbrella = ({ cx, top }: { cx: number; top: number }) => {
+  const b = top + 46;
+  const edge = [cx + 72, cx + 36, cx, cx - 36, cx - 72];
+  const canopy =
+    `M${cx - 72} ${b}Q${cx - 72} ${top + 2} ${cx} ${top}Q${cx + 72} ${top + 2} ${cx + 72} ${b}` +
+    edge.slice(1).map((x) => `Q${x + 18} ${b - 10} ${x} ${b}`).join("");
+  return (
+    <g>
+      <path d={canopy} stroke="none" className="fill-background" />
+      <path d={canopy} />
+      <path d={`M${cx} ${top}Q${cx - 22} ${top + 14} ${cx - 36} ${b}M${cx} ${top}Q${cx + 22} ${top + 14} ${cx + 36} ${b}M${cx} ${top}L${cx} ${b}`} strokeWidth={1.5} />
+      <path d={`M${cx} ${top}L${cx} ${top - 9}`} />
+      <path d={`M${cx} ${b}L${cx} ${top + 104}Q${cx} ${top + 116} ${cx - 9} ${top + 116}Q${cx - 18} ${top + 116} ${cx - 18} ${top + 107}`} />
+    </g>
+  );
+};
+
+/** What's left after: a prototype, or your page up in someone else's cloud, and it's raining blood out there. */
 export const ProblemSketch = () => (
   <Sketch id="sk-problem">
-    <Cloud x={105} y={30} s={2} hatched />
-    <App x={150} y={80} w={110} h={58} />
+    <Ground y={272} />
+    <Cloud x={110} y={4} s={1.8} hatched />
+    <App x={150} y={49} w={99} h={52} />
     <Part at={1}>
-      <Padlock x={292} y={140} />
+      {[
+        [146, 128], [176, 140], [198, 124], [232, 136], [262, 126], [120, 158], [292, 162], [104, 210], [312, 222],
+      ].map(([x, y]) => (
+        <Drop key={`${x}-${y}`} x={x!} y={y!} s={0.8} />
+      ))}
     </Part>
     <Part at={2}>
-      <PriceUp x={50} y={72} />
-      <path d={line(70, 96, 116, 106)} strokeDasharray="4 6" className="text-muted-foreground" />
+      <Umbrella cx={210} top={148} />
+      <g className="text-destructive" fill="currentColor" stroke="none">
+        <circle cx={192} cy={158} r={4} />
+        <circle cx={200} cy={153} r={2} />
+        <circle cx={236} cy={160} r={3} />
+        <circle cx={226} cy={152} r={1.6} />
+        <circle cx={256} cy={172} r={2.4} />
+      </g>
     </Part>
     <Part at={3}>
-      <Power x={352} y={74} />
-      <path d={line(338, 96, 300, 106)} strokeDasharray="4 6" className="text-muted-foreground" />
+      <path d={`M246 194L246 204M282 194L282 210M138 194L138 200`} strokeWidth={1.5} className="text-destructive" />
+      <Drop x={246} y={212} s={0.7} />
+      <Drop x={282} y={218} s={0.7} />
+      <Person x={168} y={218} />
     </Part>
     <Part at={4}>
-      <Person x={205} y={208} />
+      <ZombieHand x={64} y={272} tilt={-8} />
+      <ZombieHand x={338} y={272} tilt={10} />
     </Part>
   </Sketch>
 );

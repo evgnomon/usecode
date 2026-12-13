@@ -68,7 +68,7 @@ export const STORY = {
       "change. No lock-in, no license fees.",
   },
   problem: {
-    title: "AI builds it, Sure! But you lose it without protection!",
+    title: "AI builds it. Then what?",
     body:
       "Most AI tools that build your app leave you with a prototype, not a " +
       "product. The ones that put it live run it on someone else's cloud. It's " +
