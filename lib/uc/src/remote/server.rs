@@ -67,11 +67,13 @@ struct Session {
     size: usize,
     /// Lines to its uc; None once it has exited.
     input: Option<mpsc::UnboundedSender<Value>>,
+    /// The file its uc saves it in, once it has said; a TUI reopens it by it.
+    file: String,
 }
 
 impl Session {
     fn meta(&self, id: u64) -> Value {
-        json!({"id": id, "title": self.title, "cwd": self.cwd, "state": self.state})
+        json!({"id": id, "title": self.title, "cwd": self.cwd, "state": self.state, "file": self.file})
     }
 
     /// Keeps `event` for later TUIs, the reply's pieces run together.
@@ -197,6 +199,12 @@ impl Hub {
                 Some("ready")
             }
             Some("question" | "ask") => Some("waiting"),
+            // Where it's saved isn't something to show either.
+            Some("saved") => {
+                session.file = event["path"].as_str().unwrap_or_default().into();
+                self.broadcast(&json!({"ev": "session", "session": session.meta(id)}));
+                return;
+            }
             _ => None,
         };
         // A prompt isn't something to show: it is the state.
@@ -271,8 +279,20 @@ impl Hub {
         self.broadcast(&json!({"ev": "session", "session": session.meta(id)}));
     }
 
-    /// Starts a uc for a new session in `dir`; its id.
-    fn open(self: &Arc<Self>, dir: Option<&str>, tag: &Value) -> Result<u64> {
+    /// Starts a uc for a new session in `dir`, carrying on in the saved
+    /// session `checkout` if given; its id.
+    fn open(
+        self: &Arc<Self>,
+        dir: Option<&str>,
+        checkout: Option<&str>,
+        tag: &Value,
+    ) -> Result<u64> {
+        let checkout = checkout.filter(|c| !c.is_empty());
+        if let Some(file) = checkout
+            && !std::path::Path::new(file).is_file()
+        {
+            bail!("{file}: no such session to reopen");
+        }
         let dir = match dir.filter(|d| !d.is_empty()) {
             Some("~") => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()),
             Some(d) => crate::chat::expand_home(d),
@@ -290,6 +310,10 @@ impl Hub {
             .env(crate::chat::headless::FD_VAR, "3")
             .env_remove("UC_REMOTE")
             .env_remove("UC_TUI")
+            .env(
+                crate::chat::headless::CHECKOUT_VAR,
+                checkout.unwrap_or_default(),
+            )
             .stdin(Stdio::null())
             .stdout(out_w.try_clone()?)
             .stderr(out_w)
@@ -328,6 +352,7 @@ impl Hub {
                 log: VecDeque::new(),
                 size: 0,
                 input: Some(input),
+                file: checkout.unwrap_or_default().into(),
             };
             let mut meta = session.meta(id);
             meta["tag"] = tag.clone();
@@ -677,8 +702,11 @@ async fn connection(
         let id = msg["session"].as_u64().unwrap_or_default();
         match msg["op"].as_str() {
             Some("open") => {
-                if let Err(err) = hub.open(msg["dir"].as_str(), &msg["tag"]) {
+                let checkout = msg["checkout"].as_str();
+                if let Err(err) = hub.open(msg["dir"].as_str(), checkout, &msg["tag"]) {
                     let _ = own_tx.send(json!({"ev": "error", "message": format!("{err:#}")}));
+                } else if checkout.is_some() {
+                    eprintln!("· {name} reopened a session");
                 } else {
                     eprintln!("· {name} opened a session");
                 }

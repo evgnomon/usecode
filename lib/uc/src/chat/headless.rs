@@ -10,7 +10,8 @@
 //!   (a piece of the reply), `reply_end`, `note`, `raw`, `output`, `diff`
 //!   (`path`, `text`), `clear`; and what it waits for: `ready` (the prompt,
 //!   with `prompt` and `cwd`), `question` (`question`, `options`) and `ask`
-//!   (`prompt`, a yes or no or any other line);
+//!   (`prompt`, a yes or no or any other line); and `saved` (`path`), the
+//!   file the session is saved in, to reopen it by;
 //! - in: `{"type": "line", "text": ...}`, a line typed at the prompt or the
 //!   answer to what it asks, `{"type": "stop"}`, Esc, and `{"type": "clear"}`,
 //!   Ctrl-L: the screen and the context are cleared, as at uc's prompt.
@@ -28,6 +29,9 @@ use std::sync::{Mutex, OnceLock};
 
 /// The variable naming the socket's descriptor.
 pub const FD_VAR: &str = "UC_SESSION_FD";
+/// The variable naming a saved session to carry on in, for a session the
+/// TUI reopens (Ctrl-Shift-T).
+pub const CHECKOUT_VAR: &str = "UC_SESSION_CHECKOUT";
 
 /// What comes in on the socket.
 enum Msg {
@@ -57,10 +61,16 @@ pub(super) fn start() {
     else {
         return;
     };
+    let checkout = std::env::var_os(CHECKOUT_VAR).filter(|p| !p.is_empty());
     // SAFETY: not passed on to what this uc runs, and only taken here.
     unsafe {
         std::env::remove_var(FD_VAR);
+        std::env::remove_var(CHECKOUT_VAR);
         libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+    }
+    if let Some(path) = checkout {
+        *super::START.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(super::Start::Checkout(path.into()));
     }
     // SAFETY: `uc --remote` hands this descriptor over, and nothing else owns it.
     let stream = unsafe { UnixStream::from_raw_fd(fd) };

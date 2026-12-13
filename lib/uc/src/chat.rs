@@ -2999,6 +2999,9 @@ impl Session {
         };
         exported.updated = Some(chrono::Local::now().to_rfc3339());
         write_session(&path, &exported)?;
+        if self.saved_as.is_none() {
+            announce_saved(&path);
+        }
         self.saved_as = Some(path);
         self.saved = hash;
         self.save_transcripts()
@@ -3074,6 +3077,7 @@ impl Session {
             self.effort = effort;
         }
         self.started = started;
+        announce_saved(&path);
         self.saved_as = Some(path.clone());
         self.saved = 0;
         let here = std::env::current_dir()
@@ -5098,6 +5102,14 @@ fn write_session(path: &std::path::Path, exported: &Exported) -> Result<()> {
 /// without a file named: `~/.local/state/usecode/sessions`.
 fn sessions_dir() -> Option<PathBuf> {
     state_dir().map(|d| d.join("sessions"))
+}
+
+/// Tells `uc --remote` the file this session is saved in, for a TUI to
+/// reopen it by once it's closed.
+fn announce_saved(path: &std::path::Path) {
+    if headless::on() {
+        headless::emit(json!({"type": "saved", "path": path.display().to_string()}));
+    }
 }
 
 /// A session's name: its file's, without `.json`.

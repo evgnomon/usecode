@@ -6,14 +6,17 @@
 //! It does nothing itself: every line goes to a session on a remote, and
 //! what comes back is shown as uc would show it. The sessions are tabs down
 //! the left, of every remote it knows, the ones other TUIs opened too;
-//! Ctrl-T opens one, on the remote picked for it. `uc --tui URL` pairs with a
+//! Ctrl-T opens one on the remote of the one on screen, Ctrl-N on the remote
+//! picked for it, and Ctrl-Shift-T opens the one closed last again, as in a
+//! web browser. `uc --tui URL` pairs with a
 //! remote first (see [`super`]); the remotes paired are kept in
 //! `remotes.yaml` in the user config, and connected to again by themselves.
 //!
 //! Keys: Enter sends, Alt-Enter or Ctrl-J starts a new line, Esc stops the
 //! model, Ctrl-L clears the session's screen and context as in uc, Ctrl-T
-//! opens a session, Ctrl-W or Ctrl-D closes one, Alt-Up/Down (or
-//! Ctrl-Up/Down, Alt-1..9) switch, PgUp/PgDn scroll, Up/Down go through what
+//! opens a session, Ctrl-N one on another remote, Ctrl-W or Ctrl-D closes
+//! one, Ctrl-Shift-T (or Alt-Shift-T) reopens it, Ctrl-Tab and Ctrl-Shift-Tab
+//! (or Alt-Up/Down, Ctrl-Up/Down, Alt-1..9) switch, PgUp/PgDn scroll, Up/Down go through what
 //! was sent, Ctrl-C clears the line or quits, Ctrl-Q quits. The sessions go
 //! on on their remotes. A click on a session switches to it, the wheel
 //! scrolls; Shift-drag selects text, as the mouse is the TUI's.
@@ -22,8 +25,9 @@ use super::{Identity, MAX_LINE, PairUrl, recv, send};
 use anyhow::{Context, Result, bail};
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
-    EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
-    MouseEventKind,
+    EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags,
+    MouseButton, MouseEvent, MouseEventKind, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 use futures_util::StreamExt;
 use ratatui::Frame;
@@ -237,6 +241,8 @@ struct Tab {
     title: String,
     cwd: String,
     state: String,
+    /// The file its uc saves it in, to reopen it by once closed.
+    file: String,
     entries: Vec<Entry>,
     /// Lines up from the bottom.
     scroll: usize,
@@ -253,6 +259,7 @@ impl Tab {
             title: String::new(),
             cwd: String::new(),
             state: String::new(),
+            file: String::new(),
             entries: Vec::new(),
             scroll: 0,
             unread: false,
@@ -267,6 +274,7 @@ impl Tab {
         self.title = meta["title"].as_str().unwrap_or_default().to_string();
         self.cwd = meta["cwd"].as_str().unwrap_or_default().to_string();
         self.state = meta["state"].as_str().unwrap_or_default().to_string();
+        self.file = meta["file"].as_str().unwrap_or_default().to_string();
     }
 
     fn apply(&mut self, event: &Value) {
@@ -627,6 +635,11 @@ struct App {
     pending: Option<String>,
     /// A remote to open a tab on once it says hello.
     open_on_hello: Option<usize>,
+    /// The remote a session was last opened on, for Ctrl-T with no tab.
+    last_remote: Option<usize>,
+    /// The sessions closed, the last last, for Ctrl-Shift-T to reopen:
+    /// their remote, saved file and directory.
+    closed: Vec<(usize, String, String)>,
     message: Option<String>,
     tick: usize,
     quit: bool,
@@ -771,7 +784,11 @@ impl App {
             Some("gone") => {
                 let id = msg["session"].as_u64().unwrap_or_default();
                 if let Some(i) = self.tabs.iter().position(|t| t.remote == r && t.id == id) {
-                    self.tabs.remove(i);
+                    let tab = self.tabs.remove(i);
+                    if !tab.file.is_empty() {
+                        self.closed.retain(|(_, file, _)| *file != tab.file);
+                        self.closed.push((r, tab.file, tab.cwd));
+                    }
                     if self.current > i || self.current >= self.tabs.len() {
                         self.current = self.current.saturating_sub(1);
                     }
@@ -790,16 +807,65 @@ impl App {
 
     /// Asks remote `r` for a new session, to switch to when it comes.
     fn open(&mut self, r: usize) {
+        self.open_with(r, json!({"op": "open"}));
+    }
+
+    /// Sends `msg`, an `open`, to remote `r`, tagged to switch to the
+    /// session when it comes; whether it went.
+    fn open_with(&mut self, r: usize, mut msg: Value) -> bool {
         let Some(tx) = &self.remotes[r].tx else {
             self.message = Some(format!(
                 "{} is not connected: {}",
                 self.remotes[r].cfg.name, self.remotes[r].status
             ));
-            return;
+            return false;
         };
         let tag = super::random_token(9).unwrap_or_default();
-        let _ = tx.send(json!({"op": "open", "tag": tag}));
+        msg["tag"] = json!(tag);
+        let _ = tx.send(msg);
         self.pending = Some(tag);
+        self.last_remote = Some(r);
+        true
+    }
+
+    /// Ctrl-T: a new session on the remote of the one on screen, or the one
+    /// last opened on, or the only one; the picker only when that's no help.
+    fn open_here(&mut self) {
+        let r = self
+            .tabs
+            .get(self.current)
+            .map(|t| t.remote)
+            .or(self.last_remote)
+            .or((self.remotes.len() == 1).then_some(0));
+        match r {
+            Some(r) => self.open(r),
+            None => self.overlay = Some(Overlay::Pick(0)),
+        }
+    }
+
+    /// Ctrl-Shift-T: the session closed last opened again, as it was, on its
+    /// remote and in its directory.
+    fn reopen(&mut self) {
+        let Some((r, file, cwd)) = self.closed.pop() else {
+            self.message = Some("no closed session to reopen".into());
+            return;
+        };
+        if !self.open_with(r, json!({"op": "open", "dir": cwd, "checkout": file})) {
+            self.closed.push((r, file, cwd));
+        }
+    }
+
+    /// Ctrl-Tab and Ctrl-Shift-Tab: the next or the previous session, round.
+    fn cycle(&mut self, forward: bool) {
+        let n = self.tabs.len();
+        if n > 0 {
+            let next = if forward {
+                (self.current + 1) % n
+            } else {
+                (self.current + n - 1) % n
+            };
+            self.select(next);
+        }
     }
 
     fn send_to_current(&mut self, msg: Value) -> bool {
@@ -823,7 +889,7 @@ impl App {
     fn submit(&mut self) {
         let text: String = self.input.iter().collect();
         if self.tabs.is_empty() {
-            self.overlay = Some(Overlay::Pick(0));
+            self.open_here();
             return;
         }
         if self.tabs[self.current].state == "exited" {
@@ -855,6 +921,7 @@ impl App {
         self.message = None;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         if let Some(overlay) = self.overlay.take() {
             self.on_overlay_key(overlay, key);
             return;
@@ -870,9 +937,15 @@ impl App {
                     self.cursor = 0;
                 }
             }
-            KeyCode::Char('t') | KeyCode::Char('n') if ctrl => {
-                self.overlay = Some(Overlay::Pick(0))
-            }
+            // As in a web browser: Ctrl-Shift-T brings back the session
+            // closed last (Alt-Shift-T where the terminal can't tell it from
+            // Ctrl-T), Ctrl-T opens one where you are, Ctrl-Tab goes round.
+            KeyCode::Char('t' | 'T') if (ctrl || alt) && shift => self.reopen(),
+            KeyCode::Char('T') if alt => self.reopen(),
+            KeyCode::Char('t') if ctrl => self.open_here(),
+            KeyCode::Char('n') if ctrl => self.overlay = Some(Overlay::Pick(0)),
+            KeyCode::Tab if ctrl => self.cycle(!shift),
+            KeyCode::BackTab if ctrl => self.cycle(false),
             KeyCode::Char('w') | KeyCode::Char('d') if ctrl => {
                 if !self.tabs.is_empty() {
                     self.overlay = Some(Overlay::Close);
@@ -881,7 +954,10 @@ impl App {
             // Like Ctrl-L in uc: the screen and the context go, the line
             // being typed stays. The remote's `clear` clears every TUI's tab.
             KeyCode::Char('l') if ctrl => {
-                if self.tabs.get(self.current).is_some_and(|t| t.state != "exited")
+                if self
+                    .tabs
+                    .get(self.current)
+                    .is_some_and(|t| t.state != "exited")
                     && self.send_to_current(json!({"op": "clear"}))
                     && let Some(tab) = self.tab()
                 {
@@ -902,17 +978,7 @@ impl App {
                     self.send_to_current(json!({"op": "stop"}));
                 }
             }
-            KeyCode::Up | KeyCode::Down if alt || ctrl => {
-                if !self.tabs.is_empty() {
-                    let n = self.tabs.len();
-                    let next = if key.code == KeyCode::Up {
-                        (self.current + n - 1) % n
-                    } else {
-                        (self.current + 1) % n
-                    };
-                    self.select(next);
-                }
-            }
+            KeyCode::Up | KeyCode::Down if alt || ctrl => self.cycle(key.code == KeyCode::Down),
             KeyCode::Char(c @ '1'..='9') if alt => {
                 self.select(c as usize - '1' as usize);
             }
@@ -1051,8 +1117,8 @@ impl App {
             },
             Overlay::Close => {
                 // Ctrl-D again says yes, as Ctrl-D twice closes it.
-                let ctrl_d = key.code == KeyCode::Char('d')
-                    && key.modifiers.contains(KeyModifiers::CONTROL);
+                let ctrl_d =
+                    key.code == KeyCode::Char('d') && key.modifiers.contains(KeyModifiers::CONTROL);
                 if ctrl_d
                     || matches!(
                         key.code,
@@ -1096,7 +1162,9 @@ impl App {
         match &self.overlay {
             Some(Overlay::Pick(sel)) => self.draw_pick(frame, *sel),
             Some(Overlay::Add(text)) => draw_add(frame, text),
-            Some(Overlay::Close) => draw_confirm(frame, "Close this session on its remote? y/N (^D yes)"),
+            Some(Overlay::Close) => {
+                draw_confirm(frame, "Close this session on its remote? y/N (^D yes)")
+            }
             None => {}
         }
     }
@@ -1140,7 +1208,7 @@ impl App {
             })
             .collect();
         items.push(ListItem::new(Line::from(Span::styled(
-            "  + new session  ^T",
+            "  + new session  ^N",
             dim,
         ))));
         let mut state = ListState::default();
@@ -1359,8 +1427,7 @@ impl App {
                 dim,
             ));
         }
-        let keys =
-            "  Enter send · Esc stop · ^L clear · ^T new · ^D close · Alt-↑↓ switch · PgUp/PgDn · ^Q quit";
+        let keys = "  Enter send · Esc stop · ^L clear · ^T new · ^D close · ^⇧T reopen · ^Tab switch · ^Q quit";
         spans.push(Span::styled(keys, dim));
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
     }
@@ -1484,9 +1551,11 @@ pub fn main(args: &[String]) -> ExitCode {
         println!("A chat with the sessions of `uc --remote`, on this machine or others. With");
         println!("a URL, the one `uc --remote` printed, it pairs with that remote first and");
         println!("keeps it in remotes.yaml in the user config, so next time it connects by");
-        println!("itself. Sessions are tabs on the left, of every remote; Ctrl-T opens one.");
-        println!("Enter sends, Esc stops the model, Ctrl-D closes a session, Alt-Up/Down");
-        println!("switches, Ctrl-Q quits (the sessions go on on their remotes).");
+        println!("itself. Sessions are tabs on the left, of every remote. As in a web browser,");
+        println!("Ctrl-T opens one where you are (Ctrl-N on another remote), Ctrl-D closes it,");
+        println!("Ctrl-Shift-T opens the one closed last again and Ctrl-Tab goes through them.");
+        println!("Enter sends, Esc stops the model, Ctrl-Q quits (the sessions go on on their");
+        println!("remotes).");
         return ExitCode::SUCCESS;
     }
     let urls: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
@@ -1546,6 +1615,8 @@ async fn run(url: Option<&str>) -> Result<()> {
         overlay: None,
         pending: None,
         open_on_hello,
+        last_remote: None,
+        closed: Vec::new(),
         message: None,
         tick: 0,
         quit: false,
@@ -1558,6 +1629,15 @@ async fn run(url: Option<&str>) -> Result<()> {
     }
     let mut terminal = ratatui::init();
     let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste, EnableMouseCapture);
+    // Where the terminal can, keys come with all their modifiers, so
+    // Ctrl-Tab and Ctrl-Shift-T are told from Tab and Ctrl-T.
+    let enhanced = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
+    if enhanced {
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        );
+    }
     let mut events = EventStream::new();
     let mut ticker = tokio::time::interval(Duration::from_millis(120));
     let result: Result<()> = async {
@@ -1591,7 +1671,14 @@ async fn run(url: Option<&str>) -> Result<()> {
         }
     }
     .await;
-    let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste, DisableMouseCapture);
+    if enhanced {
+        let _ = crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+    }
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        DisableBracketedPaste,
+        DisableMouseCapture
+    );
     ratatui::restore();
     result
 }
