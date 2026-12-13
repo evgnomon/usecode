@@ -337,6 +337,10 @@ laptop? Start it there as a headless agent:
 uc --remote                       # listens on 0.0.0.0:4778; --listen ADDR for another
 ```
 
+Run it again, in another directory or with other flags, and the next one
+takes the next free port (4779, 4780, ...): each port is a remote of its own,
+with its own URL, and one TUI can have them all.
+
 It prints a URL. Hand that to `uc --tui` wherever you are, the same machine
 or another:
 
@@ -357,7 +361,7 @@ session and asks which remote it goes on (or lets you paste a new URL),
 Enter sends, Esc stops the model, Alt-Up/Down switches tabs, Ctrl-W closes a
 session and Ctrl-Q leaves the TUI. Sessions keep going on the remote when you
 leave, and everyone paired sees them all and can type into them, like tmux.
-The remote keeps its keys in `~/.local/state/usecode/remote`, the TUI in
+The remote keeps its keys in `~/.local/state/usecode/remote/<port>`, the TUI in
 `~/.local/state/usecode/tui`, and the TUI's remotes are in `remotes.yaml` in
 your config.
 

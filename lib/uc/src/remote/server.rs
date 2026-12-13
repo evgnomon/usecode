@@ -3,8 +3,10 @@
 
 //! `uc --remote`: the agent with no chat of its own, for `uc --tui`.
 //!
-//! It keeps its identity, its pairing token and the TUIs it knows in
-//! `~/.local/state/usecode/remote`, prints the pairing URL, and listens.
+//! It listens on the usual port, or the first free one after it, and keeps
+//! its identity, its pairing token and the TUIs it knows in
+//! `~/.local/state/usecode/remote/<port>`: each port is a remote of its own,
+//! so several can run on one machine. It prints the pairing URL, and listens.
 //! Every session is a uc of its own, started in the remote's working
 //! directory (or the one `open` names) with the flags `uc --remote` was
 //! given, talking to it over a socket (see `chat::headless`); what it prints
@@ -96,10 +98,12 @@ impl Session {
 
 /// What every connection and session shares.
 struct Hub {
+    /// The remote's name for the TUIs: the host, with the port when it isn't
+    /// the usual one.
     host: String,
-    token: Mutex<String>,
-    clients: Mutex<Vec<Client>>,
-    clients_file: PathBuf,
+    /// Its state, `~/.local/state/usecode/remote/<port>`: read again each
+    /// time, so `--new-url` and a pairing count at once.
+    dir: PathBuf,
     sessions: Mutex<BTreeMap<u64, Session>>,
     next: Mutex<u64>,
     tx: broadcast::Sender<Arc<str>>,
@@ -115,13 +119,31 @@ impl Hub {
         let _ = self.tx.send(Arc::from(msg.to_string()));
     }
 
-    fn known(&self, fp: &str) -> Option<String> {
-        let clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
-        clients.iter().find(|c| c.fp == fp).map(|c| c.name.clone())
+    fn clients(&self) -> Vec<Client> {
+        std::fs::read(self.dir.join(CLIENTS))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     }
 
+    fn known(&self, fp: &str) -> Option<String> {
+        self.clients()
+            .into_iter()
+            .find(|c| c.fp == fp)
+            .map(|c| c.name)
+    }
+
+    fn token(&self) -> String {
+        std::fs::read_to_string(self.dir.join(TOKEN))
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Adds the TUI `fp` to the ones known, with the file locked, so
+    /// nothing else writing it at the same time loses a pairing.
     fn pair(&self, fp: &str, name: &str) -> Result<()> {
-        let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = lock(&self.dir.join("clients.lock"))?;
+        let mut clients = self.clients();
         clients.retain(|c| c.fp != fp);
         clients.push(Client {
             fp: fp.into(),
@@ -130,7 +152,10 @@ impl Hub {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
         });
-        super::write_private(&self.clients_file, &serde_json::to_vec_pretty(&*clients)?)
+        super::write_private(
+            &self.dir.join(CLIENTS),
+            &serde_json::to_vec_pretty(&clients)?,
+        )
     }
 
     /// Everything so far, and a receiver for what comes next.
@@ -339,6 +364,68 @@ impl Hub {
     }
 }
 
+/// The TUIs a remote knows, in its state.
+const CLIENTS: &str = "clients.json";
+/// Its pairing token.
+const TOKEN: &str = "token";
+/// How many ports up from the usual one `uc --remote` looks for a free one.
+const MORE_PORTS: u16 = 20;
+
+/// `path` locked for writing until the file it returns is dropped.
+fn lock(path: &std::path::Path) -> Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    // SAFETY: flock on a descriptor the file owns; unlocked when it closes.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("locking the TUIs known");
+    }
+    Ok(file)
+}
+
+/// The state of the remote on `port`, with what the remote kept before
+/// remotes had one each moved into the usual port's.
+fn port_dir(port: u16) -> Result<PathBuf> {
+    let dir = super::state_dir(&format!("remote/{port}"))?;
+    let old = dir.parent().context("no parent")?.to_path_buf();
+    if port == super::DEFAULT_PORT && !dir.join("identity.crt").exists() {
+        for name in ["identity.crt", "identity.key", TOKEN, CLIENTS] {
+            if old.join(name).is_file() {
+                std::fs::rename(old.join(name), dir.join(name))?;
+            }
+        }
+    }
+    Ok(dir)
+}
+
+/// Listens on `listen`, or with none given on the usual port, else the
+/// first free one after it.
+async fn bind(listen: Option<&str>) -> Result<tokio::net::TcpListener> {
+    if let Some(listen) = listen {
+        let addr: SocketAddr = listen
+            .parse()
+            .with_context(|| format!("--listen {listen}: not an address like 0.0.0.0:4778"))?;
+        return tokio::net::TcpListener::bind(addr)
+            .await
+            .with_context(|| format!("listening on {addr}"));
+    }
+    let last = super::DEFAULT_PORT + MORE_PORTS;
+    for port in super::DEFAULT_PORT..=last {
+        match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
+            Ok(listener) => return Ok(listener),
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(err) => return Err(err).with_context(|| format!("listening on port {port}")),
+        }
+    }
+    bail!(
+        "ports {}-{last} are all taken: give one with --listen",
+        super::DEFAULT_PORT
+    )
+}
+
 /// A session's title: its first line, cut short.
 fn title(text: &str) -> String {
     let line = text.trim().lines().next().unwrap_or_default();
@@ -359,11 +446,13 @@ pub fn main(args: &[String]) -> ExitCode {
         println!("a TUI opens is a whole uc here, in this directory, with the flags given");
         println!("here; it goes on when the TUI leaves, and every paired TUI sees them all.");
         println!(
-            "It listens on 0.0.0.0:{} unless --listen ADDR (UC_LISTEN) says",
+            "It listens on 0.0.0.0:{}, or the next free port when that one is taken",
             super::DEFAULT_PORT
         );
-        println!("otherwise. The URL pairs any number of TUIs until --new-url makes a new one;");
-        println!("the TUIs paired before stay known.");
+        println!("(another uc --remote), unless --listen ADDR (UC_LISTEN) says otherwise.");
+        println!("Each port is a remote of its own, with its own certificate and URL, so");
+        println!("one TUI can talk to several on the same machine. The URL pairs any number");
+        println!("of TUIs until --new-url makes a new one; the TUIs paired before stay known.");
         return ExitCode::SUCCESS;
     }
     let mut listen = None;
@@ -384,14 +473,13 @@ pub fn main(args: &[String]) -> ExitCode {
         }
     }
     let new_url = new_url || crate::flag::on(args, "--new-url");
-    let listen = crate::flag::value(listen, "--listen")
-        .unwrap_or_else(|| format!("0.0.0.0:{}", super::DEFAULT_PORT));
+    let listen = crate::flag::value(listen, "--listen");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .expect("tokio runtime");
-    match runtime.block_on(run(&listen, new_url, flags)) {
+    match runtime.block_on(run(listen.as_deref(), new_url, flags)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("uc --remote: {err:#}");
@@ -400,14 +488,16 @@ pub fn main(args: &[String]) -> ExitCode {
     }
 }
 
-async fn run(listen: &str, new_url: bool, flags: Vec<String>) -> Result<()> {
-    let addr: SocketAddr = listen
-        .parse()
-        .with_context(|| format!("--listen {listen}: not an address like 0.0.0.0:4778"))?;
-    let dir = super::state_dir("remote")?;
-    let host = super::hostname();
+async fn run(listen: Option<&str>, new_url: bool, flags: Vec<String>) -> Result<()> {
+    let listener = bind(listen).await?;
+    let addr = listener.local_addr()?;
+    let dir = port_dir(addr.port())?;
+    let host = match addr.port() {
+        super::DEFAULT_PORT => super::hostname(),
+        port => format!("{}-{port}", super::hostname()),
+    };
     let identity = Identity::load_or_create(&dir, &format!("uc remote {host}"))?;
-    let token_file = dir.join("token");
+    let token_file = dir.join(TOKEN);
     let token = match std::fs::read_to_string(&token_file) {
         Ok(t) if !new_url && !t.trim().is_empty() => t.trim().to_string(),
         _ => {
@@ -416,18 +506,11 @@ async fn run(listen: &str, new_url: bool, flags: Vec<String>) -> Result<()> {
             t
         }
     };
-    let clients_file = dir.join("clients.json");
-    let clients: Vec<Client> = std::fs::read(&clients_file)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
     let exe = std::env::current_exe().context("finding uc itself")?;
     let (tx, _) = broadcast::channel(4096);
     let hub = Arc::new(Hub {
         host: host.clone(),
-        token: Mutex::new(token.clone()),
-        clients: Mutex::new(clients),
-        clients_file,
+        dir,
         sessions: Mutex::new(BTreeMap::new()),
         next: Mutex::new(0),
         tx,
@@ -435,11 +518,8 @@ async fn run(listen: &str, new_url: bool, flags: Vec<String>) -> Result<()> {
         flags,
     });
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(super::server_tls(&identity)?));
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .with_context(|| format!("listening on {addr}"))?;
     let shown = if addr.ip().is_unspecified() {
-        format!("{host}:{}", addr.port())
+        format!("{}:{}", super::hostname(), addr.port())
     } else if addr.is_ipv6() {
         format!("[{}]:{}", addr.ip(), addr.port())
     } else {
@@ -519,9 +599,9 @@ async fn connection(
             .await
             .context("waited too long to pair")??
             .context("left before pairing")?;
-            let token = hub.token.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let token = hub.token();
             let given = msg["token"].as_str().unwrap_or_default();
-            if msg["op"] != "pair" || !super::same_secret(given, &token) {
+            if msg["op"] != "pair" || token.is_empty() || !super::same_secret(given, &token) {
                 let error = "not paired: run uc --tui with this remote's URL";
                 send(&mut write, &json!({"ev": "error", "message": error})).await?;
                 bail!("an unknown TUI without the pairing token");

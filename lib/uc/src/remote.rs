@@ -5,7 +5,8 @@
 //! a chat to drive it from anywhere.
 //!
 //! `uc --remote` (see [`server`]) is the whole agent with no terminal: it
-//! listens on `0.0.0.0:4778` (`--listen`), runs each chat session as a uc of
+//! listens on `0.0.0.0:4778`, or the next free port up from there, so
+//! several can run on one machine (`--listen` picks one), runs each chat session as a uc of
 //! its own (see `chat::headless`), and prints a pairing URL,
 //!
 //! ```text
@@ -19,8 +20,9 @@
 //! knows it by its certificate. The URL pairs any number of TUIs until
 //! `uc --remote --new-url` makes a new one.
 //!
-//! Both sides keep a self-signed P-256 certificate in
-//! `~/.local/state/usecode/remote` and `.../tui`; the TUI's remotes are in
+//! Both sides keep a self-signed P-256 certificate, the remote one per port
+//! in `~/.local/state/usecode/remote/<port>` (so each remote on a machine is
+//! one of its own to a TUI) and the TUI in `.../tui`; the TUI's remotes are in
 //! the user config, `remotes.yaml`.
 //!
 //! On the wire it is one JSON object per line. The TUI sends `pair` (`token`,
