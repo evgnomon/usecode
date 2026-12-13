@@ -15,6 +15,9 @@
 //! generator and ansible-vault secret stores behind `uc-secret`, with
 //! [`backup`] its SSH, GPG and kubeconfig backup.
 //!
+//! [`remote`] is `uc --remote`, the agent as a headless service, and
+//! `uc --tui`, the chat that drives it from anywhere.
+//!
 //! [`flag`] reads a flag from the command line, a `UC_` variable or the
 //! user config.
 //!
@@ -56,6 +59,7 @@ pub mod password;
 pub mod profile;
 pub mod providers;
 pub mod registry;
+pub mod remote;
 pub mod secret;
 pub mod tries;
 pub mod usage;

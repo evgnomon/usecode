@@ -1,0 +1,170 @@
+// License-Identifier: HGL
+// Copyright (C) The Usecode Authors (see AUTHORS)
+
+//! uc as one session of `uc --remote`: the same chat, with no terminal.
+//!
+//! `uc --remote` starts this uc with `UC_SESSION_FD` naming a Unix socket
+//! it holds the other end of. Over it go JSON lines, one object each:
+//!
+//! - out, what a terminal would have shown: `{"type": "text", "text": ...}`
+//!   (a piece of the reply), `reply_end`, `note`, `raw`, `output`, `diff`
+//!   (`path`, `text`), `clear`; and what it waits for: `ready` (the prompt,
+//!   with `prompt` and `cwd`), `question` (`question`, `options`) and `ask`
+//!   (`prompt`, a yes or no or any other line);
+//! - in: `{"type": "line", "text": ...}`, a line typed at the prompt or the
+//!   answer to what it asks, and `{"type": "stop"}`, Esc.
+//!
+//! Anything else uc prints goes to stdout and stderr, which `uc --remote`
+//! reads too.
+
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::os::fd::FromRawFd;
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, OnceLock};
+
+/// The variable naming the socket's descriptor.
+pub const FD_VAR: &str = "UC_SESSION_FD";
+
+/// What comes in on the socket.
+enum Msg {
+    Line(String),
+    Stop,
+}
+
+struct Link {
+    out: Mutex<UnixStream>,
+    lines: Mutex<Receiver<Msg>>,
+}
+
+static LINK: OnceLock<Link> = OnceLock::new();
+/// A read is waiting for a line: a stop goes to it, not to a later one.
+static WAITING: AtomicBool = AtomicBool::new(false);
+
+/// Whether this uc is a session of `uc --remote`.
+pub(super) fn on() -> bool {
+    LINK.get().is_some()
+}
+
+/// Takes the socket `UC_SESSION_FD` names, if any; once, at the start.
+pub(super) fn start() {
+    let Some(fd) = std::env::var(FD_VAR)
+        .ok()
+        .and_then(|v| v.parse::<i32>().ok())
+    else {
+        return;
+    };
+    // SAFETY: not passed on to what this uc runs, and only taken here.
+    unsafe {
+        std::env::remove_var(FD_VAR);
+        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+    }
+    // SAFETY: `uc --remote` hands this descriptor over, and nothing else owns it.
+    let stream = unsafe { UnixStream::from_raw_fd(fd) };
+    let Ok(reader) = stream.try_clone() else {
+        return;
+    };
+    let (tx, rx) = channel();
+    std::thread::spawn(move || read_socket(reader, tx));
+    let _ = LINK.set(Link {
+        out: Mutex::new(stream),
+        lines: Mutex::new(rx),
+    });
+}
+
+/// The socket's lines, to the reads; a stop also stops the model.
+fn read_socket(stream: UnixStream, tx: Sender<Msg>) {
+    for line in BufReader::new(stream).lines() {
+        let Ok(line) = line else { break };
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        match msg["type"].as_str() {
+            Some("line") => {
+                let text = msg["text"].as_str().unwrap_or_default().to_string();
+                if tx.send(Msg::Line(text)).is_err() {
+                    break;
+                }
+            }
+            Some("stop") if super::BUSY.load(Ordering::Relaxed) => {
+                super::STOP.notify_waiters();
+                if WAITING.load(Ordering::Relaxed) {
+                    let _ = tx.send(Msg::Stop);
+                }
+            }
+            _ => {}
+        }
+    }
+    // `uc --remote` is gone: so is this session.
+    super::stop_jobs();
+    std::process::exit(0);
+}
+
+/// Sends `event` to `uc --remote`.
+pub(super) fn emit(event: Value) {
+    if let Some(link) = LINK.get() {
+        let mut out = link.out.lock().unwrap_or_else(|e| e.into_inner());
+        let mut line = event.to_string();
+        line.push('\n');
+        let _ = out.write_all(line.as_bytes());
+    }
+}
+
+/// The next line from `uc --remote`, after saying what it is for with
+/// `event`; None when it is gone, Stopped when the user stopped the turn.
+pub(super) fn read(event: Value) -> anyhow::Result<Option<String>> {
+    let Some(link) = LINK.get() else {
+        return Ok(None);
+    };
+    emit(event);
+    let lines = link.lines.lock().unwrap_or_else(|e| e.into_inner());
+    WAITING.store(true, Ordering::Relaxed);
+    let got = lines.recv();
+    WAITING.store(false, Ordering::Relaxed);
+    match got {
+        Ok(Msg::Line(line)) => Ok(Some(line)),
+        Ok(Msg::Stop) => Err(super::Stopped.into()),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The prompt's words without their colors.
+pub fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            // CSI: ESC [ ... final byte in @..~
+            if chars.next() == Some('[') {
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if c != '\r' {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The `ready` event: the prompt, waiting for a line.
+pub(super) fn ready(prompt: &str) -> Value {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    json!({"type": "ready", "prompt": plain(prompt).trim(), "cwd": cwd.display().to_string()})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_drops_colors() {
+        assert_eq!(plain("a \x1b[1;94mdir \x1b[0m₿\r"), "a dir ₿");
+    }
+}

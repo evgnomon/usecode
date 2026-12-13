@@ -198,3 +198,12 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 mail-send = { version = "0.6", default-features = false, features = ["builder", "tls12"] }
 mime_guess = "2"
 axum = { workspace = true, default-features = false, features = ["http1", "tokio", "ws", "query"] }
+# `uc --remote` and `uc --tui`: mutual TLS on graviola, with self-signed
+# P-256 certificates made in Rust (rcgen without its C crypto, signed by p256),
+# and the TUI on ratatui and crossterm.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rcgen = { version = "0.14", default-features = false }
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "std"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
+unicode-width = "0.2"

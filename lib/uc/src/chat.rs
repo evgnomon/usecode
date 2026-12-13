@@ -109,6 +109,7 @@ use tokio::task::JoinHandle;
 use crate::{claude, copilot, providers};
 
 mod diff;
+pub mod headless;
 mod hl;
 mod out;
 pub mod serve;
@@ -243,6 +244,7 @@ pub fn main(
     shell: bool,
     search: Option<Search>,
 ) -> ExitCode {
+    headless::start();
     // Worker threads keep reading the jobs' pipes while the prompt waits.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -836,7 +838,7 @@ async fn run(
         // Ctrl-L comes while the line is typed, so the line goes fresh.
         if CLEARED.swap(false, Ordering::Relaxed) {
             session.forget();
-            eprintln!("· context cleared");
+            note!("context cleared");
         }
         // A line starting with a space is for the model, never a command.
         let spaced = line.starts_with(char::is_whitespace);
@@ -961,11 +963,15 @@ async fn run(
         BUSY.store(false, Ordering::Relaxed);
         if stopped {
             out::text_end();
-            eprintln!("\r\x1b[2K· stopped");
+            note!("stopped");
             session.stopped();
         }
         if let Err(err) = done {
-            eprintln!("uc: {err:#}");
+            if headless::on() {
+                headless::emit(json!({"type": "error", "text": format!("{err:#}")}));
+            } else {
+                eprintln!("uc: {err:#}");
+            }
         }
         if let Some(dir) = sent_in {
             session.back_to(&dir);
@@ -974,7 +980,9 @@ async fn run(
         if command.is_none()
             && let Some(line) = session.tokens.done(session.since.elapsed().as_secs())
         {
-            if out::tty() {
+            if headless::on() {
+                headless::emit(json!({"type": "done", "text": line}));
+            } else if out::tty() {
                 eprintln!("\x1b[2m· {line}\x1b[0m\n");
             } else {
                 eprintln!("· {line}\n");
@@ -987,7 +995,7 @@ async fn run(
         if CLEARED.swap(false, Ordering::Relaxed) {
             session.save();
             session.forget();
-            eprintln!("· context cleared");
+            note!("context cleared");
         }
     }
 }
@@ -2058,6 +2066,23 @@ fn read_user_shell() -> Option<UserShell> {
 /// Asks on the terminal. Options are numbered, with one more number last for
 /// typing an answer of their own; typing one straight away works too.
 fn ask_user(question: &str, options: &[String]) -> Result<String> {
+    if headless::on() {
+        let asked = json!({"type": "question", "question": question.trim(), "options": options});
+        let answer = headless::read(asked)?.unwrap_or_default();
+        let answer = match pick(&answer, options) {
+            Pick::Option(option) => return Ok(option),
+            Pick::Own => {
+                headless::read(json!({"type": "ask", "prompt": "your answer"}))?.unwrap_or_default()
+            }
+            Pick::Typed => answer,
+        };
+        let answer = answer.trim();
+        return Ok(if answer.is_empty() {
+            "(no answer)".into()
+        } else {
+            answer.into()
+        });
+    }
     let mut prompt = format!("\x1b[1m?\x1b[0m {}\n", question.trim());
     for (i, option) in options.iter().enumerate() {
         prompt.push_str(&format!("  {}. {option}\n", i + 1));
@@ -4677,6 +4702,9 @@ fn old_commands(text: &str, is_command: impl Fn(&str) -> bool) -> String {
 /// A line typed at the main prompt; Up and Down go through the earlier ones,
 /// this session's and the ones before. None at end of input.
 fn read_prompt(prompt: &str) -> Result<Option<String>> {
+    if headless::on() {
+        return headless::read(headless::ready(prompt));
+    }
     let line = read_line(prompt)?;
     if let Some(line) = line.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
         let mut editor = EDITOR.lock().unwrap_or_else(|e| e.into_inner());
@@ -5245,7 +5273,7 @@ fn pick_session(arg: &str, current: Option<&std::path::Path>) -> Result<Option<P
 }
 
 /// `path` with a leading `~/` as the home directory.
-fn expand_home(path: &str) -> PathBuf {
+pub(crate) fn expand_home(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
         _ => PathBuf::from(path),
@@ -5353,6 +5381,10 @@ fn fill_history(editor: &mut Editor<Completion, DefaultHistory>) {
 /// A line from stdin after `prompt`; None at end of input. Ctrl-C quits uc,
 /// or stops the model when it is working on a line.
 fn read_line(prompt: &str) -> Result<Option<String>> {
+    if headless::on() {
+        let prompt = headless::plain(prompt);
+        return headless::read(json!({"type": "ask", "prompt": prompt.trim()}));
+    }
     let _lent = lend_terminal();
     let mut editor = EDITOR.lock().unwrap_or_else(|e| e.into_inner());
     if editor.is_none() {

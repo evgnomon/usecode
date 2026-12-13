@@ -328,6 +328,39 @@ fetch:
 
 `uc -h` (or `uc help`) lists the commands.
 
+### uc on another machine, from your own: `uc --remote` and `uc --tui`
+
+Want uc working on a beefy box, a VM or a server while you chat from your
+laptop? Start it there as a headless agent:
+
+```sh
+uc --remote                       # listens on 0.0.0.0:4778; --listen ADDR for another
+```
+
+It prints a URL. Hand that to `uc --tui` wherever you are, the same machine
+or another:
+
+```sh
+uc --tui 'uc://box:4778/?pair=...&fp=...'
+```
+
+That pairs them once, with certificates both ways: the TUI pins the remote's
+certificate from the URL, and the remote remembers the TUI's. From then on a
+plain `uc --tui` connects to every remote you paired, by itself, and comes
+back when one restarts. The URL pairs as many TUIs as you like (yours, your
+teammates') until `uc --remote --new-url` makes a fresh one; the TUIs paired
+before stay known.
+
+The TUI is just the chat: sessions are tabs on the left, and each one is a
+whole uc on its remote, doing everything uc does there. Ctrl-T opens a
+session and asks which remote it goes on (or lets you paste a new URL),
+Enter sends, Esc stops the model, Alt-Up/Down switches tabs, Ctrl-W closes a
+session and Ctrl-Q leaves the TUI. Sessions keep going on the remote when you
+leave, and everyone paired sees them all and can type into them, like tmux.
+The remote keeps its keys in `~/.local/state/usecode/remote`, the TUI in
+`~/.local/state/usecode/tui`, and the TUI's remotes are in `remotes.yaml` in
+your config.
+
 ## Encrypting files
 
 ```sh

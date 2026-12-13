@@ -92,6 +92,22 @@ fn main() -> ExitCode {
         }
         args = rest;
     }
+    // A session of `uc --remote` is always the chat, whatever says
+    // `remote` or `tui` in the environment or config.
+    let session = std::env::var_os(uc::chat::headless::FD_VAR).is_some();
+    // `uc --remote`, the agent with no chat of its own, and `uc --tui`, the
+    // chat with no agent of its own; each may also come from `UC_REMOTE` or
+    // `UC_TUI` or the user config, with the agent's flags.
+    let agent = args.iter().all(|a| CHAT_FLAGS.contains(&a.as_str()));
+    let mode = |flag: &str| {
+        !session && (args.iter().any(|a| a == flag) || agent && uc::flag::on(&[], flag))
+    };
+    if mode("--remote") {
+        return uc::remote::server::main(&args);
+    }
+    if mode("--tui") {
+        return uc::remote::tui::main(&args);
+    }
     // No command is the agent. Each of its flags may also come from
     // `UC_<FLAG>` or the user config, see `uc::flag`.
     if args.iter().all(|a| CHAT_FLAGS.contains(&a.as_str())) {
@@ -138,7 +154,7 @@ fn main() -> ExitCode {
 
 fn print_usage() {
     println!(
-        "Usage: uc [--ask] [--output] [--commands] [--no-shell] [--long-cache] [--no-subagents] [--subagent-model MODEL] [--subagent-effort LEVEL] [--provider-order P1,P2] [--parallel|--exa|--duckduckgo] | <command> [<args>]\n"
+        "Usage: uc --remote [--listen ADDR] [--new-url] [agent flags] | uc --tui [URL]\n       uc [--ask] [--output] [--commands] [--no-shell] [--long-cache] [--no-subagents] [--subagent-model MODEL] [--subagent-effort LEVEL] [--provider-order P1,P2] [--parallel|--exa|--duckduckgo] | <command> [<args>]\n"
     );
     println!("With no command, uc is a coding agent: talk to it and it runs commands and");
     println!("edits files for you, through the providers in ~/.config/usecode/agent.yaml:");
@@ -166,7 +182,10 @@ fn print_usage() {
     println!("Every flag can also be set as UC_<FLAG> (UC_NO_SHELL=1) or under `uc:` in");
     println!("config.yaml (no_shell: true); the command line wins, then the environment.");
     println!("It searches the web with Parallel, else Exa (their keys under search: in");
-    println!("agent.yaml), else DuckDuckGo; `uc --exa` or `uc --duckduckgo` picks one.\n");
+    println!("agent.yaml), else DuckDuckGo; `uc --exa` or `uc --duckduckgo` picks one.");
+    println!("`uc --remote` runs it headless on another machine (or this one) and prints a");
+    println!("URL; `uc --tui URL` pairs with it, with certificates both ways, and then is");
+    println!("the chat for its sessions from wherever you are, tabs on the left.\n");
     let commands = discover();
     if commands.is_empty() {
         println!("No uc commands found on PATH.");

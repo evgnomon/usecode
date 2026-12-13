@@ -22,12 +22,18 @@ uc agent import [FILE]                   # carry on from an exported conversatio
 uc agent serve [--listen ADDR]           # uc in a web page on 127.0.0.1:4777 (keeps running)
 uc agent api                             # the HTTP backend (keeps running); migrate [--status]
 uc agent mcp                             # the MCP server, on stdin/stdout
+uc --remote [--listen ADDR] [--new-url]  # headless agent on 0.0.0.0:4778, prints a uc:// pairing URL (keeps running)
+uc --tui [URL]                           # the chat for remotes: pairs with URL once; a terminal UI, give it to the user
 ```
+
+`uc --remote` runs each session as a uc of its own; every paired TUI sees and
+types into all of them. The URL pairs any number of TUIs till `--new-url`.
+`uc --tui` needs a terminal: the agent can't drive it.
 
 `compact`, `status`, `export`, `rewind`, `exit` only mean something typed at
 a uc prompt.
 
-`serve`, `api` and `mcp` don't end: `background: true`.
+`serve`, `api`, `mcp` and `uc --remote` don't end: `background: true`.
 
 Flags of uc itself: `--ask`, `--output`, `--commands`, `--no-shell`,
 `--long-cache`, `--parallel`/`--exa`/`--duckduckgo`; each also `UC_<FLAG>`
