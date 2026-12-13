@@ -49,7 +49,9 @@ push() {
 }
 
 rollout() {
-  if ! host=$(kubectl -n console get ingress api -o jsonpath='{.spec.rules[0].host}' 2>/dev/null); then
+  # The API is on the Gateway now (an HTTPRoute); clusters from before it, an Ingress.
+  if ! host=$(kubectl -n console get httproute api -o jsonpath='{.spec.hostnames[0]}' 2>/dev/null ||
+      kubectl -n console get ingress api -o jsonpath='{.spec.rules[0].host}' 2>/dev/null); then
     echo "console/api isn't on the cluster yet: run \`uz kube sync -t console\` once, then deploy again" >&2
     exit 1
   fi
