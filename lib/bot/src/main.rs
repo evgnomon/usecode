@@ -27,7 +27,7 @@ arguments.
 Settings come from USECODE_MCP_* variables (and .env):
   USECODE_MCP_API_BASE_URLS        the API instances, comma separated
   USECODE_MCP_API_BASE_URL         one instance, instead of those
-  USECODE_MCP_API_KEY              your usecode.dev API key
+  USECODE_MCP_API_KEY              your uzcode.ai API key
   USECODE_MCP_REQUEST_TIMEOUT_SECONDS
   USECODE_MCP_API_VERIFY_SSL       0 to skip TLS verification
   USECODE_MCP_COMPOSE_FILE

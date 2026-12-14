@@ -5,7 +5,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 
 # AGENTS.md
 
-Rules for working on the console (usecode.dev).
+Rules for working on the console (uzcode.ai).
 
 # After a change
 * When your task changed anything in `lib/console` and it is done, deploy it. Don't leave it for the user.

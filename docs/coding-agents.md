@@ -11,12 +11,12 @@ workspace, all from the same chat. You just ask in plain words ("make me a
 small Ubuntu box", "start the model") and it picks the right tools.
 
 It works through `uz-agent-mcp`, a small MCP server that talks to
-[usecode.dev](https://usecode.dev) out of the box. Set it up once and every
+[uzcode.ai](https://uzcode.ai) out of the box. Set it up once and every
 session gets the usecode tools.
 
 ## What you need
 
-1. **An API key.** Sign in at [usecode.dev](https://usecode.dev) and grab one.
+1. **An API key.** Sign in at [uzcode.ai](https://uzcode.ai) and grab one.
 2. **The `uz-agent-mcp` binary on your `PATH`.** From a checkout of this repo:
 
    ```bash
@@ -26,7 +26,7 @@ session gets the usecode tools.
    If you ran the [kickstart](../README.txt), it's already there.
 
 Then pick your agent below. In every example, swap `<your API key>` for the key
-you got from usecode.dev.
+you got from uzcode.ai.
 
 ## Claude Code
 
@@ -360,12 +360,12 @@ Once it's connected, try asking your agent:
 
 ## A few handy tips
 
-- **Running your own stack?** Point the agent at it instead of usecode.dev by
+- **Running your own stack?** Point the agent at it instead of uzcode.ai by
   adding `USECODE_MCP_API_BASE_URLS=http://localhost:8430/api,http://localhost:8431/api`
   next to the API key.
 - **"Command not found"?** Some desktop apps don't see your shell's `PATH`. Use
   the full path, `/usr/local/bin/uz-agent-mcp`, as the command.
 - **Getting 401 errors?** Your key has probably expired or been revoked. Grab a
-  fresh one from usecode.dev and update the config.
+  fresh one from uzcode.ai and update the config.
 - **Want every setting?** The full list of `USECODE_MCP_*` options and tools is
   in [lib/bot/README.md](../lib/bot/README.md).

@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! OpenID Connect: other sites (Forgejo) log people in with usecode.dev.
+//! OpenID Connect: other sites (Forgejo) log people in with uzcode.ai.
 //!
 //! The authorization code flow, with PKCE when the site sends it:
 //!
@@ -103,7 +103,7 @@ async fn authorize(
     // Until the client and the address are known good, nothing goes back
     // to the address: it could be anyone's.
     let client = oidc::client(&app.settings, &q.client_id)?
-        .ok_or_else(|| AppError::bad_request("That site doesn't log in with usecode.dev."))?;
+        .ok_or_else(|| AppError::bad_request("That site doesn't log in with uzcode.ai."))?;
     if !client.redirect_uris.contains(&q.redirect_uri) {
         return Err(AppError::bad_request(
             "That address isn't one this site may be sent back to.",
@@ -156,7 +156,7 @@ async fn authorize(
     };
     let Some(caller) = caller else {
         if q.prompt.as_deref() == Some("none") {
-            return error("login_required", "Not logged in to usecode.dev.");
+            return error("login_required", "Not logged in to uzcode.ai.");
         }
         return Ok(console("/login"));
     };
@@ -205,7 +205,7 @@ fn oauth_error(status: StatusCode, code: &str, description: &str) -> Response {
     if status == StatusCode::UNAUTHORIZED {
         response.headers_mut().insert(
             header::WWW_AUTHENTICATE,
-            header::HeaderValue::from_static("Basic realm=\"usecode.dev\""),
+            header::HeaderValue::from_static("Basic realm=\"uzcode.ai\""),
         );
     }
     response

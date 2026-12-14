@@ -56,7 +56,7 @@ Publishes ./dist/*.deb to the apt repository:
   2. reprepro includedeb trixie ./dist/*.deb, then export
   3. rsync it back to shadow, with --delete
   4. uz fs cp -r its dists and pool to archive:debian/, the bucket
-     archive.usecode.dev serves (only the files that changed are sent)
+     archive.uzcode.ai serves (only the files that changed are sent)
 Stops at the first step that fails. It takes no arguments.";
 
 fn main() {

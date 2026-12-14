@@ -47,18 +47,18 @@ pub struct Settings {
     pub cors_origins: Vec<String>,
 
     // -- The console -------------------------------------------------------
-    // Where the console's pages are, e.g. https://usecode.dev. Its pages call
+    // Where the console's pages are, e.g. https://uzcode.ai. Its pages call
     // this API straight from the browser, so it is always an allowed origin;
     // Stripe sends people back to it.
     pub console_url: String,
-    // The domain the session cookie is set for, e.g. `usecode.dev`, so the
+    // The domain the session cookie is set for, e.g. `uzcode.ai`, so the
     // console's own server sees it too; unset, it stays with this host.
     pub cookie_domain: Option<String>,
-    // Where this API is for the world, e.g. https://api.usecode.dev: the
+    // Where this API is for the world, e.g. https://api.uzcode.ai: the
     // issuer of the OpenID Connect logins it gives other sites. Unset, it
     // is `api.` in front of an https:// console's host.
     pub public_url: String,
-    // The sites that log in with usecode.dev, one file per client named by
+    // The sites that log in with uzcode.ai, one file per client named by
     // its id: `{"secret": "...", "redirect_uris": ["..."]}`. Read on each
     // login, so a client added to the mounted secret works without a
     // restart.
@@ -104,7 +104,7 @@ pub struct Smtp {
     pub port: u16,
     pub user: String,
     pub password: String,
-    // The From: of the mail, e.g. `usecode.dev <no-reply@usecode.dev>`.
+    // The From: of the mail, e.g. `uzcode.ai <no-reply@uzcode.ai>`.
     pub from: String,
 }
 
@@ -191,13 +191,13 @@ impl Settings {
         let node_name = var("NODE_NAME").unwrap_or_default().trim().to_string();
 
         let smtp_user =
-            non_empty("SMTP_USER").unwrap_or_else(|| "no-reply@usecode.dev".to_string());
+            non_empty("SMTP_USER").unwrap_or_else(|| "no-reply@uzcode.ai".to_string());
         let smtp = non_empty("SMTP_PASSWORD").map(|password| Smtp {
             host: non_empty("SMTP_HOST").unwrap_or_else(|| "mail.clusterlean.net".to_string()),
             port: non_empty("SMTP_PORT")
                 .and_then(|p| p.trim().parse().ok())
                 .unwrap_or(465),
-            from: non_empty("SMTP_FROM").unwrap_or_else(|| format!("usecode.dev <{smtp_user}>")),
+            from: non_empty("SMTP_FROM").unwrap_or_else(|| format!("uzcode.ai <{smtp_user}>")),
             user: smtp_user,
             password,
         });

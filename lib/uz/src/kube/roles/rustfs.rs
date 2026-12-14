@@ -27,6 +27,9 @@
 //! * `rustfs_storage_class`: (default: `hcloud-volumes`).
 //! * `rustfs_dns_target`, `rustfs_dns_zone`: as `forgejo_dns_target` and
 //!   `forgejo_dns_zone` in [`forgejo`](super::forgejo).
+//! * `rustfs_clients`: more namespaces whose pods may reach RustFS inside
+//!   the cluster, e.g. `[evgnomon]` for a proxy in front of a public
+//!   bucket. Besides those, only the edge and `obs` do.
 //!
 //! The root access and secret keys are made once, at random, and kept in
 //! rustfs/rustfs-root: the secret is the source of truth, so changing them
@@ -66,6 +69,8 @@ pub struct Settings {
     /// The CNAME target for `host`, when the role manages its record.
     pub dns_target: Option<String>,
     pub dns_zone: String,
+    /// `rustfs_clients`: namespaces let in besides the edge and obs.
+    pub clients: Vec<String>,
 }
 
 impl Settings {
@@ -87,6 +92,12 @@ impl Settings {
         });
         Ok(Settings {
             host,
+            clients: var::<Vec<String>>(vars, "rustfs_clients")?
+                .unwrap_or_default()
+                .into_iter()
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .collect(),
             size: var(vars, "rustfs_size")?.unwrap_or_else(|| "10Gi".into()),
             class: var(vars, "rustfs_storage_class")?.unwrap_or_else(|| GENERIC_CLASS.into()),
             dns_target,
@@ -103,6 +114,8 @@ impl Settings {
             tls_secret: TLS_SECRET,
             service: NAME,
             port: PORT,
+            also: &[],
+            moved: &[],
         }
     }
 
@@ -415,7 +428,9 @@ async fn install(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> 
     };
     let manifest = envoy_gateway::with_traefik(s.manifest(size), cluster, &[s.site()]);
     // obs keeps its dashboards here.
-    let manifest = envoy_gateway::guarded(manifest, cluster, NAMESPACE, &[obs::NAMESPACE]);
+    let mut also = vec![obs::NAMESPACE];
+    also.extend(s.clients.iter().map(String::as_str));
+    let manifest = envoy_gateway::guarded(manifest, cluster, NAMESPACE, &also);
     let outcome = apply(ctx, cluster, &manifest.to_string()).await?;
     if ctx.check() || outcome == Outcome::Ok {
         return Ok(outcome);
@@ -556,6 +571,7 @@ mod tests {
             class: GENERIC_CLASS.into(),
             dns_target: None,
             dns_zone: "example.com".into(),
+            clients: Vec::new(),
         }
     }
 

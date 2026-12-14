@@ -23,7 +23,7 @@ templates.env.globals["license_name"] = content.LICENSE_NAME
 templates.env.globals["license_url"] = content.LICENSE_URL
 templates.env.globals["source_license_url"] = content.SOURCE_LICENSE_URL
 
-app = FastAPI(title="usecode.dev", docs_url=None, redoc_url=None)
+app = FastAPI(title="uzcode.ai", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=str(_here / "static")), name="static")
 
 

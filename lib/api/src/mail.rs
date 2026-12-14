@@ -105,8 +105,8 @@ mod tests {
     #[test]
     fn the_from_splits_into_name_and_address() {
         assert_eq!(
-            split_from("usecode.dev <no-reply@usecode.dev>"),
-            ("usecode.dev".into(), "no-reply@usecode.dev".into())
+            split_from("uzcode.ai <no-reply@uzcode.ai>"),
+            ("uzcode.ai".into(), "no-reply@uzcode.ai".into())
         );
         assert_eq!(split_from("a@b.co"), (String::new(), "a@b.co".into()));
     }

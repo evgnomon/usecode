@@ -189,7 +189,7 @@ const OPTIONAL_REPOS: &[(&[&str], &str)] = &[(
 /// `.list` files became deb822 `.sources`. On Debian, extrepo hands over
 /// docker, dotnet and mullvad itself, so only files no source uses go here.
 /// `evgnomon.sources` became `usecode.sources`, pointing at
-/// archive.usecode.dev.
+/// archive.uzcode.ai.
 fn stale(distro: &str) -> &'static [&'static str] {
     match distro {
         "Ubuntu" => &[

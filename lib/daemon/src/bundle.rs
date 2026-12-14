@@ -19,7 +19,7 @@
 //! `uz kube` so the daemon there runs it as a k3s controller.
 //!
 //! And calling home: the [`crate::callhome::Settings`] `uz daemon register`
-//! hands a host, a one-time token to register with usecode.dev.
+//! hands a host, a one-time token to register with uzcode.ai.
 //!
 //! The file can hold a private key: it only ever sits in 0700
 //! directories, and is removed again once join has run.

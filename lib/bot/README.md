@@ -23,7 +23,7 @@ make install           # install the binary to /usr/local/bin/uz-agent-mcp
 
 ## Run
 
-Out of the box, `uz-agent-mcp` talks to the hosted service at `https://usecode.dev/api`, so all
+Out of the box, `uz-agent-mcp` talks to the hosted service at `https://uzcode.ai/api`, so all
 you need is an API key:
 
 ```sh
@@ -47,7 +47,7 @@ Copy `.env.example` to `.env` and adjust as needed. The `.env` file is read from
 directory, and anything already set in the environment wins over it.
 
 - `USECODE_MCP_API_BASE_URLS` — the Caddy load balancers to spread requests over, as a JSON
-  array or a comma-separated list (default `["https://usecode.dev/api"]`; for the local stack use
+  array or a comma-separated list (default `["https://uzcode.ai/api"]`; for the local stack use
   `http://localhost:8430/api,http://localhost:8431/api`, matching `deploy/compose.yml`). Requests
   rotate over them, and one that can't reach an endpoint is retried against the next. This is the tier *above* Caddy's own load balancing: Caddy already
   spreads requests over `api-1`/`api-2`, but a client pinned to one Caddy goes down with it.

@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `console`: usecode.dev itself, the landing page, pricing, sign up and log
+//! `console`: uzcode.ai itself, the landing page, pricing, sign up and log
 //! in (`lib/console`), and the usecode API behind it (`lib/api`), with their
 //! Postgres.
 //!
@@ -27,8 +27,13 @@
 //!
 //! Variables (`-e` or the user config):
 //!
-//! * `console_host`: the name the console answers on, e.g. `usecode.dev`.
+//! * `console_host`: the name the console answers on, e.g. `uzcode.ai`.
 //!   Without it the role does nothing.
+//! * `console_old_hosts`: names the console answered on before, kept while
+//!   people move over, e.g. `[usecode.dev]`. Each sends its pages to the
+//!   same path on `console_host` with a 301, and its `api.` name keeps
+//!   serving the API as it was (hosts out there call it, and a redirect
+//!   can't carry their POSTs and websockets).
 //! * `console_image`: the image `make -C lib/console push` pushed (default:
 //!   `<registry_host>/usecode-console:latest` when the cluster has
 //!   [`registry`](super::registry), else
@@ -54,7 +59,7 @@
 //! `https://api.<console_host>/stripe/webhook`.
 //!
 //! Sign ups and logins are finished with a code mailed from
-//! `console_smtp_user` (default `no-reply@usecode.dev`) through
+//! `console_smtp_user` (default `no-reply@<console_dns_zone>`) through
 //! `console_smtp_host` (default `mail_host`, else `mail.clusterlean.net`) on
 //! `console_smtp_port` (default 465). The account's password comes from
 //! `SMTP_PASSWORD` in the environment of a run, kept like the Stripe keys,
@@ -64,7 +69,7 @@
 //! console/console-db: the secret is the source of truth. So is the key the
 //! API encrypts what it stores for users with, in console/api-secret.
 //!
-//! The sites that log in with usecode.dev over OpenID Connect are the keys
+//! The sites that log in with uzcode.ai over OpenID Connect are the keys
 //! of console/oidc-clients, one per client, mounted into the API, which
 //! reads them on each login. This role doesn't make it: each site's role
 //! adds its own client (as [`forgejo`](super::forgejo) does with
@@ -138,10 +143,26 @@ const STRIPE_ENV: [&str; 3] = [
     "STRIPE_WEBHOOK_SECRET",
 ];
 
+/// The zone a console name is in, when the user didn't say: uzcode.ai is a
+/// zone of its own; www.uzcode.ai is in it.
+fn zone_of(host: &str) -> String {
+    match host.matches('.').count() {
+        0 | 1 => host.to_string(),
+        _ => host
+            .split_once('.')
+            .map_or(host, |(_, zone)| zone)
+            .to_string(),
+    }
+}
+
 /// What the user decided, from the variables.
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
     pub host: Option<String>,
+    /// `console_old_hosts`: they redirect to `host`.
+    pub old_hosts: Vec<String>,
+    /// The old hosts' `api.` names: they serve the API still.
+    pub old_api_hosts: Vec<String>,
     pub image: String,
     /// `registry_host`, the cluster's own registry, when there is one.
     pub registry: Option<String>,
@@ -170,21 +191,19 @@ impl Settings {
                 .filter(|n| !n.is_empty())
         };
         let host = name(var(vars, "console_host")?);
+        let old_hosts: Vec<String> = var::<Vec<String>>(vars, "console_old_hosts")?
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|h| name(Some(h)))
+            .filter(|h| Some(h) != host.as_ref())
+            .collect();
+        let old_api_hosts = old_hosts.iter().map(|h| format!("api.{h}")).collect();
         let dns_target = name(var(vars, "console_dns_target")?);
         if dns_target.is_some() && dns_target == host {
             bail!("console_dns_target can't be console_host itself");
         }
-        let dns_zone = name(var(vars, "console_dns_zone")?).unwrap_or_else(|| {
-            let host = host.as_deref().unwrap_or_default();
-            // usecode.dev is a zone of its own; www.usecode.dev is in it.
-            match host.matches('.').count() {
-                0 | 1 => host.to_string(),
-                _ => host
-                    .split_once('.')
-                    .map_or(host, |(_, zone)| zone)
-                    .to_string(),
-            }
-        });
+        let dns_zone = name(var(vars, "console_dns_zone")?)
+            .unwrap_or_else(|| zone_of(host.as_deref().unwrap_or_default()));
         let replicas = var(vars, "console_replicas")?.unwrap_or(2);
         if replicas == 0 {
             bail!("console_replicas has to be at least 1");
@@ -202,8 +221,12 @@ impl Settings {
             Some(registry) => format!("{registry}/usecode-api:latest"),
             None => "ghcr.io/evgnomon/usecode-api:latest".into(),
         });
+        let smtp_user = name(var(vars, "console_smtp_user")?)
+            .unwrap_or_else(|| format!("no-reply@{dns_zone}"));
         Ok(Settings {
             host,
+            old_hosts,
+            old_api_hosts,
             image,
             registry,
             replicas,
@@ -218,8 +241,7 @@ impl Settings {
                 .or(name(var(vars, "mail_host")?))
                 .unwrap_or_else(|| "mail.clusterlean.net".into()),
             smtp_port: var(vars, "console_smtp_port")?.unwrap_or(465),
-            smtp_user: name(var(vars, "console_smtp_user")?)
-                .unwrap_or_else(|| "no-reply@usecode.dev".into()),
+            smtp_user,
             smtp_password: std::env::var(SMTP_PASSWORD)
                 .ok()
                 .filter(|p| !p.trim().is_empty()),
@@ -237,6 +259,21 @@ impl Settings {
     /// The name the API answers on: `api.<console_host>`.
     pub fn api_host(&self) -> String {
         format!("api.{}", self.host.as_deref().unwrap_or_default())
+    }
+
+    /// The console's and the API's names, new and old, each with its zone:
+    /// those the role keeps in DNS.
+    pub fn names(&self) -> Vec<(String, String)> {
+        let host = self.host.clone().unwrap_or_default();
+        let mut names = vec![
+            (host, self.dns_zone.clone()),
+            (self.api_host(), self.dns_zone.clone()),
+        ];
+        for old in &self.old_hosts {
+            names.push((old.clone(), zone_of(old)));
+            names.push((format!("api.{old}"), zone_of(old)));
+        }
+        names
     }
 
     /// The fingerprint of the Stripe settings, when this run has them.
@@ -464,6 +501,8 @@ impl Settings {
                 tls_secret: TLS_SECRET,
                 service: NAME,
                 port: PORT,
+                also: &[],
+                moved: &self.old_hosts,
             },
             Site {
                 namespace: NAMESPACE,
@@ -472,6 +511,8 @@ impl Settings {
                 tls_secret: API_TLS_SECRET,
                 service: API,
                 port: API_PORT,
+                also: &self.old_api_hosts,
+                moved: &[],
             },
         ]
     }
@@ -539,7 +580,7 @@ impl Settings {
                         // No Kubernetes API token: the hosts come to the API
                         // (the daemons' outbound relay), never the other way.
                         "automountServiceAccountToken": false,
-                        // Optional: no site logs in with usecode.dev until one adds itself.
+                        // Optional: no site logs in with uzcode.ai until one adds itself.
                         "volumes": [{"name": OIDC_CLIENTS, "secret": {"secretName": OIDC_CLIENTS, "optional": true}}],
                         "containers": [{
                             "name": API,
@@ -723,15 +764,14 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
             "console_dns_target is not set; the names are yours to point at the workers",
         )
         .run(move |ctx| async move {
-            let host = s.host.as_deref().unwrap_or_default();
             let target = s.dns_target.as_deref().unwrap_or_default();
-            let console = dns(&ctx, host, target, &s.dns_zone).await?;
-            let api = dns(&ctx, &s.api_host(), target, &s.dns_zone).await?;
-            Ok(if console == Outcome::Changed || api == Outcome::Changed {
-                Outcome::Changed
-            } else {
-                Outcome::Ok
-            })
+            let mut outcome = Outcome::Ok;
+            for (name, zone) in s.names() {
+                if dns(&ctx, &name, target, &zone).await? == Outcome::Changed {
+                    outcome = Outcome::Changed;
+                }
+            }
+            Ok(outcome)
         }),
     );
 
@@ -796,7 +836,7 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
     plan.gate(
         start,
         settings.host.is_some(),
-        &unset(cluster, "console_host", "usecode.dev"),
+        &unset(cluster, "console_host", "uzcode.ai"),
     );
     Ok(())
 }
@@ -813,6 +853,11 @@ async fn report(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
         s.api_image,
         s.api_replicas
     ));
+    for old in &s.old_hosts {
+        ctx.note(&format!(
+            "https://{old} redirects to https://{host}; https://api.{old} serves the API too"
+        ));
+    }
     ctx.note(&format!(
         "login codes: from {} through {}:{}{}",
         s.smtp_user,
@@ -865,8 +910,9 @@ async fn report(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
 
     // console/dns sees to the name when it manages the record.
     if s.dns_target.is_none() {
-        check_resolves(ctx, cluster, &host).await?;
-        check_resolves(ctx, cluster, &s.api_host()).await?;
+        for (name, _) in s.names() {
+            check_resolves(ctx, cluster, &name).await?;
+        }
     }
 
     if problems.is_empty() {
@@ -1345,17 +1391,20 @@ async fn verify(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
     }
 
     let host = s.host.as_deref().unwrap_or_default();
-    for (name, secret) in [
-        (host.to_string(), TLS_SECRET),
-        (s.api_host(), API_TLS_SECRET),
-    ] {
+    let api_host = s.api_host();
+    let certs: Vec<(String, String)> = s
+        .sites(&api_host)
+        .iter()
+        .flat_map(Site::certificates)
+        .collect();
+    for (name, secret) in certs {
         let cert = kubectl(ctx, cluster)
             .args([
                 "-n",
                 NAMESPACE,
                 "get",
                 "certificate",
-                secret,
+                &secret,
                 "-o",
                 "jsonpath={.status.conditions[?(@.type==\"Ready\")].status}",
             ])
@@ -1403,6 +1452,8 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             host: Some("usecode.dev".into()),
+            old_hosts: Vec::new(),
+            old_api_hosts: Vec::new(),
             image: "ghcr.io/evgnomon/usecode-console:abc123".into(),
             registry: None,
             replicas: 2,
@@ -1625,6 +1676,36 @@ mod tests {
         );
         let redirect = item(&m, "HTTPRoute", "console-redirect");
         assert_eq!(redirect["spec"]["hostnames"][0], "usecode.dev");
+    }
+
+    #[test]
+    fn old_names_redirect_and_their_api_still_serves() {
+        let s = Settings {
+            host: Some("uzcode.ai".into()),
+            dns_zone: "uzcode.ai".into(),
+            old_hosts: vec!["usecode.dev".into()],
+            old_api_hosts: vec!["api.usecode.dev".into()],
+            ..settings()
+        };
+        let m = s.manifest("10Gi", None, None);
+        let moved = item(&m, "HTTPRoute", "console-moved");
+        assert_eq!(moved["spec"]["hostnames"], json!(["usecode.dev"]));
+        assert_eq!(
+            moved["spec"]["rules"][0]["filters"][0]["requestRedirect"]["hostname"],
+            "uzcode.ai"
+        );
+        let api = item(&m, "HTTPRoute", API);
+        assert_eq!(api["spec"]["hostnames"], json!(["api.uzcode.ai", "api.usecode.dev"]));
+        let names: Vec<_> = s.names().into_iter().map(|(n, z)| format!("{n} in {z}")).collect();
+        assert_eq!(
+            names,
+            [
+                "uzcode.ai in uzcode.ai",
+                "api.uzcode.ai in uzcode.ai",
+                "usecode.dev in usecode.dev",
+                "api.usecode.dev in usecode.dev"
+            ]
+        );
     }
 
     #[test]

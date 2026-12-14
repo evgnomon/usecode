@@ -270,6 +270,8 @@ impl Settings {
             tls_secret: TLS_SECRET,
             service: NAME,
             port: HTTP_PORT,
+            also: &[],
+            moved: &[],
         }
     }
 

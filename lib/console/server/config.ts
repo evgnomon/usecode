@@ -3,9 +3,9 @@
 
 export interface Config {
   port: number;
-  /** Where the console is reached, e.g. https://usecode.dev. */
+  /** Where the console is reached, e.g. https://uzcode.ai. */
   publicUrl: string;
-  /** Where browsers reach the API, e.g. https://api.usecode.dev; the pages call it straight. */
+  /** Where browsers reach the API, e.g. https://api.uzcode.ai; the pages call it straight. */
   apiUrl: string;
   /** Where this server reaches the API, e.g. http://api:8000 inside the cluster; defaults to apiUrl. */
   apiInternalUrl: string;

@@ -673,8 +673,8 @@ mod tests {
     #[test]
     fn the_socket_is_next_to_the_api() {
         assert_eq!(
-            socket_url("https://api.usecode.dev/"),
-            "wss://api.usecode.dev/hosts/connect"
+            socket_url("https://api.uzcode.ai/"),
+            "wss://api.uzcode.ai/hosts/connect"
         );
         assert_eq!(
             socket_url("http://localhost:8000"),

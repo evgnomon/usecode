@@ -4,7 +4,7 @@
 //! The usecode daemon and its tools. `usecoded` is the one binary on
 //! every host: `usecoded run` is the daemon ([`daemon`]), which grows by
 //! modules - the WireGuard mesh, the firewall, Kubernetes (k3s) and calling
-//! home to usecode.dev. `uz-daemon-ctl` puts it on a host
+//! home to uzcode.ai. `uz-daemon-ctl` puts it on a host
 //! from the control node (`uz daemon install`) and reloads it there
 //! (`uz daemon reload`), and `uz-net-mesh` is the mesh's own CLI.
 //! Each binary is a thin front over the modules here.

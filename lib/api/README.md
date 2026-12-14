@@ -127,16 +127,16 @@ provider that accepts `{to, sender, message}`) before deploying.
   provider's API base URL, e.g. to point at a fake in tests.
 - `RUST_LOG` — log filter, default `info`.
 
-The console (usecode.dev) and its accounts:
+The console (uzcode.ai) and its accounts:
 
 - `USECODE_AGENT_CONSOLE_URL` — where the console's pages are, default `http://localhost:8080`.
   They call the API straight from the browser, so it is always an allowed origin, and Stripe
   sends people back there. Cookies are `Secure` once it is `https://`.
-- `USECODE_AGENT_COOKIE_DOMAIN` — the domain the session cookie is set for, e.g. `usecode.dev`,
+- `USECODE_AGENT_COOKIE_DOMAIN` — the domain the session cookie is set for, e.g. `uzcode.ai`,
   so the console's own server sees it too.
 - `USECODE_AGENT_SMTP_PASSWORD` — mail for the sign up and log in codes is on once it is set;
   `_SMTP_HOST` (default `mail.clusterlean.net`), `_SMTP_PORT` (465, TLS; others STARTTLS),
-  `_SMTP_USER` (`no-reply@usecode.dev`), `_SMTP_FROM`. Without it the codes go to the log on
+  `_SMTP_USER` (`no-reply@uzcode.ai`), `_SMTP_FROM`. Without it the codes go to the log on
   an `http://` console, and can't go out on an `https://` one.
 - `USECODE_AGENT_STRIPE_SECRET_KEY`, `_STRIPE_PRICE_ID`, `_STRIPE_WEBHOOK_SECRET` — billing is
   on once all three are set; Stripe's webhook goes to `/stripe/webhook`.

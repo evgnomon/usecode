@@ -1,11 +1,11 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! Calling home: the host registering itself with usecode.dev (or your
+//! Calling home: the host registering itself with uzcode.ai (or your
 //! own usecode API) and saying it's alive every few minutes, so it shows
 //! up in the console with its version and how each module is doing.
 //!
-//! It is opt-in. `uz daemon install`, given a usecode.dev API key, asks
+//! It is opt-in. `uz daemon install`, given a uzcode.ai API key, asks
 //! the API for a one-time enrollment token and delivers it as the bundle's
 //! `callhome` section ([`Settings`], written to [`SETTINGS_PATH`]). The
 //! daemon's callhome module ([`crate::daemon::callhome`]) registers with
@@ -35,7 +35,7 @@ pub const STATE_DIR: &str = "/var/lib/usecode";
 pub const STATE_PATH: &str = "/var/lib/usecode/callhome.toml";
 
 /// The usecode API hosts call home to unless told otherwise.
-pub const DEFAULT_ENDPOINT: &str = "https://api.usecode.dev";
+pub const DEFAULT_ENDPOINT: &str = "https://api.uzcode.ai";
 
 /// What `uz daemon install` delivers: where to call and the token to
 /// register with.

@@ -91,7 +91,7 @@ function PickUsername({ refresh, next }: { refresh: () => Promise<void>; next: s
       <CardContent className="px-5">
         <h3 className="mb-3">Pick a username</h3>
         <p className="mb-3 text-muted-foreground">
-          Your account doesn't have one yet. You'll need it to log in with usecode.dev elsewhere, like our git.
+          Your account doesn't have one yet. You'll need it to log in with uzcode.ai elsewhere, like our git.
         </p>
         {error ? <ErrorNote>{error}</ErrorNote> : null}
         <form onSubmit={pick} className="grid max-w-[380px] gap-3">

@@ -184,10 +184,10 @@ restarting or upgrading the daemon never takes your cluster down.
 ### Calling home
 
 Got a handful of hosts and want to see them all in one place? Have them
-call home to usecode.dev:
+call home to uzcode.ai:
 
 ```sh
-export UZ_USECODE_API_KEY=...        # from https://usecode.dev; or usecode_api_key under uz: in config.yaml
+export UZ_USECODE_API_KEY=...        # from https://uzcode.ai; or usecode_api_key under uz: in config.yaml
 uz daemon register edge cave         # or --all for every host in the inventory
 ```
 
@@ -196,7 +196,7 @@ version, the OS, the uptime and how each module is doing (`mesh: ok`,
 `kube: error: ...`), and it checks in every five minutes after that, so
 you can tell at a glance which box went quiet.
 
-Your API key stays on your machine. `register` asks usecode.dev for a
+Your API key stays on your machine. `register` asks uzcode.ai for a
 one-time token for each host and hands it over in `/etc/uz/callhome.toml`.
 The daemon registers with it, keeps the secret it gets back in
 `/var/lib/usecode/callhome.toml`, and throws the token away. A host only
@@ -236,7 +236,7 @@ host's musl target. rustup adds both
 `rust-lld` that comes with Rust, so an x86_64 control node needs no cross
 compiler for it.
 
-Already have the box as an ssh alias (servers made with usecode.dev get
+Already have the box as an ssh alias (servers made with uzcode.ai get
 one in `~/.ssh/config.d/`)? Then the name is all it needs:
 
 ```sh

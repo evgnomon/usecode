@@ -4,7 +4,7 @@
 [project]
 name = "usecode-dev-site"
 version = "0.1.0"
-description = "usecode.dev — website for the usecode infrastructure provisioner MCP"
+description = "uzcode.ai — website for the usecode infrastructure provisioner MCP"
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [

@@ -52,7 +52,7 @@ ci:
 	@echo "  CI_PARENT:       $(CI_PARENT)"
 	@echo "══════════════════════════════════════════"
 
-# Ships usecode.dev from the latest push: the API first, then the console
+# Ships uzcode.ai from the latest push: the API first, then the console
 # on it.
 deploy:
 	@$(MAKE) -C lib/api deploy

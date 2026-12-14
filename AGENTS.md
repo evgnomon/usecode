@@ -38,14 +38,14 @@ General rules for working in the usecode project.
 
 # Git
 * Use `git commit -s` to sign your commits.
-* Issues go on git.usecode.dev, never GitHub: `fj -H git.usecode.dev issue create -r usecode/usecode --no-template "<title>" --body-file <file>`. The repository there is `usecode/usecode`.
-* `origin` is https://git.usecode.dev/usecode/usecode.git; GitHub is the `github` remote. For now `origin` has both as push URLs, so `git push` goes to both: keep it that way until told otherwise.
+* Issues go on git.uzcode.ai, never GitHub: `fj -H git.uzcode.ai issue create -r usecode/usecode --no-template "<title>" --body-file <file>`. The repository there is `usecode/usecode`. (git.usecode.dev is its old name; it redirects there.)
+* `origin` is https://git.uzcode.ai/usecode/usecode.git; GitHub is the `github` remote. For now `origin` has both as push URLs, so `git push` goes to both: keep it that way until told otherwise.
 * Build and install after git pull, and before `git push` (see above).
 * Unless I say otherwise, a finished task ends with a commit and a `git push`, and the issue it was for is updated: closed when it's done (a `Fixes #N` line in the commit closes it on push; check it did), or a comment saying what's done and what's left.
 
 # Issues
-* Issues go on git.usecode.dev, not GitHub: `fj -H git.usecode.dev issue create -R origin "TITLE" --body-file FILE`.
-* Every new issue is linked to the usecode.dev project, https://git.usecode.dev/usecode/-/projects/2.
+* Issues go on git.uzcode.ai, not GitHub: `fj -H git.uzcode.ai issue create -R origin "TITLE" --body-file FILE`.
+* Every new issue is linked to the uzcode.ai project, https://git.uzcode.ai/usecode/-/projects/2.
 * Keep issues small enough to close in one session, so they close often. When an issue (or what's left of it) won't be done in this session, split it: put each part that's left in an issue of its own.
   * Each new issue starts with a link back to where it came from ("Part 2 of #3"), names related issues (#N), and carries over the context it needs.
 

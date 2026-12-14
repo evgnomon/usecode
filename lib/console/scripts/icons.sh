@@ -4,7 +4,7 @@
 
 # Makes the icons from art/usecode.svg: public/icon.svg, squared and run
 # through svgo (npx), the PNGs of the web app with rsvg-convert
-# (librsvg2-bin) and ImageMagick, and the copy the usecode.dev site serves.
+# (librsvg2-bin) and ImageMagick, and the copy the uzcode.ai site serves.
 # Run it after changing the art; the results are committed, so the build
 # needs none of these tools. lib/api and uz build icon.svg in from here.
 set -euo pipefail

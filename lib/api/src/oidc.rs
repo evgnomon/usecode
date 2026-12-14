@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! OpenID Connect: usecode.dev as the login of other sites, Forgejo first.
+//! OpenID Connect: uzcode.ai as the login of other sites, Forgejo first.
 //!
 //! The routes are in `routes/oidc.rs`; this is what they stand on: the
 //! clients, the key tokens are signed with, the tokens, and the codes.
@@ -40,7 +40,7 @@ pub const CODE_SECONDS: i64 = 120;
 /// How long the tokens work.
 pub const TOKEN_SECONDS: i64 = 3600;
 
-/// A site that logs in with usecode.dev.
+/// A site that logs in with uzcode.ai.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Client {
     pub secret: String,
@@ -91,6 +91,7 @@ impl Keys {
         for counter in 0u32.. {
             let mut mac = Hmac::<Sha256>::new_from_slice(secret_key.as_bytes())
                 .expect("HMAC takes a key of any length");
+            // The seed keeps the old name on purpose, so the signing key stays the same.
             mac.update(b"usecode.dev OpenID Connect signing key");
             mac.update(&counter.to_be_bytes());
             // Only a value of 0 or past the curve's order isn't a key: next

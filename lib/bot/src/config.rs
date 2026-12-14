@@ -8,10 +8,10 @@ use std::env;
 
 use crate::error::Result;
 
-/// Default endpoint: the hosted service at usecode.dev. For the local stack
+/// Default endpoint: the hosted service at uzcode.ai. For the local stack
 /// from `deploy/compose.yml`, set USECODE_MCP_API_BASE_URLS to its two Caddy
 /// load balancers (http://localhost:8430/api and http://localhost:8431/api).
-const DEFAULT_API_BASE_URLS: [&str; 1] = ["https://usecode.dev/api"];
+const DEFAULT_API_BASE_URLS: [&str; 1] = ["https://uzcode.ai/api"];
 
 /// The public key new servers get when USECODE_MCP_SSH_PUBLIC_KEY isn't set.
 const DEFAULT_SSH_PUBLIC_KEY: &str = "~/.ssh/id_ed25519.pub";
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn single_endpoint_replaces_the_list() {
         let mut settings = Settings::default();
-        assert_eq!(settings.endpoints(), vec!["https://usecode.dev/api"]);
+        assert_eq!(settings.endpoints(), vec!["https://uzcode.ai/api"]);
         settings.api_base_url = Some("https://example.test/api".to_string());
         assert_eq!(settings.endpoints(), vec!["https://example.test/api"]);
     }

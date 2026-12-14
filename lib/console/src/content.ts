@@ -5,7 +5,7 @@
 
 export const REPO_URL = "https://github.com/evgnomon/usecode";
 /** The source's home, where it's worked on: the hero's "Modify the code" goes here. */
-export const FORGE_URL = "https://git.usecode.dev/usecode/usecode";
+export const FORGE_URL = "https://git.uzcode.ai/usecode/usecode";
 export const CONTACT = "mailto:hg@evgnomon.org";
 
 // What the hosted plan costs; the Stripe price behind it is STRIPE_PRICE_ID.
@@ -322,7 +322,7 @@ export const FEATURES = [
     tag: "watch",
     title: "Looked after around the clock.",
     body:
-      "Each node's daemon puts drift right on its own. On Hosted, usecode.dev " +
+      "Each node's daemon puts drift right on its own. On Hosted, uzcode.ai " +
       "also watches your nodes from outside, so when a whole cluster goes " +
       "quiet, someone hears about it before your users do.",
   },

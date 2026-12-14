@@ -222,7 +222,7 @@ export function Workspaces() {
   const [navHidden, setNavHidden] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem(NAV_HIDDEN) === "1");
 
   const front = tabs.find((t) => t.id === active) ?? null;
-  useTitle(front ? `${front.ws} · usecode.dev` : "Your workspaces · usecode.dev");
+  useTitle(front ? `${front.ws} · uzcode.ai` : "Your workspaces · uzcode.ai");
 
   useEffect(() => {
     const here = `${location.pathname}${query.size ? `?${query}` : ""}`;

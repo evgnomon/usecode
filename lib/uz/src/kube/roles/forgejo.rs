@@ -22,6 +22,10 @@
 //!
 //! * `forgejo_host`: the name Forgejo answers on, e.g. `git.example.com`.
 //!   Without it the role does nothing.
+//! * `forgejo_old_hosts`: names Forgejo answered on before, kept while
+//!   people move over, e.g. `[git.example.org]`. Each sends every request
+//!   to the same path on `forgejo_host` with a 301, which browsers and git
+//!   over HTTPS both follow.
 //! * `forgejo_size`: the volume size (default: 10Gi, Hetzner's smallest). It
 //!   can grow later, never shrink: a bigger volume keeps its size.
 //! * `forgejo_storage_class`: (default: `hcloud-volumes`).
@@ -42,7 +46,7 @@
 //!   host without its first label).
 //! * `forgejo_version`: the chart version.
 //! * `forgejo_oidc`: an OpenID Connect issuer to log in and sign up with,
-//!   e.g. `https://api.usecode.dev` (the console's API, see
+//!   e.g. `https://api.uzcode.ai` (the console's API, see
 //!   [`console`](super::console)). Forgejo then has no logins or accounts
 //!   of its own: no password form, no password over HTTP, and a new account
 //!   comes only from a first login there, named by the username there. Git
@@ -243,6 +247,8 @@ fn theme_version() -> String {
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
     pub host: Option<String>,
+    /// `forgejo_old_hosts`: they redirect to `host`.
+    pub old_hosts: Vec<String>,
     pub size: String,
     pub class: String,
     /// The local admin's login, or with `oidc` the issuer's account that
@@ -286,6 +292,12 @@ impl Settings {
             v.map(|n| n.trim().trim_end_matches('.').to_lowercase())
                 .filter(|n| !n.is_empty())
         };
+        let old_hosts: Vec<String> = var::<Vec<String>>(vars, "forgejo_old_hosts")?
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|h| name(Some(h)))
+            .filter(|h| Some(h) != host.as_ref())
+            .collect();
         let dns_target = name(var(vars, "forgejo_dns_target")?);
         if dns_target.is_some() && dns_target == host {
             bail!("forgejo_dns_target can't be forgejo_host itself");
@@ -330,6 +342,7 @@ impl Settings {
         let uncapped: Vec<String> =
             var(vars, "forgejo_uncapped")?.unwrap_or_else(|| vec!["usecode".into()]);
         Ok(Settings {
+            old_hosts,
             repo_limit,
             quota,
             uncapped: uncapped
@@ -396,6 +409,8 @@ impl Settings {
             tls_secret: TLS_SECRET,
             service: HTTP_SERVICE,
             port: HTTP_PORT,
+            also: &[],
+            moved: &self.old_hosts,
         }
     }
 
@@ -1902,6 +1917,7 @@ mod tests {
     fn settings(ssh_port: Option<u16>) -> Settings {
         Settings {
             host: Some("git.example.com".into()),
+            old_hosts: Vec::new(),
             size: "10Gi".into(),
             class: GENERIC_CLASS.into(),
             admin: Some("usecode".into()),

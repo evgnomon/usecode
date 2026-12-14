@@ -262,14 +262,14 @@ pub static DAEMON: Group = Group {
         ),
         Sub {
             name: "register",
-            summary: "have hosts call home to usecode.dev",
+            summary: "have hosts call home to uzcode.ai",
             run: Run::Builtin(daemon_register),
         },
     ],
     fallback: None,
 };
 
-/// `uz daemon register`: `uz-daemon-ctl register`, with the usecode.dev API
+/// `uz daemon register`: `uz-daemon-ctl register`, with the uzcode.ai API
 /// key and endpoint also taken from the user config. The command line is
 /// read there and wins; the environment and config.yaml are read here.
 fn daemon_register(args: &[OsString]) -> ExitCode {

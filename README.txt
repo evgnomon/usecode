@@ -14,10 +14,10 @@ run, and an API it can call.
 
 usecode is open source and freely distributed. The code is right here.
 
-The easiest way to use it is usecode.dev. It's already set up and kept
+The easiest way to use it is uzcode.ai. It's already set up and kept
 running, so your agents can start working today:
 
-  1. Sign in at https://usecode.dev (free for individuals) and get an API key.
+  1. Sign in at https://uzcode.ai (free for individuals) and get an API key.
   2. Hand it to your agent. For Claude Code that's one line:
 
        claude mcp add usecode -e USECODE_MCP_API_KEY=<your key> -- uz-agent-mcp
@@ -39,10 +39,10 @@ Ubuntu box, put the `uz` and `uz-sync` binaries on your PATH, then:
 It clones this repository, installs what the build needs, then builds and
 installs the rest of the tools. Then run `uz help`.
 
-Everything usecode.dev hosts, like monitoring, the audit log and backups,
+Everything uzcode.ai hosts, like monitoring, the audit log and backups,
 you can run yourself too; it just takes machines and someone watching them.
 If you'd rather we make sure it doesn't break, we're happy to talk:
-https://usecode.dev
+https://uzcode.ai
 
 
 Contributing

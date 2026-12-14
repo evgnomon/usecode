@@ -326,7 +326,7 @@ AGENTS = [
   "mcpServers": {
     "usecode": {
       "type": "http",
-      "url": "https://mcp.usecode.dev",
+      "url": "https://mcp.uzcode.ai",
       "headers": { "Authorization": "Bearer ${USECODE_API_KEY}" }
     }
   }

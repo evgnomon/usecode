@@ -27,28 +27,28 @@ test("a login only sends you somewhere on this site", () => {
   assert.equal(safeNext("https://evil.example"), "/account");
   assert.equal(safeNext(undefined), "/account");
   // The API's login for another site, and only that, once the API is known.
-  const api = "https://api.usecode.dev";
+  const api = "https://api.uzcode.ai";
   const login = `${api}/oauth/authorize?client_id=forgejo&state=x`;
   assert.equal(safeNext(login, "/account", api), login);
   assert.equal(safeNext(login), "/account");
   assert.equal(safeNext(`${api}/account`, "/account", api), "/account");
-  assert.equal(safeNext("https://api.usecode.dev.evil.example/oauth/authorize?x", "/account", api), "/account");
-  assert.equal(safeNext(login, "/account", "https://api.usecode.dev/x"), "/account");
+  assert.equal(safeNext("https://api.uzcode.ai.evil.example/oauth/authorize?x", "/account", api), "/account");
+  assert.equal(safeNext(login, "/account", "https://api.uzcode.ai/x"), "/account");
 });
 
 test("the API is where the settings say, inside the cluster too", () => {
   const local = load({});
   assert.equal(local.apiUrl, "http://localhost:8000");
   assert.equal(local.apiInternalUrl, "http://localhost:8000");
-  const live = load({ PUBLIC_URL: "https://usecode.dev/", API_URL: "https://api.usecode.dev/", API_INTERNAL_URL: "http://api:8000" });
-  assert.equal(live.publicUrl, "https://usecode.dev");
-  assert.equal(live.apiUrl, "https://api.usecode.dev");
+  const live = load({ PUBLIC_URL: "https://uzcode.ai/", API_URL: "https://api.uzcode.ai/", API_INTERNAL_URL: "http://api:8000" });
+  assert.equal(live.publicUrl, "https://uzcode.ai");
+  assert.equal(live.apiUrl, "https://api.uzcode.ai");
   assert.equal(live.apiInternalUrl, "http://api:8000");
 });
 
 test("a page carries the API's address", () => {
-  const html = withApi('<html><head><title>x</title></head></html>', 'https://api.usecode.dev/"x');
-  assert.match(html, /<head>\s*<meta name="uz-api" content="https:\/\/api.usecode.dev\/&quot;x" \/>/);
+  const html = withApi('<html><head><title>x</title></head></html>', 'https://api.uzcode.ai/"x');
+  assert.match(html, /<head>\s*<meta name="uz-api" content="https:\/\/api.uzcode.ai\/&quot;x" \/>/);
 });
 
 test("a page of hosts is asked for with only what differs from the defaults", () => {
@@ -92,7 +92,7 @@ test("a shell is a page of its own, paid for with a ticket", () => {
   };
   assert.equal(shellHref(w), "/workspaces?host=h-1&ws=dev");
   assert.equal(ticketPath("h-1", "dev"), "/workspaces/h-1/dev/shell");
-  assert.equal(shellSocketUrl("https://api.usecode.dev", "a.b-c_d"), "wss://api.usecode.dev/workspaces/shell?ticket=a.b-c_d");
+  assert.equal(shellSocketUrl("https://api.uzcode.ai", "a.b-c_d"), "wss://api.uzcode.ai/workspaces/shell?ticket=a.b-c_d");
   assert.equal(shellSocketUrl("http://localhost:8000", "t"), "ws://localhost:8000/workspaces/shell?ticket=t");
   assert.equal(noShell(w), null);
   assert.match(noShell({ ...w, state: "stopped" }) ?? "", /uz ws start dev/);

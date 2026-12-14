@@ -5,9 +5,9 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 
 # console
 
-The usecode.dev you land on: the landing page, the pricing, and signing up
+The uzcode.ai you land on: the landing page, the pricing, and signing up
 and logging in. An individual account is free, Hosted is $10 a month per
-user, and Enterprise is a conversation. Either way usecode.dev looks after
+user, and Enterprise is a conversation. Either way uzcode.ai looks after
 all your nodes, edge or Kubernetes, however many you add.
 
 The pages are a [Vite](https://vite.dev) + React app styled with
@@ -15,7 +15,7 @@ The pages are a [Vite](https://vite.dev) + React app styled with
 (in `src/`), served by a small [Hono](https://hono.dev) server (in
 `server/`). The server keeps no data: everything with state, accounts,
 sessions, billing and nodes, is the usecode API's (`lib/api`, in Rust), and
-the pages call it straight from the browser, at `https://api.usecode.dev`.
+the pages call it straight from the browser, at `https://api.uzcode.ai`.
 The server is there for the pages: it sends them prerendered where it can,
 tells them where the API is, and asks the API who's logged in so `/account`
 and `/login` send you to the right one before anything loads.
@@ -38,7 +38,7 @@ make test
 
 | Variable           | What it is                                                     |
 | ------------------ | -------------------------------------------------------------- |
-| `PUBLIC_URL`       | Where it's reached, e.g. `https://usecode.dev`                 |
+| `PUBLIC_URL`       | Where it's reached, e.g. `https://uzcode.ai`                 |
 | `API_URL`          | Where browsers reach the API, default `http://localhost:8000`  |
 | `API_INTERNAL_URL` | Where this server reaches it, e.g. `http://api:8000`; default `API_URL` |
 | `PORT`             | Default `8080`                                                 |
@@ -53,10 +53,10 @@ only takes once the code is right, and it logs the account out everywhere
 else. An address without an account gets the same answers and no mail, so
 the page doesn't tell who has one.
 
-In Stripe, point a webhook endpoint at `https://api.usecode.dev/stripe/webhook`
+In Stripe, point a webhook endpoint at `https://api.uzcode.ai/stripe/webhook`
 with `checkout.session.completed` and `customer.subscription.created`,
 `.updated` and `.deleted`, and switch the customer portal on. The old
-address, `https://usecode.dev/stripe/webhook`, is handed on to the API
+address, `https://uzcode.ai/stripe/webhook`, is handed on to the API
 until you've moved it.
 
 ## Ship it
@@ -87,7 +87,7 @@ Postgres, Gateway, certificate — and pins a build with
 
 The `console` role runs it next to its own Postgres on a Hetzner Volume,
 behind the edge (Envoy Gateway) with a Let's Encrypt certificate, on the name your config
-gives as `console_host` under `kube.<context>`, e.g. `console_host: usecode.dev`
+gives as `console_host` under `kube.<context>`, e.g. `console_host: uzcode.ai`
 (`console_image` goes there too). Without it the role leaves the cluster be;
 see `lib/uz/src/kube/roles/console.rs` for the rest.
 

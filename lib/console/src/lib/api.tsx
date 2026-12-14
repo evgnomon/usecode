@@ -45,7 +45,7 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
     });
   } catch (err) {
     if (signal?.aborted) throw err;
-    throw new ApiError("We can't reach usecode.dev just now. Check your connection and try again.", 0);
+    throw new ApiError("We can't reach uzcode.ai just now. Check your connection and try again.", 0);
   }
   const json = res.status === 204 ? {} : await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(typeof json.detail === "string" ? json.detail : ON_OUR_SIDE, res.status);

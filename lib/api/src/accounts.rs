@@ -84,7 +84,7 @@ pub fn normalize_username(username: &str) -> String {
 pub const USERNAME_MAX: usize = 39;
 
 /// Names a username can't be: they'd clash with the paths of the console or
-/// of what logs in with usecode.dev (Forgejo keeps these for itself), or
+/// of what logs in with uzcode.ai (Forgejo keeps these for itself), or
 /// pass for us.
 const RESERVED: &[&str] = &[
     "about",
@@ -326,9 +326,9 @@ pub fn message(purpose: Purpose, code: &str) -> (String, String) {
         ),
     };
     (
-        format!("{code} is your usecode.dev code"),
+        format!("{code} is your uzcode.ai code"),
         format!(
-            "Hi,\n\nYour code to {what} usecode.dev is:\n\n    {code}\n\nIt works for {CODE_MINUTES} minutes.\n\n{ignore}\n\nusecode.dev\n"
+            "Hi,\n\nYour code to {what} uzcode.ai is:\n\n    {code}\n\nIt works for {CODE_MINUTES} minutes.\n\n{ignore}\n\nuzcode.ai\n"
         ),
     )
 }

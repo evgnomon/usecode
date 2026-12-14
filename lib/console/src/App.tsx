@@ -28,19 +28,19 @@ export interface Page {
 
 // Keep in step with PAGES in server/app.ts.
 export const PAGES: Record<string, Page> = {
-  "/": { title: "You write the prompt · usecode.dev", render: () => <Home />, prerender: true },
-  "/pricing": { title: "Pricing · usecode.dev", render: () => <Pricing />, prerender: true },
-  "/why": { title: "Use Code and/or Make AGI. · usecode.dev", render: () => <Why />, prerender: true },
-  "/docs": { title: "Under the hood · usecode.dev", render: () => <Docs />, prerender: true },
-  "/login": { title: "Log in · usecode.dev", render: () => <AuthForm key="login" mode="login" /> },
-  "/signup": { title: "Sign up · usecode.dev", render: () => <AuthForm key="signup" mode="signup" /> },
-  "/forgot": { title: "Forgot your password · usecode.dev", render: () => <AuthForm key="reset" mode="reset" /> },
-  "/account": { title: "Your account · usecode.dev", render: () => <Account /> },
-  "/hosts": { title: "Your hosts · usecode.dev", render: () => <Hosts /> },
-  "/workspaces": { title: "Your workspaces · usecode.dev", render: () => <Workspaces />, fill: true },
+  "/": { title: "You write the prompt · uzcode.ai", render: () => <Home />, prerender: true },
+  "/pricing": { title: "Pricing · uzcode.ai", render: () => <Pricing />, prerender: true },
+  "/why": { title: "Use Code and/or Make AGI. · uzcode.ai", render: () => <Why />, prerender: true },
+  "/docs": { title: "Under the hood · uzcode.ai", render: () => <Docs />, prerender: true },
+  "/login": { title: "Log in · uzcode.ai", render: () => <AuthForm key="login" mode="login" /> },
+  "/signup": { title: "Sign up · uzcode.ai", render: () => <AuthForm key="signup" mode="signup" /> },
+  "/forgot": { title: "Forgot your password · uzcode.ai", render: () => <AuthForm key="reset" mode="reset" /> },
+  "/account": { title: "Your account · uzcode.ai", render: () => <Account /> },
+  "/hosts": { title: "Your hosts · uzcode.ai", render: () => <Hosts /> },
+  "/workspaces": { title: "Your workspaces · uzcode.ai", render: () => <Workspaces />, fill: true },
 };
 
-export const NOT_FOUND: Page = { title: "Not found · usecode.dev", render: () => <NotFound />, prerender: true };
+export const NOT_FOUND: Page = { title: "Not found · uzcode.ai", render: () => <NotFound />, prerender: true };
 
 export function App() {
   const { path } = useLocation();

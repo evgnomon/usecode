@@ -1329,6 +1329,11 @@ pub const HSTS: (&str, &str) = ("Strict-Transport-Security", "max-age=31536000")
 /// certificate in `tls_secret`), an HTTPRoute from it to
 /// `service:port` that adds [`HSTS`] to every answer, and a route on the
 /// edge's port 80 that sends plain HTTP to HTTPS.
+///
+/// A site moving to a new name keeps its old ones for a while: `also` are
+/// names served just like `host`, `moved` are names that send each request
+/// to the same path on `host` with a 301. Each has a listener and a
+/// certificate of its own.
 #[derive(Debug, Clone, Copy)]
 pub struct Site<'a> {
     pub namespace: &'a str,
@@ -1338,12 +1343,59 @@ pub struct Site<'a> {
     pub tls_secret: &'a str,
     pub service: &'a str,
     pub port: u16,
+    /// More names served the same as `host`.
+    pub also: &'a [String],
+    /// Old names that redirect to `host`.
+    pub moved: &'a [String],
 }
 
 impl Site<'_> {
+    /// The listener of an extra name, and the secret of its certificate.
+    fn extra(&self, host: &str) -> (String, String) {
+        let slug = host.replace('.', "-");
+        (format!("https-{slug}"), format!("{}-{slug}", self.tls_secret))
+    }
+
+    /// Each name with the secret cert-manager keeps its certificate in.
+    pub fn certificates(&self) -> Vec<(String, String)> {
+        let mut certs = vec![(self.host.to_string(), self.tls_secret.to_string())];
+        for host in self.also.iter().chain(self.moved) {
+            certs.push((host.clone(), self.extra(host).1));
+        }
+        certs
+    }
+
     /// The Gateway and its routes.
     pub fn objects(&self) -> Vec<Value> {
         let meta = |name: &str| json!({"name": name, "namespace": self.namespace});
+        let listener = |name: &str, host: &str, secret: &str| {
+            json!({
+                "name": name,
+                "port": 443,
+                "protocol": "HTTPS",
+                "hostname": host,
+                "tls": {
+                    "mode": "Terminate",
+                    "certificateRefs": [{"kind": "Secret", "name": secret}],
+                },
+                "allowedRoutes": {"namespaces": {"from": "Same"}},
+            })
+        };
+        let mut listeners = vec![listener("https", self.host, self.tls_secret)];
+        let mut sections = vec![json!({"name": self.name, "sectionName": "https"})];
+        let mut hostnames = vec![self.host];
+        for host in self.also {
+            let (section, secret) = self.extra(host);
+            listeners.push(listener(&section, host, &secret));
+            sections.push(json!({"name": self.name, "sectionName": section}));
+            hostnames.push(host);
+        }
+        let mut moved_sections = Vec::new();
+        for host in self.moved {
+            let (section, secret) = self.extra(host);
+            listeners.push(listener(&section, host, &secret));
+            moved_sections.push(json!({"name": self.name, "sectionName": section}));
+        }
         let gateway = json!({
             "apiVersion": "gateway.networking.k8s.io/v1",
             "kind": "Gateway",
@@ -1354,17 +1406,7 @@ impl Site<'_> {
             },
             "spec": {
                 "gatewayClassName": CLASS,
-                "listeners": [{
-                    "name": "https",
-                    "port": 443,
-                    "protocol": "HTTPS",
-                    "hostname": self.host,
-                    "tls": {
-                        "mode": "Terminate",
-                        "certificateRefs": [{"kind": "Secret", "name": self.tls_secret}],
-                    },
-                    "allowedRoutes": {"namespaces": {"from": "Same"}},
-                }],
+                "listeners": listeners,
             },
         });
         let route = json!({
@@ -1372,8 +1414,8 @@ impl Site<'_> {
             "kind": "HTTPRoute",
             "metadata": meta(self.name),
             "spec": {
-                "parentRefs": [{"name": self.name, "sectionName": "https"}],
-                "hostnames": [self.host],
+                "parentRefs": sections,
+                "hostnames": hostnames,
                 "rules": [{
                     "backendRefs": [{"name": self.service, "port": self.port}],
                     // No limit on a request, as with Traefik: a git push or
@@ -1387,11 +1429,33 @@ impl Site<'_> {
                 }],
             },
         });
-        vec![
-            gateway,
-            route,
-            redirect(self.namespace, self.name, self.host),
-        ]
+        let mut plain = vec![self.host];
+        plain.extend(self.also.iter().map(String::as_str));
+        let mut objects = vec![gateway, route, redirect(self.namespace, self.name, &plain)];
+        if !self.moved.is_empty() {
+            // Over HTTPS and plain HTTP alike, straight to the same path on
+            // the new name.
+            moved_sections.push(json!({"name": EDGE, "namespace": NAMESPACE, "sectionName": EDGE_HTTP}));
+            objects.push(json!({
+                "apiVersion": "gateway.networking.k8s.io/v1",
+                "kind": "HTTPRoute",
+                "metadata": meta(&format!("{}-moved", self.name)),
+                "spec": {
+                    "parentRefs": moved_sections,
+                    "hostnames": self.moved,
+                    "rules": [{"filters": [{
+                        "type": "RequestRedirect",
+                        "requestRedirect": {
+                            "scheme": "https",
+                            "hostname": self.host,
+                            "port": 443,
+                            "statusCode": 301,
+                        },
+                    }]}],
+                },
+            }));
+        }
+        objects
     }
 
     /// The Ingress Traefik serves the name with until it is off. Its
@@ -1423,15 +1487,15 @@ impl Site<'_> {
     }
 }
 
-/// The route on the edge's port 80 that sends `host` to HTTPS.
-pub fn redirect(namespace: &str, name: &str, host: &str) -> Value {
+/// The route on the edge's port 80 that sends `hosts` to HTTPS.
+pub fn redirect(namespace: &str, name: &str, hosts: &[&str]) -> Value {
     json!({
         "apiVersion": "gateway.networking.k8s.io/v1",
         "kind": "HTTPRoute",
         "metadata": {"name": format!("{name}-redirect"), "namespace": namespace},
         "spec": {
             "parentRefs": [{"name": EDGE, "namespace": NAMESPACE, "sectionName": EDGE_HTTP}],
-            "hostnames": [host],
+            "hostnames": hosts,
             "rules": [{"filters": [{
                 "type": "RequestRedirect",
                 "requestRedirect": {"scheme": "https", "statusCode": 301},
@@ -1929,8 +1993,11 @@ mod tests {
             tls_secret: "rustfs-tls",
             service: "rustfs",
             port: 9000,
+            also: &[],
+            moved: &[],
         };
         let objects = site.objects();
+        assert_eq!(objects.len(), 3);
         let gateway = &objects[0];
         assert_eq!(
             gateway["metadata"]["annotations"]["cert-manager.io/cluster-issuer"],
@@ -1961,6 +2028,43 @@ mod tests {
         let ingress = site.traefik_ingress();
         assert_eq!(ingress["spec"]["tls"][0]["secretName"], "rustfs-tls");
         assert_eq!(ingress["spec"]["ingressClassName"], TRAEFIK_CLASS);
+    }
+
+    #[test]
+    fn a_site_serves_its_other_names_and_sends_the_old_ones_on() {
+        let also = ["api.old.example".to_string()];
+        let moved = ["old.example".to_string()];
+        let site = Site {
+            namespace: "console",
+            name: "console",
+            host: "new.example",
+            tls_secret: "console-tls",
+            service: "console",
+            port: 3000,
+            also: &also,
+            moved: &moved,
+        };
+        let objects = site.objects();
+        let listeners = &objects[0]["spec"]["listeners"];
+        assert_eq!(listeners[1]["name"], "https-api-old-example");
+        assert_eq!(listeners[1]["hostname"], "api.old.example");
+        assert_eq!(
+            listeners[1]["tls"]["certificateRefs"][0]["name"],
+            "console-tls-api-old-example"
+        );
+        assert_eq!(listeners[2]["hostname"], "old.example");
+        let route = &objects[1];
+        assert_eq!(route["spec"]["hostnames"], json!(["new.example", "api.old.example"]));
+        assert_eq!(route["spec"]["parentRefs"][1]["sectionName"], "https-api-old-example");
+        assert_eq!(objects[2]["spec"]["hostnames"], json!(["new.example", "api.old.example"]));
+        let moved = &objects[3];
+        assert_eq!(moved["metadata"]["name"], "console-moved");
+        assert_eq!(moved["spec"]["hostnames"], json!(["old.example"]));
+        assert_eq!(moved["spec"]["parentRefs"][0]["sectionName"], "https-old-example");
+        assert_eq!(moved["spec"]["parentRefs"][1]["sectionName"], EDGE_HTTP);
+        let to = &moved["spec"]["rules"][0]["filters"][0]["requestRedirect"];
+        assert_eq!(to["hostname"], "new.example");
+        assert_eq!(to["statusCode"], 301);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `uz daemon register`: have hosts call home to usecode.dev, so they show
+//! `uz daemon register`: have hosts call home to uzcode.ai, so they show
 //! up in the console with their version, uptime and how each module is
 //! doing.
 //!
@@ -21,7 +21,7 @@ use crate::remote::Target;
 const USAGE: &str = "usage: uz daemon register [--usecode-api-key KEY] [--usecode-api URL] NODE...
        uz daemon register [--usecode-api-key KEY] [--usecode-api URL] --all
 
-Have the usecode daemon on each NODE call home to usecode.dev: it
+Have the usecode daemon on each NODE call home to uzcode.ai: it
 registers the host and says it's alive every few minutes, with the
 daemon's version, the uptime and how each module is doing, so you see all
 your hosts in one place. Remove a host in the console to stop it calling.
@@ -29,15 +29,15 @@ your hosts in one place. Remove a host in the console to stop it calling.
   NODE                    a host in the inventory, or any ssh destination
                           ([USER@]HOST or an alias from ~/.ssh/config)
   --all                   every host in the inventory
-  --usecode-api-key KEY   your usecode.dev API key; also UZ_USECODE_API_KEY
+  --usecode-api-key KEY   your uzcode.ai API key; also UZ_USECODE_API_KEY
                           (or USECODE_MCP_API_KEY), or usecode_api_key under
                           uz: in config.yaml. It stays here: each host gets
                           a one-time token instead
   --usecode-api URL       the usecode API to call home to, for your own
-                          (default https://api.usecode.dev); also
+                          (default https://api.uzcode.ai); also
                           UZ_USECODE_API, or usecode_api in config.yaml";
 
-pub const SUMMARY: &str = "have hosts call home to usecode.dev";
+pub const SUMMARY: &str = "have hosts call home to uzcode.ai";
 
 pub fn run(args: &[String]) -> Result<()> {
     let mut api_key = None;
@@ -78,7 +78,7 @@ pub fn run(args: &[String]) -> Result<()> {
         .or_else(|| env("USECODE_MCP_API_KEY"))
         .ok_or_else(|| {
             err!(
-                "this needs your usecode.dev API key: sign in at https://usecode.dev, make one, \
+                "this needs your uzcode.ai API key: sign in at https://uzcode.ai, make one, \
                  and give it with --usecode-api-key, UZ_USECODE_API_KEY or usecode_api_key \
                  under uz: in config.yaml"
             )
@@ -115,7 +115,7 @@ pub fn run(args: &[String]) -> Result<()> {
     if !failed.is_empty() {
         bail!("not registered: {}", failed.join(", "));
     }
-    println!("\nThe hosts register within a minute; see them at https://usecode.dev");
+    println!("\nThe hosts register within a minute; see them at https://uzcode.ai");
     Ok(())
 }
 
