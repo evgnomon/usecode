@@ -64,7 +64,7 @@ export const STORY = {
     sub:
       "The fastest win, and nothing stays fast without sovereignty. Your data " +
       "stays with you, and so does the source of everything that builds and " +
-      "runs your product. Everything we build for you keeps running, with or " +
+      "runs your product. Everything you build keeps running, with or " +
       "without us.",
   },
   problem: {
