@@ -20,7 +20,7 @@ export const WHO_PAYS =
   "uzcode for themselves.";
 
 // The line the paid plans are sold on.
-export const PROMISE = "We make sure it doesn't break.";
+export const PROMISE = "We help you run your clusters.";
 
 export const PLANS = {
   individual: {
@@ -37,12 +37,11 @@ export const PLANS = {
   team: {
     name: "Team",
     price: TEAM_PRICE.amount,
-    note: "We take responsibility for your clusters. They stay yours, on your nodes; we make sure they don't break.",
+    note: "We support you in operating your clusters. They stay yours, on your nodes, run by you.",
     points: [
       "Any number of clusters and nodes, edge or Kubernetes.",
-      "We keep them working through upgrades and changes upstream.",
-      "We watch them from outside, with an audit log and backups kept off your nodes.",
-      "When something breaks, fixing it is on us.",
+      "Help from us when you upgrade, change or fix something.",
+      "Monitoring from outside, with an audit log and backups kept off your nodes.",
       "You pay for the people on your team with a uzcode.ai account, nothing else.",
     ],
   },
@@ -53,7 +52,7 @@ export const PLANS = {
     points: [
       "Everything in Team.",
       "We review what your agents plan to change in production.",
-      "Someone who knows your setup answers when it breaks.",
+      "Someone who knows your setup to talk to.",
       "A contract, invoicing and terms that fit your company.",
     ],
   },
@@ -326,19 +325,19 @@ export const FEATURES = [
   },
   {
     tag: "watch",
-    title: "Looked after around the clock.",
+    title: "Watched from outside.",
     body:
       "Each node's daemon puts drift right on its own. On Team, uzcode.ai " +
       "also watches your nodes from outside, so when a whole cluster goes " +
-      "quiet, someone hears about it before your users do.",
+      "quiet, you hear about it.",
   },
   {
     tag: "open",
     title: "Freely distributed, no node meter.",
     body:
       "uzcode is freely distributed. Your own account is " +
-      "free with two nodes or two hundred. You pay only when we take " +
-      "responsibility for your clusters, per person on your team, never per node.",
+      "free with two nodes or two hundred. You pay only when you'd like our " +
+      "support running your clusters, per person on your team, never per node.",
   },
 ];
 
@@ -354,20 +353,20 @@ export const FAQS = [
     q: "Is it really free?",
     a:
       "Yes. Every feature is freely distributed, however many nodes you " +
-      "add. You pay only if you'd like us to take responsibility for your " +
-      "clusters and make sure they don't break: " + TEAM_PRICE.amount + " " +
+      "add. You pay only if you'd like our support operating your " +
+      "clusters: " + TEAM_PRICE.amount + " " +
       TEAM_PRICE.period + ".",
   },
   {
     q: "Who counts as a user?",
-    a: WHO_PAYS + " However many clusters and nodes we look after, the price only moves with your team.",
+    a: WHO_PAYS + " However many clusters and nodes you run, the price only moves with your team.",
   },
   {
     q: "Do you host my cluster?",
     a:
-      "No. Your clusters run on your own nodes, wherever they are. What you " +
-      "pay for is us answering for them: keeping them up, through upgrades, " +
-      "and fixing what breaks.",
+      "No. Your clusters run on your own nodes, wherever they are, and you " +
+      "run them. What you pay for is our support while you do: help with " +
+      "upgrades, changes and when something goes wrong.",
   },
   {
     q: "What counts as a node?",
@@ -379,14 +378,14 @@ export const FAQS = [
     q: "What happens to my nodes if I cancel?",
     a:
       "Your nodes keep running exactly as they are; they never depended on " +
-      "us. Once the period you paid for ends, looking after them is yours " +
-      "again, and your account goes back to Individual.",
+      "us. Once the period you paid for ends, our support ends, " +
+      "and your account goes back to Individual.",
   },
   {
     q: "Can I run it all myself instead?",
     a:
       "Sure, uzcode is freely distributed, and everything we do you can do " +
-      "yourself. It just takes someone watching your clusters and answering " +
-      "for them. If you'd rather that's us, that's Team.",
+      "yourself. It just takes someone watching your clusters. If you'd " +
+      "like a hand with that, that's Team.",
   },
 ];

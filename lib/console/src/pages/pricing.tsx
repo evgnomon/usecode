@@ -103,9 +103,9 @@ export function Pricing() {
   return (
     <>
       <PageHead title={PROMISE}>
-        Every feature is freely distributed, however many nodes you add. We don't host your clusters; on Team we take
-        responsibility for them, wherever they run, for {TEAM_PRICE.amount} {TEAM_PRICE.period}. Enterprise is Team on
-        your company's terms; get in touch and we'll work it out together.
+        Every feature is freely distributed, however many nodes you add. We don't host your clusters; you run them,
+        wherever they are, and on Team we support you in operating them, for {TEAM_PRICE.amount} {TEAM_PRICE.period}.
+        Enterprise is Team on your company's terms; get in touch and we'll work it out together.
       </PageHead>
       <Section>
         <div className="wrap grid gap-4 md:grid-cols-3">
@@ -130,8 +130,7 @@ export function Pricing() {
             <a href={REPO_URL} className="text-primary-text hover:underline">
               git.uzcode.ai
             </a>
-            . Everything we do, you can do yourself. If you'd rather we make sure it doesn't break, that's Team, or
-            let's{" "}
+            . Everything we do, you can do yourself. If you'd like a hand running it, that's Team, or let's{" "}
             <a href={CONTACT} className="text-primary-text hover:underline">
               talk
             </a>

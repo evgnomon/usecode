@@ -27,7 +27,7 @@ function Subscription({ me }: { me: Me }) {
           {PLANS.individual.name}
         </p>
         <p className="mb-3 text-muted-foreground">
-          Every feature is yours, on all your nodes, for free. Want us to take responsibility for your clusters?
+          Every feature is yours, on all your nodes, for free. Want our support operating your clusters?
           Team is {TEAM_PRICE.amount} {TEAM_PRICE.period}.
         </p>
         <Button asChild variant="outline" aria-keyshortcuts="p">

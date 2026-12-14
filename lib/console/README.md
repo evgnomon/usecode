@@ -7,7 +7,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 
 The uzcode.ai you land on: the landing page, the pricing, and signing up
 and logging in. An individual account is free, Team is $10 a month per
-user, and Enterprise is a conversation. Either way uzcode.ai looks after
+user, and Enterprise is a conversation. Either way uzcode.ai works with
 all your nodes, edge or Kubernetes, however many you add.
 
 The pages are a [Vite](https://vite.dev) + React app styled with
