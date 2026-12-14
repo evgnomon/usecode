@@ -12,9 +12,9 @@ token and its runner go once the job is done. Every command takes
 ```bash
 make -C lib/uz ci-push            # build the controller's image, push it to registry_host
 uz ci enable                      # namespaces, policies, the uz-ci account's token, the controller
-uz ci up usecode                  # a pool for the usecode organization's jobs
-uz ci up ci-test --scope usecode/ci-test --label debian=debian:trixie --max 1
-uz ci up usecode --max 4 --cpu 2 --memory 4Gi --timeout 90m
+uz ci up uzcode                   # a pool for the uzcode organization's jobs
+uz ci up ci-test --scope uzcode/ci-test --label debian=debian:trixie --max 1
+uz ci up uzcode --max 4 --cpu 2 --memory 4Gi --timeout 90m
 uz ci ls                          # the pools, and the jobs running now
 uz ci logs 301 -f                 # follow job 301's runner (a job id or its pod)
 uz ci check                       # prove the jobs reach no node

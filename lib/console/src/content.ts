@@ -5,7 +5,7 @@
 
 export const REPO_URL = "https://github.com/evgnomon/usecode";
 /** The source's home, where it's worked on: the hero's "Modify the code" goes here. */
-export const FORGE_URL = "https://git.uzcode.ai/usecode/usecode";
+export const FORGE_URL = "https://git.uzcode.ai/uzcode/uzcode";
 export const CONTACT = "mailto:hg@evgnomon.org";
 
 // What the hosted plan costs; the Stripe price behind it is STRIPE_PRICE_ID.

@@ -94,7 +94,7 @@ pub const RUNNER_PREFIX: &str = "uz-ci-";
 /// A pool of runners: who it serves, with what, and how many at once.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pool {
-    /// An organization (`usecode`) or a repository (`usecode/usecode`):
+    /// An organization (`uzcode`) or a repository (`uzcode/uzcode`):
     /// whose jobs the pool runs.
     pub scope: String,
     /// The `runs-on` labels the pool answers to, each with the image its
