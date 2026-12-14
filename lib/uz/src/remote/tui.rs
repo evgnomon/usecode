@@ -633,6 +633,9 @@ struct App {
     overlay: Option<Overlay>,
     /// The tag of the tab this TUI asked for, to switch to when it opens.
     pending: Option<String>,
+    /// Enter was pressed with no tab: the line typed goes to the tab that
+    /// opens for it, once it does.
+    send_on_open: bool,
     /// A remote to open a tab on once it says hello.
     open_on_hello: Option<usize>,
     /// The remote a session was last opened on, for Ctrl-T with no tab.
@@ -763,6 +766,9 @@ impl App {
                     self.pending = None;
                     if let Some(i) = self.tabs.iter().position(|t| t.remote == r && t.id == id) {
                         self.select(i);
+                        if std::mem::take(&mut self.send_on_open) {
+                            self.submit();
+                        }
                     }
                 }
             }
@@ -795,6 +801,9 @@ impl App {
                 }
             }
             Some("error") => {
+                // The tab asked for may not come: Enter asks again.
+                self.pending = None;
+                self.send_on_open = false;
                 let name = &self.remotes[r].cfg.name;
                 self.message = Some(format!(
                     "{name}: {}",
@@ -889,7 +898,12 @@ impl App {
     fn submit(&mut self) {
         let text: String = self.input.iter().collect();
         if self.tabs.is_empty() {
-            self.open_here();
+            // A tab opens for the line, and it goes there once it has.
+            if self.pending.is_none() {
+                self.open_here();
+            }
+            let asked = self.pending.is_some() || self.overlay.is_some();
+            self.send_on_open = asked && !text.trim().is_empty();
             return;
         }
         if self.tabs[self.current].state == "exited" {
@@ -1077,6 +1091,9 @@ impl App {
     }
 
     fn on_overlay_key(&mut self, overlay: Overlay, key: KeyEvent) {
+        if key.code == KeyCode::Esc {
+            self.send_on_open = false;
+        }
         match overlay {
             Overlay::Pick(sel) => {
                 let n = self.remotes.len() + 1;
@@ -1620,6 +1637,7 @@ async fn run(url: Option<&str>) -> Result<()> {
         browsing: None,
         overlay: None,
         pending: None,
+        send_on_open: false,
         open_on_hello,
         last_remote: None,
         closed: Vec::new(),
