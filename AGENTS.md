@@ -45,7 +45,6 @@ General rules for working in the usecode project.
 
 # Issues
 * Issues go on git.uzcode.ai, not GitHub: `fj -H git.uzcode.ai issue create -R origin "TITLE" --body-file FILE`.
-* Every new issue is linked to the uzcode.ai project, https://git.uzcode.ai/uzcode/-/projects/2.
 * Keep issues small enough to close in one session, so they close often. When an issue (or what's left of it) won't be done in this session, split it: put each part that's left in an issue of its own.
   * Each new issue starts with a link back to where it came from ("Part 2 of #3"), names related issues (#N), and carries over the context it needs.
 
