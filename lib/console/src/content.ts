@@ -37,11 +37,12 @@ export const PLANS = {
   team: {
     name: "Team",
     price: TEAM_PRICE.amount,
-    note: "We support you in operating your clusters. They stay yours, on your nodes, run by you.",
+    note: "The same uzcode as Individual, with us lifting the heavy parts of getting your clusters working.",
     points: [
-      "Any number of clusters and nodes, edge or Kubernetes.",
-      "Help from us when you upgrade, change or fix something.",
-      "Monitoring from outside, with an audit log and backups kept off your nodes.",
+      "Every tool in Individual, and nothing locked away from it.",
+      "We do the heavy lifting with you: setting up, upgrading, changing.",
+      "Help from us when something goes wrong.",
+      "Your clusters stay yours, on your nodes, run by you.",
       "You pay for the people on your team with a uzcode.ai account, nothing else.",
     ],
   },
@@ -327,17 +328,16 @@ export const FEATURES = [
     tag: "watch",
     title: "Watched from outside.",
     body:
-      "Each node's daemon puts drift right on its own. On Team, uzcode.ai " +
-      "also watches your nodes from outside, so when a whole cluster goes " +
-      "quiet, you hear about it.",
+      "Each node's daemon puts drift right on its own and checks in with " +
+      "uzcode.ai, so when a whole cluster goes quiet, you see it.",
   },
   {
     tag: "open",
     title: "Freely distributed, no node meter.",
     body:
       "uzcode is freely distributed. Your own account is " +
-      "free with two nodes or two hundred. You pay only when you'd like our " +
-      "support running your clusters, per person on your team, never per node.",
+      "free with two nodes or two hundred. You pay only when you'd like us to " +
+      "lift the heavy parts with you, per person on your team, never per node.",
   },
 ];
 
@@ -353,8 +353,8 @@ export const FAQS = [
     q: "Is it really free?",
     a:
       "Yes. Every feature is freely distributed, however many nodes you " +
-      "add. You pay only if you'd like our support operating your " +
-      "clusters: " + TEAM_PRICE.amount + " " +
+      "add. Team adds no features. You pay for our effort: we lift the " +
+      "heavy parts of getting your clusters working, for " + TEAM_PRICE.amount + " " +
       TEAM_PRICE.period + ".",
   },
   {
@@ -365,8 +365,9 @@ export const FAQS = [
     q: "Do you host my cluster?",
     a:
       "No. Your clusters run on your own nodes, wherever they are, and you " +
-      "run them. What you pay for is our support while you do: help with " +
-      "upgrades, changes and when something goes wrong.",
+      "run them. What you pay for is our effort while you do: we take on the " +
+      "heavy parts with you, like setting up, upgrading and changing, and " +
+      "help when something goes wrong.",
   },
   {
     q: "What counts as a node?",
@@ -378,14 +379,14 @@ export const FAQS = [
     q: "What happens to my nodes if I cancel?",
     a:
       "Your nodes keep running exactly as they are; they never depended on " +
-      "us. Once the period you paid for ends, our support ends, " +
-      "and your account goes back to Individual.",
+      "us. Once the period you paid for ends, our help ends and your " +
+      "account goes back to Individual, with every tool you had.",
   },
   {
     q: "Can I run it all myself instead?",
     a:
-      "Sure, uzcode is freely distributed, and everything we do you can do " +
-      "yourself. It just takes someone watching your clusters. If you'd " +
-      "like a hand with that, that's Team.",
+      "Sure. uzcode is freely distributed, and Team has no tool Individual " +
+      "doesn't. It just takes more of your own effort to get your clusters " +
+      "working. If you'd like us to lift the heavy parts, that's Team.",
   },
 ];

@@ -103,9 +103,10 @@ export function Pricing() {
   return (
     <>
       <PageHead title={PROMISE}>
-        Every feature is freely distributed, however many nodes you add. We don't host your clusters; you run them,
-        wherever they are, and on Team we support you in operating them, for {TEAM_PRICE.amount} {TEAM_PRICE.period}.
-        Enterprise is Team on your company's terms; get in touch and we'll work it out together.
+        Every feature is freely distributed, however many nodes you add. Team has no features Individual doesn't: you
+        get the same tools, and we lift the heavy parts of getting your clusters working with you, for{" "}
+        {TEAM_PRICE.amount} {TEAM_PRICE.period}. We don't host your clusters; they stay yours. Enterprise is Team on
+        your company's terms; get in touch and we'll work it out together.
       </PageHead>
       <Section>
         <div className="wrap grid gap-4 md:grid-cols-3">
@@ -130,7 +131,7 @@ export function Pricing() {
             <a href={REPO_URL} className="text-primary-text hover:underline">
               git.uzcode.ai
             </a>
-            . Everything we do, you can do yourself. If you'd like a hand running it, that's Team, or let's{" "}
+            . Every tool Team uses is in there. If you'd like us to lift the heavy parts, that's Team, or let's{" "}
             <a href={CONTACT} className="text-primary-text hover:underline">
               talk
             </a>
