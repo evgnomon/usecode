@@ -53,7 +53,7 @@ metadata:
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt
 spec:
-  gatewayClassName: usecode
+  gatewayClassName: uzcode
   listeners:
     - name: https
       port: 443

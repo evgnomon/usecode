@@ -14,7 +14,7 @@ const SUMMARY: &str = "pull container images from the registry behind the bastio
 /// Opens an SSH tunnel to the registry through the bastion, logs in, then
 /// pulls each image.
 #[derive(Parser)]
-#[command(name = "uz image pull", bin_name = "uz image pull", version = env!("USECODE_VERSION"))]
+#[command(name = "uz image pull", bin_name = "uz image pull", version = env!("UZCODE_VERSION"))]
 struct Cli {
     /// Also tag each pulled image without the registry host prefix
     /// (localhost:5000/foo -> foo).

@@ -73,7 +73,7 @@ const DOTFILES: &[(&str, &[&str])] = &[
 const SEEDS: &[&str] = &[".config/mise/config.toml"];
 
 /// Dotfiles no longer synced, relative to the home. Earlier syncs linked
-/// them into the usecode checkout; such a link is replaced by a copy of what
+/// them into the uzcode checkout; such a link is replaced by a copy of what
 /// it points to, so the home keeps a real file without the checkout.
 const RETIRED: &[&str] = &[".config/Code/extensions.txt"];
 
@@ -306,20 +306,20 @@ pub fn tasks(plan: &mut Plan, v: &Vars) {
     let config_dir = v.config_dir.clone();
     plan.add(
         Task::new(
-            "dotfiles/usecode-config",
-            "Link ~/.config/usecode to the config repository",
+            "dotfiles/uzcode-config",
+            "Link ~/.config/uzcode to the config repository",
         )
         .tags(&["dotfiles"])
         .when(
-            v.config_dir.is_dir() || v.home.join(".config/usecode").is_dir(),
+            v.config_dir.is_dir() || v.home.join(".config/uzcode").is_dir(),
             format!(
-                "there is no ~/.config/usecode and {} is not cloned",
+                "there is no ~/.config/uzcode and {} is not cloned",
                 v.config_dir.display()
             ),
         )
         .run(move |ctx| async move {
-            let dest = ctx.vars().home.join(".config/usecode");
-            // A config made right in ~/.config/usecode, with no repository
+            let dest = ctx.vars().home.join(".config/uzcode");
+            // A config made right in ~/.config/uzcode, with no repository
             // to link it to, is already where it belongs.
             if !config_dir.is_dir() {
                 return Ok(Outcome::Ok);

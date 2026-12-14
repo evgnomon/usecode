@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! The relay, as a daemon module: on a registered Kubernetes controller,
-//! the socket to the usecode API that shells into the cluster's
+//! the socket to the uzcode API that shells into the cluster's
 //! workspaces ride, from the console. See [`crate::relay`].
 //!
 //! It waits for both: the host registered (calling home) and k3s serving

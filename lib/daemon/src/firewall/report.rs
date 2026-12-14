@@ -323,7 +323,7 @@ pub struct View {
     pub state: State,
     rows: Vec<Row>,
     always: Vec<&'static str>,
-    /// Rules usecode didn't write, as printed, with their family.
+    /// Rules uzcode didn't write, as printed, with their family.
     other: Vec<(String, &'static str)>,
     problems: Vec<String>,
     has_allow: bool,
@@ -353,7 +353,7 @@ impl View {
 }
 
 /// Sum up a host's live rules: what gets in, what is always let in, what
-/// usecode didn't write, and what is wrong.
+/// uzcode didn't write, and what is wrong.
 pub fn view(host: &Host, live: &[Live]) -> View {
     let mut rows: Vec<Row> = Vec::new();
     let mut always: Vec<&'static str> = Vec::new();
@@ -641,7 +641,7 @@ fn other_rules(v: &View, indent: &str) -> String {
     let mut out = String::new();
     if !v.other.is_empty() {
         out.push_str(&format!(
-            "{indent}Rules usecode didn't write (the chain is rebuilt on every reload):\n"
+            "{indent}Rules uzcode didn't write (the chain is rebuilt on every reload):\n"
         ));
         for (line, fname) in &v.other {
             out.push_str(&format!("{indent}  {line}  [{fname}]\n"));
@@ -963,7 +963,7 @@ mod tests {
 ";
         let host = Host {
             allow: Vec::new(),
-            mesh: Some(("wg-usecode".into(), 51820)),
+            mesh: Some(("wg-uzcode".into(), 51820)),
             names: HashMap::from([
                 ("2.31.7.49".to_string(), "cp-2".to_string()),
                 ("81.27.109.188".to_string(), "bastion".to_string()),

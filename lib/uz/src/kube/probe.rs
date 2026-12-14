@@ -50,7 +50,7 @@ const PARALLEL: u32 = 64;
 /// How long a probe pod has to start and finish.
 const POD_DEADLINE: Duration = Duration::from_secs(240);
 /// The label of the probe pods.
-const LABEL: &str = "usecode.dev/probe";
+const LABEL: &str = "uzcode.ai/probe";
 
 /// Something a probe pod tries, and what it should find.
 #[derive(Debug, Clone, PartialEq)]
@@ -779,7 +779,7 @@ mod tests {
             "uz-probe-ws-1",
             "workspace",
             Some(("workspace", "ws-1")),
-            "registry.example.com/usecode-base:latest",
+            "registry.example.com/uzcode-base:latest",
             &json!([{"name": "registry"}]),
             "true",
         );
@@ -807,7 +807,7 @@ mod tests {
 
     fn workspace_pod() -> Value {
         json!({
-            "metadata": {"name": "ws-dev-1", "labels": {"usecode.dev/workspace": "dev"}},
+            "metadata": {"name": "ws-dev-1", "labels": {"uzcode.ai/workspace": "dev"}},
             "spec": {
                 "hostUsers": false,
                 "containers": [{"name": "workspace", "volumeMounts": [{"name": "home", "mountPath": "/home"}]}],
@@ -875,14 +875,14 @@ mod tests {
         assert_eq!(pod_problems(&p, &[ingress_only]), [no]);
         let other = json!({"spec": {"podSelector": {"matchLabels": {"app": "x"}}, "policyTypes": ["Egress"]}});
         assert_eq!(pod_problems(&p, &[other]), [no]);
-        let by_label = json!({"spec": {"podSelector": {"matchLabels": {"usecode.dev/workspace": "dev"}}, "egress": []}});
+        let by_label = json!({"spec": {"podSelector": {"matchLabels": {"uzcode.ai/workspace": "dev"}}, "egress": []}});
         assert!(pod_problems(&p, &[by_label]).is_empty());
         let by_expr = json!({"spec": {"podSelector": {"matchExpressions": [
-            {"key": "usecode.dev/workspace", "operator": "Exists"},
+            {"key": "uzcode.ai/workspace", "operator": "Exists"},
             {"key": "app", "operator": "NotIn", "values": ["x"]}]}, "policyTypes": ["Egress"]}});
         assert!(pod_problems(&p, &[by_expr]).is_empty());
         let not_in = json!({"spec": {"podSelector": {"matchExpressions": [
-            {"key": "usecode.dev/workspace", "operator": "In", "values": ["other"]}]}, "policyTypes": ["Egress"]}});
+            {"key": "uzcode.ai/workspace", "operator": "In", "values": ["other"]}]}, "policyTypes": ["Egress"]}});
         assert_eq!(pod_problems(&p, &[not_in]), [no]);
     }
 

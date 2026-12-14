@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 // /docs: what's under the hood, for whoever wants to know how it works: the
-// uz commands the agent runs, and usecoded on every node.
+// uz commands the agent runs, and uzcoded on every node.
 
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHead, Section } from "@/components/layout";

@@ -28,7 +28,7 @@
 //! Everything in `obs` runs under restricted Pod Security, as numbered
 //! users with no capabilities. The collectors can't: they read the host's
 //! `/proc`, `/sys` and `/var/log`, so `obs-agents` is labelled
-//! `privileged`, and `usecode.dev/zone=ingress` so they may run on the
+//! `privileged`, and `uzcode.ai/zone=ingress` so they may run on the
 //! ingress nodes too (ADR-0001: agents on every trusted VM). A cluster from before
 //! has them in `obs`; the role moves them.
 //!
@@ -57,7 +57,7 @@
 //!   format, next to the built-in `cluster` group.
 //! * `obs_dashboards_dir`: where your vmui dashboards are, one `.json` file
 //!   each (default: `dashboards` next to the chart values, in
-//!   `~/.config/usecode/kube/<context>`).
+//!   `~/.config/uzcode/kube/<context>`).
 //!
 //! With the [`rustfs`](super::rustfs) role, vmui gets dashboards you keep in
 //! code. The role checks and uploads them to the `obs-dashboards` bucket,

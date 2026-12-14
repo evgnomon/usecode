@@ -21,6 +21,6 @@ secret() {
 
 secret password | podman login "$registry" -u "$(secret username)" --password-stdin
 for t in "$tag" latest; do
-  podman tag "$image:$tag" "$registry/usecode-console:$t"
-  podman push "$registry/usecode-console:$t"
+  podman tag "$image:$tag" "$registry/uzcode-console:$t"
+  podman push "$registry/uzcode-console:$t"
 done

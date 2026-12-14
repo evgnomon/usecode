@@ -32,7 +32,7 @@ const SUMMARY: &str =
 /// With a profile active (see `uz profile`), the stores are the profile's
 /// own, in secrets/<profile>, encrypted to its own GPG key.
 #[derive(Parser)]
-#[command(name = "uz secret", bin_name = "uz secret", version = env!("USECODE_VERSION"))]
+#[command(name = "uz secret", bin_name = "uz secret", version = env!("UZCODE_VERSION"))]
 struct Cli {
     /// Where vault passwords are kept: gpg (`<name>.vault.asc`, the
     /// default), keyring (the desktop's Secret Service) or command

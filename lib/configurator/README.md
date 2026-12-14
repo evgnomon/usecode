@@ -10,14 +10,14 @@ files and templates live in `lib/uz/roles`. On a fresh machine all
 you need are the `uz` and `uz-sync` binaries:
 
 ```bash
-uz sync -t usecode -d   # clones this checkout, builds and installs it
+uz sync -t uzcode -d   # clones this checkout, builds and installs it
 uz sync                 # everything your config's sync list asks for
 uz sync -C              # dry run; e.g. -t dotfiles,git for just those roles
 ```
 
 `uz sync` clones the checkout when it's missing (installing git first if
 needed). Everything else is opt-in through the `sync` list of your config:
-`usecode` builds the checkout and brings along what that needs (the build
+`uzcode` builds the checkout and brings along what that needs (the build
 packages, rustup, mise and its tools), and there's `yubikey` (udev and
 polkit rules, usbip), `webcam` (keeps USB webcams like the DJI Osmo
 Pocket 4P out of autosuspend so they keep streaming), `wsl_sudo` (sudo.ws under WSL), `vim` (vim-plug) and
@@ -49,14 +49,14 @@ git clone ssh://git@github.com:YOURUSER/config.git ~/src/github.com/YOURUSER/con
 `config.yaml` in there is read by `uz sync` and `uz kube sync`;
 `include: [more.yaml, conf.d]` pulls in other files (a directory means its
 `*.yaml`), and the including file's own keys win. `uz sync` links
-`~/.config/usecode` to this repository, so the mesh inventory and the
+`~/.config/uzcode` to this repository, so the mesh inventory and the
 cluster files it writes are kept there too. Already have a
-`~/.config/usecode` directory? Move what's in it into the repository first.
+`~/.config/uzcode` directory? Move what's in it into the repository first.
 
 # Dev Container Setup
 
 ```bash
-DEV_CONTAINER=1 uz sync -t usecode -d
+DEV_CONTAINER=1 uz sync -t uzcode -d
 ```
 
 ## WSL

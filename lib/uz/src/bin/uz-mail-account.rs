@@ -14,7 +14,7 @@ use uz::mail::manage::{self, NewAccount};
 /// For the Stalwart the mail role runs on the cluster kubectl points at.
 /// An account's domain has to be there first: `uz mail domain add`.
 #[derive(Parser)]
-#[command(name = "uz mail account", bin_name = "uz mail account", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
+#[command(name = "uz mail account", bin_name = "uz mail account", version = env!("UZCODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// The kubeconfig context [default: the current one].
     #[arg(long, value_name = "NAME", env = "UZ_KUBE_CONTEXT", global = true)]

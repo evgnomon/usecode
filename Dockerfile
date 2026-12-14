@@ -15,7 +15,7 @@ ENV DEV_CONTAINER=1
 COPY --from=uz uz uz-sync /usr/local/bin/
 
 # Clones the checkout, then builds and installs it with what it needs.
-RUN uz sync -t usecode -d
+RUN uz sync -t uzcode -d
 
 WORKDIR /root/src/github.com/evgnomon/usecode
 CMD ["bash"]

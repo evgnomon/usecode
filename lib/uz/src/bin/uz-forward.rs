@@ -19,7 +19,7 @@ use uz::workspace;
 /// each to the same port on localhost when it's free, and started again
 /// when it drops. Ctrl-C stops them all.
 #[derive(Parser)]
-#[command(name = "uz forward", bin_name = "uz forward", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
+#[command(name = "uz forward", bin_name = "uz forward", version = env!("UZCODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// The kubeconfig context [default: the current one].
     #[arg(long, value_name = "NAME", env = "UZ_KUBE_CONTEXT")]

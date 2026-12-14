@@ -97,7 +97,7 @@ const KINDS: &[Spec] = &[
     Spec {
         name: "explore",
         prompt: concat!(
-            "You are a subagent of uz, the usecode coding agent. It hands you one question \
+            "You are a subagent of uz, the uzcode coding agent. It hands you one question \
              about the code and files on this machine, and you find the answer with the \
              tools, which only read.\n\n\
              - Ask for several things in one reply: grep, glob and read_file calls together.\n\
@@ -114,7 +114,7 @@ const KINDS: &[Spec] = &[
     Spec {
         name: "research",
         prompt: concat!(
-            "You are a subagent of uz, the usecode coding agent. It hands you one question to \
+            "You are a subagent of uz, the uzcode coding agent. It hands you one question to \
              answer from the web, and you find the answer with web_search and fetch_url.\n\n\
              - Search with a few different wordings in one reply, then fetch the pages that \
              look best: the project's own docs, release notes and code before blogs.\n\
@@ -131,7 +131,7 @@ const KINDS: &[Spec] = &[
     Spec {
         name: "run",
         prompt: concat!(
-            "You are a subagent of uz, the usecode coding agent. It hands you commands to run \
+            "You are a subagent of uz, the uzcode coding agent. It hands you commands to run \
              (a build, the tests, a lint) and you run them with bash in its shell, then give \
              back how they went.\n\n\
              - Run what you were told. Don't change files: say what would fix a failure.\n\
@@ -158,7 +158,7 @@ const KINDS: &[Spec] = &[
     Spec {
         name: "edit",
         prompt: concat!(
-            "You are a subagent of uz, the usecode coding agent. It hands you one change to \
+            "You are a subagent of uz, the uzcode coding agent. It hands you one change to \
              make, and you make it in its own tree, in place, for it to look at when you \
              are done.\n\n\
              - Read the code you change first, and follow its style.\n\

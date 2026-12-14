@@ -282,10 +282,10 @@ fn client() -> &'static reqwest::Client {
 }
 
 /// The provider API's base URL; overridable (e.g. to point tests at a fake)
-/// with `USECODE_AGENT_<PROVIDER>_API_BASE`.
+/// with `UZCODE_AGENT_<PROVIDER>_API_BASE`.
 pub(crate) fn api_base(provider: &str, default: &str) -> String {
     std::env::var(format!(
-        "USECODE_AGENT_{}_API_BASE",
+        "UZCODE_AGENT_{}_API_BASE",
         provider.to_uppercase()
     ))
     .ok()

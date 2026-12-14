@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! Symmetric encryption for per-user secrets stored at rest (e.g. provider
-//! credentials): Fernet, keyed by the SHA-256 of `USECODE_AGENT_SECRET_KEY`.
+//! credentials): Fernet, keyed by the SHA-256 of `UZCODE_AGENT_SECRET_KEY`.
 
 use anyhow::{Context, Result};
 use base64::Engine;

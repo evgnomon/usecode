@@ -248,11 +248,11 @@ pub static MAIL: Group = Group {
 
 pub static DAEMON: Group = Group {
     path: "uz daemon",
-    summary: "install and reload the usecode daemon on hosts",
+    summary: "install and reload the uzcode daemon on hosts",
     commands: &[
         exec(
             "install",
-            "install the usecode daemon on a host with systemd",
+            "install the uzcode daemon on a host with systemd",
             &["uz-daemon-ctl", "install"],
         ),
         exec(
@@ -274,8 +274,8 @@ pub static DAEMON: Group = Group {
 /// read there and wins; the environment and config.yaml are read here.
 fn daemon_register(args: &[OsString]) -> ExitCode {
     for (flag, var) in [
-        ("--usecode-api-key", "UZ_USECODE_API_KEY"),
-        ("--usecode-api", "UZ_USECODE_API"),
+        ("--uzcode-api-key", "UZ_UZCODE_API_KEY"),
+        ("--uzcode-api", "UZ_UZCODE_API"),
     ] {
         if let Some(value) = crate::flag::value(None, flag) {
             // SAFETY: single-threaded, right before exec.
@@ -319,7 +319,7 @@ pub static AGENT: Group = Group {
         ),
         exec(
             "mcp",
-            "MCP server for operating the usecode agent",
+            "MCP server for operating the uzcode agent",
             &["uz-agent-mcp"],
         ),
         Sub {
@@ -563,7 +563,7 @@ fn agent_import(args: &[OsString]) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") || args.len() > 1 {
         println!("usage: uz agent import [FILE]\n");
         println!("Starts uz on a conversation `uz agent export` wrote, to carry on from it.");
-        println!("FILE is a path, or a name in ~/.local/state/usecode/sessions, where export");
+        println!("FILE is a path, or a name in ~/.local/state/uzcode/sessions, where export");
         println!("puts them without one; with no FILE the picker picks one of those.");
         println!("Typed at a uz prompt it takes the place of that session's conversation.");
         return if args.len() > 1 {
@@ -584,7 +584,7 @@ fn agent_session(args: &[OsString]) -> ExitCode {
         .collect();
     if args.iter().any(|a| a == "-h" || a == "--help") || args.len() > 1 {
         println!("usage: uz agent session [N|NAME|FILE|WORDS]\n");
-        println!("uz saves every session as it goes, in ~/.local/state/usecode/sessions, one");
+        println!("uz saves every session as it goes, in ~/.local/state/uzcode/sessions, one");
         println!("file each, named by when its first line was typed; clearing the context");
         println!("(Ctrl-L, `chat clear`) starts a new one. This checks one out again: uz");
         println!("starts in the directory the session was in, on its model and effort, with");

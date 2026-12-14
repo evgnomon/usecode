@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! uz-agent-api: the HTTP backend for usecode agent.
+//! uz-agent-api: the HTTP backend for uzcode agent.
 
 mod accounts;
 mod billing;
@@ -119,7 +119,7 @@ const USAGE: &str = "usage: uz-agent-api [serve]
                     own database (before it used this API) into this one;
                     running it again skips what is already here
 
-Settings come from USECODE_AGENT_* variables (and .env); see the README.";
+Settings come from UZCODE_AGENT_* variables (and .env); see the README.";
 
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();

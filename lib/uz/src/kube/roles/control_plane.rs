@@ -6,9 +6,9 @@
 //! control-plane", ADR-0001). It changes nothing; it fails when the
 //! control plane answers the internet, so `uz kube sync -C` says so.
 //!
-//! * The API (6443): each controller's usecode daemon notes on its node
+//! * The API (6443): each controller's uzcode daemon notes on its node
 //!   whether the API takes the internet or only the nodes and the bastion
-//!   (`usecode.dev/api-from`, `open` or `locked`). A probe from here would
+//!   (`uzcode.ai/api-from`, `open` or `locked`). A probe from here would
 //!   prove nothing: from a mesh member 6443 goes through the bastion,
 //!   which is let in.
 //! * The kubelet (10250) and etcd (2379-2380): probed on every node's

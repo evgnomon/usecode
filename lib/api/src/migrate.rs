@@ -388,10 +388,10 @@ async fn adopt_alembic(conn: &mut PgConnection, known: &[Migration]) -> Result<(
 async fn before(revision: &str, tx: &mut Transaction<'_, Postgres>) -> Result<()> {
     if revision == "0012_tasks_partition_on_assignee" {
         // Tasks with a null assignee belonged to the main API instance by the
-        // old convention. `USECODE_AGENT_MAIN_NODE_NAME` names it explicitly;
+        // old convention. `UZCODE_AGENT_MAIN_NODE_NAME` names it explicitly;
         // failing that, a single-instance deployment's own name is the same
         // answer. Whatever is left unassigned is deleted by the migration.
-        let main_node = ["USECODE_AGENT_MAIN_NODE_NAME", "USECODE_AGENT_NODE_NAME"]
+        let main_node = ["UZCODE_AGENT_MAIN_NODE_NAME", "UZCODE_AGENT_NODE_NAME"]
             .iter()
             .filter_map(|name| env::var(name).ok())
             .map(|name| name.trim().to_string())

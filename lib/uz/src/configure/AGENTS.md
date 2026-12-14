@@ -22,7 +22,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
   Each one is idempotent, reports `ok` or `changed`, and honours `--check`.
 * `lib/uz/roles/` holds the roles' files and templates. `build.rs` builds
   them into uz (`assets.rs`), so `uz sync` runs from the binary or the .deb
-  alone. Never read from, link into or clone the usecode checkout: copy role
+  alone. Never read from, link into or clone the uzcode checkout: copy role
   files into place with `copy::copy`/`copy::template`/`inflate`, which take
   paths relative to `lib/uz/roles` (`v.role("x").join(..)`). `--roles DIR`
   reads them from a directory instead, for trying changes without a
@@ -31,7 +31,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 ## Opt-in: uz only touches what it needs
 
 By default a run only does what uz itself needs. That is the `ESSENTIAL`
-list in `roles/mod.rs`: `~/.local/bin` and the `~/.config/usecode` link.
+list in `roles/mod.rs`: `~/.local/bin` and the `~/.config/uzcode` link.
 The `sync` list in the user config turns on everything else,
 by role, task id or glob, or with `all`.
 

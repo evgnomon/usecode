@@ -3,19 +3,19 @@ License-Identifier: HGL
 Copyright (C) The Usecode Authors (see AUTHORS)
 -->
 
-# usecode agent
+# uzcode agent
 
 Messenger for chatting with AI agents.
 
 - `lib/api` — Rust (axum) backend with server-rendered Jinja2 + HTMX UI and OTP auth API.
 - `lib/app` — SCSS source assets compiled into API static CSS.
-- `lib/bot` — MCP server (Rust) that operates usecode agent (wraps `lib/api` as tools for AI agents).
+- `lib/bot` — MCP server (Rust) that operates uzcode agent (wraps `lib/api` as tools for AI agents).
 
 ## Run locally
 
 ```sh
 cd lib/api
-USECODE_AGENT_NODE_NAME=api-1 cargo run   # http://localhost:8000
+UZCODE_AGENT_NODE_NAME=api-1 cargo run   # http://localhost:8000
 ```
 
 ### Rebuild UI styles (SCSS)
@@ -30,9 +30,9 @@ See `lib/app/README.md`, `lib/api/README.md`, and `lib/bot/README.md` for detail
 
 ## MCP bot
 
-`lib/bot` is an MCP server that lets an AI agent operate usecode agent (OTP login, session lookup,
+`lib/bot` is an MCP server that lets an AI agent operate uzcode agent (OTP login, session lookup,
 logout). It talks to the hosted API at `https://uzcode.ai/api` by default; set
-`USECODE_MCP_API_BASE_URLS` to point it at your own `lib/api` instead.
+`UZCODE_MCP_API_BASE_URLS` to point it at your own `lib/api` instead.
 
 ```sh
 cd lib/bot && make install && uz-agent-mcp   # starts an MCP server over stdio
@@ -41,7 +41,7 @@ cd lib/bot && make install && uz-agent-mcp   # starts an MCP server over stdio
 Add it to Claude Code:
 
 ```sh
-claude mcp add usecode -- uz-agent-mcp
+claude mcp add uzcode -- uz-agent-mcp
 ```
 
 See `lib/bot/README.md` for configuration and the full tool list.

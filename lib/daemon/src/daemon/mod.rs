@@ -1,15 +1,15 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `usecoded run`: the usecode daemon, the one long-running service on
-//! every host (usecode.service).
+//! `uzcoded run`: the uzcode daemon, the one long-running service on
+//! every host (uzcode.service).
 //!
 //! What it does is the sum of its [`Module`]s. Each module owns one
 //! thing the host can do - the WireGuard mesh, the firewall, Kubernetes,
 //! calling home, the relay for shells - and knows both what that thing needs and how to get the host there.
 //! The daemon only drives them: it reconciles every module when it
-//! starts, again on SIGHUP (`systemctl reload usecode`) or a `reload` on
-//! its control socket ([`control`], `usecoded reload`, which also says
+//! starts, again on SIGHUP (`systemctl reload uzcode`) or a `reload` on
+//! its control socket ([`control`], `uzcoded reload`, which also says
 //! how each module did), and again every [`TICK`] so a module that was
 //! waiting on something picks it up by itself. SIGTERM stops every
 //! module and exits.
@@ -107,10 +107,11 @@ pub fn run() -> Result<()> {
     }
 
     legacy::move_config();
+    legacy::move_usecode();
     let mut modules = modules();
     eprintln!(
-        "usecoded {} running: {}",
-        env!("USECODE_VERSION"),
+        "uzcoded {} running: {}",
+        env!("UZCODE_VERSION"),
         modules
             .iter()
             .map(|m| m.name())

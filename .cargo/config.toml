@@ -7,7 +7,7 @@
 [target.aarch64-unknown-linux-musl]
 linker = "rust-lld"
 
-# The C some crates build into usecoded (ring, its TLS fallback) needs no
+# The C some crates build into uzcoded (ring, its TLS fallback) needs no
 # libc headers, so the plain gcc builds it for x86_64 musl, and clang (which
 # targets any arch) cross-builds it for arm. uz itself has no C.
 [env]

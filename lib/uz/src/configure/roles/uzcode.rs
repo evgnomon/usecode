@@ -1,9 +1,9 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `usecode`: clone, update, build, install and link the usecode checkout.
+//! `uzcode`: clone, update, build, install and link the uzcode checkout.
 //! uz itself comes as a binary and never needs the checkout; this role is
-//! for working on usecode.
+//! for working on uzcode.
 //!
 //! Vim links against the installed libpython, so Python is installed
 //! before the whole tree is built. The packages, Rust and the mise tools it needs are
@@ -20,15 +20,15 @@ const REPO: &str = "ssh://git@github.com/evgnomon/usecode.git";
 
 pub fn tasks(plan: &mut Plan, _v: &Vars) {
     plan.add(
-        Task::new("usecode/clone", format!("Clone {REPO}"))
-            .tags(&["usecode"])
+        Task::new("uzcode/clone", format!("Clone {REPO}"))
+            .tags(&["uzcode"])
             // git comes with the build packages, and the same checkout may be
             // in the user's `git_repos` as well.
             .after([apt::BUILD_DEPS, "git/clone:evgnomon/usecode*"])
             .run(|ctx| async move {
                 let spec = git::Checkout {
                     repo: REPO,
-                    dest: &ctx.vars().usecode_dir,
+                    dest: &ctx.vars().uzcode_dir,
                     ..git::Checkout::default()
                 };
                 spec.run(&ctx).await
@@ -38,12 +38,12 @@ pub fn tasks(plan: &mut Plan, _v: &Vars) {
     // A checkout with local commits or on a branch without upstream stays
     // where it is.
     plan.add(
-        Task::new("usecode/pull", "Fast-forward the usecode checkout")
-            .tags(&["usecode"])
-            .after(["usecode/clone"])
+        Task::new("uzcode/pull", "Fast-forward the uzcode checkout")
+            .tags(&["uzcode"])
+            .after(["uzcode/clone"])
             .ignore_errors()
             .run(|ctx| async move {
-                let dir = ctx.vars().usecode_dir.display().to_string();
+                let dir = ctx.vars().uzcode_dir.display().to_string();
                 let head = || {
                     ctx.cmd("git")
                         .args(["-C", &dir, "rev-parse", "HEAD"])
@@ -65,11 +65,11 @@ pub fn tasks(plan: &mut Plan, _v: &Vars) {
     );
 
     plan.add(
-        Task::new("usecode/submodules", "Check out the usecode submodules")
-            .tags(&["usecode"])
-            .after(["usecode/pull"])
+        Task::new("uzcode/submodules", "Check out the uzcode submodules")
+            .tags(&["uzcode"])
+            .after(["uzcode/pull"])
             .run(|ctx| async move {
-                let dir = ctx.vars().usecode_dir.display().to_string();
+                let dir = ctx.vars().uzcode_dir.display().to_string();
                 let status = ctx
                     .cmd("git")
                     .args(["-C", &dir, "submodule", "status", "--recursive"])
@@ -88,12 +88,12 @@ pub fn tasks(plan: &mut Plan, _v: &Vars) {
     );
 
     plan.add(
-        Task::new("usecode/python", "Build and install Python")
-            .tags(&["usecode"])
-            .after(["usecode/submodules", apt::BUILD_DEPS])
+        Task::new("uzcode/python", "Build and install Python")
+            .tags(&["uzcode"])
+            .after(["uzcode/submodules", apt::BUILD_DEPS])
             .sudo()
             .run(|ctx| async move {
-                let dir = ctx.vars().usecode_dir.join("lib/python");
+                let dir = ctx.vars().uzcode_dir.join("lib/python");
                 let built = make(&ctx, &dir, None, false).await?;
                 let installed = make(&ctx, &dir, Some("install"), true).await?;
                 if installed == Outcome::Changed {
@@ -104,26 +104,26 @@ pub fn tasks(plan: &mut Plan, _v: &Vars) {
     );
 
     plan.add(
-        Task::new("usecode/build", "Build usecode")
-            .tags(&["usecode"])
-            .after(["usecode/python", rust::MUSL, mise::TOOLS])
-            .run(|ctx| async move { make(&ctx, &ctx.vars().usecode_dir, None, false).await }),
+        Task::new("uzcode/build", "Build uzcode")
+            .tags(&["uzcode"])
+            .after(["uzcode/python", rust::MUSL, mise::TOOLS])
+            .run(|ctx| async move { make(&ctx, &ctx.vars().uzcode_dir, None, false).await }),
     );
     plan.add(
-        Task::new("usecode/install", "Install usecode")
-            .tags(&["usecode"])
-            .after(["usecode/build"])
+        Task::new("uzcode/install", "Install uzcode")
+            .tags(&["uzcode"])
+            .after(["uzcode/build"])
             .sudo()
             .run(|ctx| async move {
-                make(&ctx, &ctx.vars().usecode_dir, Some("install"), true).await
+                make(&ctx, &ctx.vars().uzcode_dir, Some("install"), true).await
             }),
     );
     plan.add(
-        Task::new("usecode/link", "Link usecode")
-            .tags(&["usecode"])
-            .after(["usecode/install"])
+        Task::new("uzcode/link", "Link uzcode")
+            .tags(&["uzcode"])
+            .after(["uzcode/install"])
             .run(
-                |ctx| async move { make(&ctx, &ctx.vars().usecode_dir, Some("link"), false).await },
+                |ctx| async move { make(&ctx, &ctx.vars().uzcode_dir, Some("link"), false).await },
             ),
     );
 }

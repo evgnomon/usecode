@@ -88,7 +88,7 @@ impl<'a> Copy<'a> {
             name.push(format!(".{stamp}~"));
             file::write(ctx, &PathBuf::from(name), &old, None, self.sudo).await?;
         }
-        // Earlier syncs linked role files into the usecode checkout; a copy
+        // Earlier syncs linked role files into the uzcode checkout; a copy
         // replaces such a link rather than writing through it.
         let linked = role_file
             && matches!(

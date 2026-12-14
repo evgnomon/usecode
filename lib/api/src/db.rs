@@ -3,7 +3,7 @@
 
 //! Shard-aware database access.
 //!
-//! usecode agent runs more than one PostgreSQL instance. Every instance
+//! uzcode agent runs more than one PostgreSQL instance. Every instance
 //! carries the **identical schema**; what differs is which rows live where.
 //!
 //! Placement is computed, not stored, and **every table is partitioned**
@@ -27,8 +27,8 @@
 //! The instance a bucket resolves to is its **partition key**:
 //!
 //! - `None` means the **main** (first) database — the one
-//!   `USECODE_AGENT_DATABASE_URL` points at.
-//! - Any other partition key names one of the `USECODE_AGENT_SHARDS`
+//!   `UZCODE_AGENT_DATABASE_URL` points at.
+//! - Any other partition key names one of the `UZCODE_AGENT_SHARDS`
 //!   instances.
 //!
 //! Consequently **no user-owned row can be reached without an owning user
@@ -39,7 +39,7 @@
 //! that walks every database is migration, which reads static configuration
 //! ([`configured_urls`]).
 //!
-//! `shard_ranges` is seeded at startup from the `USECODE_AGENT_SHARDS`
+//! `shard_ranges` is seeded at startup from the `UZCODE_AGENT_SHARDS`
 //! setting so a fresh deployment can bootstrap, but runtime resolution
 //! always reads the table. Ranges are never re-pointed once seeded: the
 //! buckets in a range are physically on that instance, so handing a range to
@@ -605,7 +605,7 @@ mod tests {
 
     fn settings(url: &str) -> Settings {
         // SAFETY: no other test reads or writes the environment.
-        unsafe { std::env::set_var("USECODE_AGENT_NODE_NAME", "test") };
+        unsafe { std::env::set_var("UZCODE_AGENT_NODE_NAME", "test") };
         let mut settings = Settings::from_env().unwrap();
         settings.database_url = url.to_string();
         settings

@@ -11,7 +11,7 @@ use super::*;
 
 /// Writes a minimal inventory to a temp dir and loads it. `host_vars`
 /// maps a host name to the body of its host_vars file; every one of them
-/// is also put in the usecode group.
+/// is also put in the uzcode group.
 pub(super) fn new_inventory(
     settings: &str,
     host_vars: &BTreeMap<&str, String>,
@@ -23,9 +23,9 @@ pub(super) fn new_inventory(
         settings,
     );
 
-    let mut hosts = String::from("all:\n  children:\n    usecode:\n      hosts:\n");
+    let mut hosts = String::from("all:\n  children:\n    uzcode:\n      hosts:\n");
     if host_vars.is_empty() {
-        hosts = String::from("all:\n  children:\n    usecode:\n      hosts: {}\n");
+        hosts = String::from("all:\n  children:\n    uzcode:\n      hosts: {}\n");
     }
     for (name, body) in host_vars {
         hosts += &format!("        {name}:\n");
@@ -43,10 +43,10 @@ fn must_write(path: &Path, content: &str) {
 }
 
 const DEFAULT_SETTINGS: &str =
-    "usecode_network: 10.10.0.0/24\nusecode_address_start: 1\nusecode_listen_port: 51820\n";
+    "uzcode_network: 10.10.0.0/24\nuzcode_address_start: 1\nuzcode_listen_port: 51820\n";
 
 fn host_vars(address: &str) -> String {
-    format!("usecode_address: {address}\nusecode_public_key: xxx=\n")
+    format!("uzcode_address: {address}\nuzcode_public_key: xxx=\n")
 }
 
 fn hosts_of(pairs: &[(&'static str, &str)]) -> BTreeMap<&'static str, String> {
@@ -84,7 +84,7 @@ fn allocate_skips_taken_addresses() {
 #[test]
 fn allocate_on_an_empty_mesh_starts_at_address_start() {
     let (_tmp, inv) = new_inventory(
-        "usecode_network: 10.10.0.0/24\nusecode_address_start: 10\n",
+        "uzcode_network: 10.10.0.0/24\nuzcode_address_start: 10\n",
         &BTreeMap::new(),
     );
 
@@ -97,7 +97,7 @@ fn allocate_on_an_empty_mesh_starts_at_address_start() {
 fn allocate_reports_a_full_network() {
     // A /30 holds exactly two usable addresses: .1 and .2.
     let (_tmp, inv) = new_inventory(
-        "usecode_network: 10.10.0.0/30\nusecode_address_start: 1\n",
+        "uzcode_network: 10.10.0.0/30\nuzcode_address_start: 1\n",
         &hosts_of(&[("a", "10.10.0.1"), ("b", "10.10.0.2")]),
     );
 
@@ -125,7 +125,7 @@ fn check_address_rejects_what_allocation_would_never_hand_out() {
     for (address, want) in [
         ("10.10.0.7", ""),
         ("10.10.0.2", "already held by laptop"),
-        ("192.168.1.5", "outside usecode_network"),
+        ("192.168.1.5", "outside uzcode_network"),
         ("10.10.0.5/24", "not an IP address"),
     ] {
         match (want, inv.check_address(address)) {
@@ -171,13 +171,13 @@ fn add_to_group_from_an_empty_group() {
     for (name, hosts_yaml) in [
         (
             "flow mapping",
-            "all:\n  children:\n    usecode:\n      hosts: {}\n",
+            "all:\n  children:\n    uzcode:\n      hosts: {}\n",
         ),
         (
             "null hosts",
-            "all:\n  children:\n    usecode:\n      hosts:\n",
+            "all:\n  children:\n    uzcode:\n      hosts:\n",
         ),
-        ("no hosts key", "all:\n  children:\n    usecode:\n"),
+        ("no hosts key", "all:\n  children:\n    uzcode:\n"),
         ("no children", "all:\n  hosts: {}\n"),
     ] {
         let (_tmp, inv) = new_inventory(DEFAULT_SETTINGS, &BTreeMap::new());
@@ -249,7 +249,7 @@ fn add_refuses_an_orphaned_host_vars_file() {
         )
         .unwrap_err()
         .to_string();
-    assert!(err.contains("not in the usecode group"), "{err}");
+    assert!(err.contains("not in the uzcode group"), "{err}");
 }
 
 #[test]
@@ -281,7 +281,7 @@ fn add_host_records_a_host_with_the_mesh_off() {
     assert_eq!(host.ansible_host, "203.0.113.7");
 
     let text = fs::read_to_string(inv.host_vars_path("worker")).unwrap();
-    assert!(!text.contains("usecode_address"), "{text}");
+    assert!(!text.contains("uzcode_address"), "{text}");
     assert!(!inv.secrets_path().exists());
 }
 
@@ -351,7 +351,7 @@ fn the_kube_role_is_kept_in_host_vars_and_taken_out_again() {
         "cp-1",
         "---\n# hand comment\nansible_user: root\n".to_string(),
     )]);
-    let (_tmp, mut inv) = new_inventory("usecode_network: 10.10.0.0/24\n", &vars);
+    let (_tmp, mut inv) = new_inventory("uzcode_network: 10.10.0.0/24\n", &vars);
 
     assert!(inv.set_kube("cp-1", KUBE_CONTROLLER).unwrap());
     assert!(!inv.set_kube("cp-1", KUBE_CONTROLLER).unwrap());
@@ -360,7 +360,7 @@ fn the_kube_role_is_kept_in_host_vars_and_taken_out_again() {
 
     assert!(inv.set_kube("cp-1", KUBE_WORKER).unwrap());
     let text = fs::read_to_string(inv.host_vars_path("cp-1")).unwrap();
-    assert_eq!(text.matches("usecode_kube:").count(), 1, "{text}");
+    assert_eq!(text.matches("uzcode_kube:").count(), 1, "{text}");
     assert!(
         text.contains("# hand comment\nansible_user: root\n"),
         "{text}"
@@ -375,9 +375,9 @@ fn the_kube_role_is_kept_in_host_vars_and_taken_out_again() {
 fn the_firewall_is_kept_in_host_vars_without_ssh_via() {
     let vars = BTreeMap::from([(
         "bastion",
-        "---\n# hand comment\nansible_user: vm\n\nusecode_kube: worker\n".to_string(),
+        "---\n# hand comment\nansible_user: vm\n\nuzcode_kube: worker\n".to_string(),
     )]);
-    let (_tmp, mut inv) = new_inventory("usecode_network: 10.10.0.0/24\n", &vars);
+    let (_tmp, mut inv) = new_inventory("uzcode_network: 10.10.0.0/24\n", &vars);
 
     let mut settings = FirewallSettings {
         wg_from: Some(vec!["home.example.com".into()]),
@@ -396,10 +396,10 @@ fn the_firewall_is_kept_in_host_vars_without_ssh_via() {
     settings.allow = vec!["tcp:443".into()];
     assert!(inv.set_firewall("bastion", &settings).unwrap());
     let text = fs::read_to_string(inv.host_vars_path("bastion")).unwrap();
-    assert_eq!(text.matches("usecode_firewall:").count(), 1, "{text}");
+    assert_eq!(text.matches("uzcode_firewall:").count(), 1, "{text}");
     assert!(!text.contains("home.example.com"), "{text}");
     assert!(
-        text.starts_with("---\n# hand comment\nansible_user: vm\n\nusecode_kube: worker\n"),
+        text.starts_with("---\n# hand comment\nansible_user: vm\n\nuzcode_kube: worker\n"),
         "{text}"
     );
 

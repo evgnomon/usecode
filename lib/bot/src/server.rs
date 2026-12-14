@@ -21,7 +21,7 @@ use crate::ssh;
 
 #[derive(Debug, Deserialize, JsonSchema, Default)]
 pub struct ApiKeyArgs {
-    /// Api key to authenticate with. Falls back to USECODE_MCP_API_KEY.
+    /// Api key to authenticate with. Falls back to UZCODE_MCP_API_KEY.
     #[serde(default)]
     pub api_key: Option<String>,
 }
@@ -107,7 +107,7 @@ pub struct ProviderArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ServerIdArgs {
-    /// The usecode agent server id.
+    /// The uzcode agent server id.
     pub server_id: String,
     #[serde(default)]
     pub api_key: Option<String>,
@@ -122,7 +122,7 @@ fn default_image() -> String {
 pub struct CreateServerArgs {
     /// Name for the new server.
     pub name: String,
-    /// usecode agent's own series-city type string, e.g. "x1-fsn1" or "y1-nyc3".
+    /// uzcode agent's own series-city type string, e.g. "x1-fsn1" or "y1-nyc3".
     #[serde(rename = "type")]
     pub server_type: String,
     /// OS image slug. Defaults to "debian-13"; prefer it unless the user
@@ -145,7 +145,7 @@ pub struct CreateServerArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SshConfigArgs {
-    /// The usecode agent server id.
+    /// The uzcode agent server id.
     pub server_id: String,
     /// Host alias from the user's ssh config to jump through (ProxyJump),
     /// e.g. "shadow". Only set this when the user asks for a bastion.
@@ -203,14 +203,14 @@ fn status_with(status: &str, fields: Map<String, Value>) -> Value {
 }
 
 #[derive(Clone)]
-pub struct UsecodeServer {
+pub struct UzcodeServer {
     settings: Arc<Settings>,
     client: Client,
     tool_router: ToolRouter<Self>,
 }
 
 #[tool_router(router = tool_router)]
-impl UsecodeServer {
+impl UzcodeServer {
     pub fn new(settings: Arc<Settings>) -> crate::error::Result<Self> {
         Ok(Self {
             client: Client::new(settings.clone())?,
@@ -219,33 +219,33 @@ impl UsecodeServer {
         })
     }
 
-    /// Request a one-time login code for a usecode agent phone number (E.164 format, e.g. +14155552671).
+    /// Request a one-time login code for a uzcode agent phone number (E.164 format, e.g. +14155552671).
     #[tool]
     async fn request_otp(&self, args: Parameters<PhoneArgs>) -> Json<Value> {
         answer(self.client.request_otp(&args.0.phone).await)
     }
 
-    /// Verify a usecode agent OTP code and return an api_key for authenticated calls.
+    /// Verify a uzcode agent OTP code and return an api_key for authenticated calls.
     #[tool]
     async fn verify_otp(&self, args: Parameters<VerifyOtpArgs>) -> Json<Value> {
         let args = args.0;
         answer(self.client.verify_otp(&args.phone, &args.code).await)
     }
 
-    /// Get the phone number tied to a usecode agent api_key. Falls back to the configured USECODE_MCP_API_KEY.
+    /// Get the phone number tied to a uzcode agent api_key. Falls back to the configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn me(&self, args: Parameters<ApiKeyArgs>) -> Json<Value> {
         answer(self.client.me(args.0.api_key).await)
     }
 
-    /// Revoke a usecode agent api_key, logging that client out.
+    /// Revoke a uzcode agent api_key, logging that client out.
     #[tool]
     async fn logout(&self, args: Parameters<ApiKeyArgs>) -> Json<Value> {
         acknowledge(self.client.logout(args.0.api_key).await, "logged out")
     }
 
-    /// Generate a new usecode agent API key for the caller's account, authenticated
-    /// with an existing api_key (or the configured USECODE_MCP_API_KEY). Use
+    /// Generate a new uzcode agent API key for the caller's account, authenticated
+    /// with an existing api_key (or the configured UZCODE_MCP_API_KEY). Use
     /// `label` to note what the key is for (e.g. "laptop", "ci").
     #[tool]
     async fn create_api_key(&self, args: Parameters<CreateApiKeyArgs>) -> Json<Value> {
@@ -253,14 +253,14 @@ impl UsecodeServer {
         answer(self.client.create_api_key(&args.label, args.api_key).await)
     }
 
-    /// List the caller's usecode agent API keys (id, label, timestamps — never the
+    /// List the caller's uzcode agent API keys (id, label, timestamps — never the
     /// key value itself, which is only shown once at creation).
     #[tool]
     async fn list_api_keys(&self, args: Parameters<ApiKeyArgs>) -> Json<Value> {
         answer(self.client.list_api_keys(args.0.api_key).await)
     }
 
-    /// Revoke one of the caller's usecode agent API keys by id.
+    /// Revoke one of the caller's uzcode agent API keys by id.
     #[tool]
     async fn revoke_api_key(&self, args: Parameters<RevokeApiKeyArgs>) -> Json<Value> {
         let args = args.0;
@@ -270,7 +270,7 @@ impl UsecodeServer {
         )
     }
 
-    /// Check whether usecode agent is reachable. Reports every configured endpoint
+    /// Check whether uzcode agent is reachable. Reports every configured endpoint
     /// (the Caddy load balancers requests are spread over round-robin), not
     /// just the one the next request would land on, so a single dead load
     /// balancer shows up instead of being silently failed over. Each reachable
@@ -291,14 +291,14 @@ impl UsecodeServer {
 
     /// List the configurable fields for kick-starting the AI model container
     /// (llama-server), each with its default value and, where applicable, its
-    /// allowed options. Falls back to the configured USECODE_MCP_API_KEY.
+    /// allowed options. Falls back to the configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn model_options(&self, args: Parameters<ApiKeyArgs>) -> Json<Value> {
         answer(self.client.model_options(args.0.api_key).await)
     }
 
     /// Check whether the AI model container (llama-server) is currently running
-    /// on the uz-agent-api host. Falls back to the configured USECODE_MCP_API_KEY.
+    /// on the uz-agent-api host. Falls back to the configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn model_status(&self, args: Parameters<ApiKeyArgs>) -> Json<Value> {
         answer(self.client.model_status(args.0.api_key).await)
@@ -309,7 +309,7 @@ impl UsecodeServer {
     /// 32768-token context, alias `local-model`, on `127.0.0.1:8080` — call
     /// model_options for the full default/options list. Omit any field to
     /// keep its default; pass a value to override just that field. Falls back to
-    /// the configured USECODE_MCP_API_KEY.
+    /// the configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn model_start(&self, args: Parameters<ModelStartArgs>) -> Json<Value> {
         let args = args.0;
@@ -335,7 +335,7 @@ impl UsecodeServer {
     }
 
     /// Stop the running AI model container (llama-server) on the uz-agent-api host.
-    /// Falls back to the configured USECODE_MCP_API_KEY.
+    /// Falls back to the configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn model_stop(&self, args: Parameters<ApiKeyArgs>) -> Json<Value> {
         acknowledge(self.client.model_stop(args.0.api_key).await, "stopped")
@@ -348,7 +348,7 @@ impl UsecodeServer {
     /// - "upcloud": {"apiKey": "<upcloud api token>"}
     /// Other providers may require different fields (e.g. clientId/
     /// clientSecret) — check that provider's docs. Falls back to the
-    /// configured USECODE_MCP_API_KEY.
+    /// configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn set_provider_credentials(
         &self,
@@ -364,7 +364,7 @@ impl UsecodeServer {
 
     /// Check whether the caller has credentials configured for one cloud
     /// provider ("hetzner" or "upcloud"). Falls back to the configured
-    /// USECODE_MCP_API_KEY.
+    /// UZCODE_MCP_API_KEY.
     #[tool]
     async fn provider_credentials_status(&self, args: Parameters<ProviderArgs>) -> Json<Value> {
         let args = args.0;
@@ -377,7 +377,7 @@ impl UsecodeServer {
 
     /// Remove the caller's stored credentials for a cloud provider
     /// ("hetzner" or "upcloud"). Falls back to the configured
-    /// USECODE_MCP_API_KEY.
+    /// UZCODE_MCP_API_KEY.
     #[tool]
     async fn delete_provider_credentials(&self, args: Parameters<ProviderArgs>) -> Json<Value> {
         let args = args.0;
@@ -391,41 +391,41 @@ impl UsecodeServer {
 
     /// List every supported cloud provider ("hetzner", "upcloud") and
     /// whether the caller has credentials configured for it. Falls back to the
-    /// configured USECODE_MCP_API_KEY.
+    /// configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn list_provider_credentials(&self, args: Parameters<ApiKeyArgs>) -> Json<Value> {
         answer(self.client.list_provider_credentials(args.0.api_key).await)
     }
 
-    /// List the caller's servers, in usecode agent's own terms — id, name, type
+    /// List the caller's servers, in uzcode agent's own terms — id, name, type
     /// (e.g. "x1-fsn1", "y2-nyc3"), status, public IPs. Which cloud provider
     /// actually hosts a server is an internal detail, not exposed here. Falls
-    /// back to the configured USECODE_MCP_API_KEY.
+    /// back to the configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn list_servers(&self, args: Parameters<ApiKeyArgs>) -> Json<Value> {
         answer(self.client.list_servers(args.0.api_key).await)
     }
 
     /// List every server type available across the caller's configured
-    /// provider credentials — usecode agent's own series (e.g. "x1", "y2"; no city,
+    /// provider credentials — uzcode agent's own series (e.g. "x1", "y2"; no city,
     /// since specs don't vary by city) with cpu, memory, and main-disk specs.
     /// Calling this also mints a stable series for any provider type not seen
     /// before, so it can be passed to create_server afterwards. Falls
-    /// back to the configured USECODE_MCP_API_KEY.
+    /// back to the configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn list_server_types(&self, args: Parameters<ApiKeyArgs>) -> Json<Value> {
         answer(self.client.list_server_types(args.0.api_key).await)
     }
 
-    /// Get one of the caller's servers by its usecode agent server id. Falls back
-    /// to the configured USECODE_MCP_API_KEY.
+    /// Get one of the caller's servers by its uzcode agent server id. Falls back
+    /// to the configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn get_server(&self, args: Parameters<ServerIdArgs>) -> Json<Value> {
         let args = args.0;
         answer(self.client.get_server(&args.server_id, args.api_key).await)
     }
 
-    /// Create a new server. `type` is usecode agent's own series-city type string,
+    /// Create a new server. `type` is uzcode agent's own series-city type string,
     /// not a cloud-provider type — e.g. "x1"/"x2"/"x4"/"x8" plus a city, such
     /// as "x1-fsn1" or "x8-ash"; or "y1"/"y2"/"y4"/"y8" plus a city, such as
     /// "y1-nyc3". `image` is the OS image slug; it defaults to "debian-13",
@@ -441,12 +441,12 @@ impl UsecodeServer {
     /// list_servers to find the new server. The server gets the provider
     /// account's "id_ed25519" ssh key; if the account has none yet, the local
     /// ~/.ssh/id_ed25519.pub is imported under that name (with
-    /// USECODE_MCP_SSH_PUBLIC_KEY set, that file and its name instead). Once
+    /// UZCODE_MCP_SSH_PUBLIC_KEY set, that file and its name instead). Once
     /// the server is up, the bot writes ~/.ssh/config.d/<name> (user, the
     /// matching private key, and ProxyJump through `bastion` if given) so `ssh <name>` just works;
     /// the answer's `ssh_config` field says where. Pass `bastion` (e.g.
     /// "shadow") only when the user asks to go through one. Falls back to the
-    /// configured USECODE_MCP_API_KEY.
+    /// configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn create_server(&self, args: Parameters<CreateServerArgs>) -> Json<Value> {
         let args = args.0;
@@ -493,12 +493,12 @@ impl UsecodeServer {
 
     /// Write (or rewrite) ~/.ssh/config.d/<name> for one of the caller's
     /// servers: its IP, user (default "root"), the ~/.ssh/id_ed25519 key (or
-    /// the private half of USECODE_MCP_SSH_PUBLIC_KEY), and
+    /// the private half of UZCODE_MCP_SSH_PUBLIC_KEY), and
     /// ProxyJump through `bastion` (e.g. "shadow") if given — so the user
     /// can `ssh <name>`. create_server already does this on its own; use this
     /// to change the bastion/user, or if that entry never appeared. Files
     /// the bot didn't write itself are never overwritten. Falls back to the
-    /// configured USECODE_MCP_API_KEY.
+    /// configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn write_ssh_config(&self, args: Parameters<SshConfigArgs>) -> Json<Value> {
         let args = args.0;
@@ -526,13 +526,13 @@ impl UsecodeServer {
         })
     }
 
-    /// Delete a server by its usecode agent server id. This is irreversible — the
+    /// Delete a server by its uzcode agent server id. This is irreversible — the
     /// server and its data are destroyed. Deletion runs as a background task
     /// (the provider can take a while to tear the machine down), so this
     /// schedules the task and returns it; poll it with get_task until
     /// its state stops changing and it 404s (meaning it finished and the
     /// server is gone). The server's ~/.ssh/config.d entry is removed too,
-    /// if the bot wrote it. Falls back to the configured USECODE_MCP_API_KEY.
+    /// if the bot wrote it. Falls back to the configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn delete_server(&self, args: Parameters<ServerIdArgs>) -> Json<Value> {
         let args = args.0;
@@ -559,7 +559,7 @@ impl UsecodeServer {
     /// workflows started by create_server/delete_server that
     /// haven't finished yet — a task disappears from this list once it's done,
     /// same as when get_task starts 404ing for it). Falls back to the
-    /// configured USECODE_MCP_API_KEY.
+    /// configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn list_tasks(&self, args: Parameters<ApiKeyArgs>) -> Json<Value> {
         answer(self.client.list_tasks(args.0.api_key).await)
@@ -568,7 +568,7 @@ impl UsecodeServer {
     /// Get the status of a background task (e.g. one started by
     /// delete_server) by its id. A 404-shaped error response means the
     /// task finished and was cleaned up. Falls back to the configured
-    /// USECODE_MCP_API_KEY.
+    /// UZCODE_MCP_API_KEY.
     #[tool]
     async fn get_task(&self, args: Parameters<TaskIdArgs>) -> Json<Value> {
         let args = args.0;
@@ -576,14 +576,14 @@ impl UsecodeServer {
     }
 
     /// Fetch every server already provisioned with the caller's configured
-    /// provider credentials and make sure each one is reflected in usecode agent's
+    /// provider credentials and make sure each one is reflected in uzcode agent's
     /// database (matched by the provider's own server id), so newly-created or
     /// externally-created servers show up in list_servers. Also
     /// mirrors each configured provider's full catalog (locations, server
-    /// types, OS images) into usecode agent's database, and fixes the series/city
+    /// types, OS images) into uzcode agent's database, and fixes the series/city
     /// mappings used by "x1-fsn1"/"y1-nyc3"-style type strings — see
     /// list_catalog to inspect what was stored. Falls back to the
-    /// configured USECODE_MCP_API_KEY.
+    /// configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn sync_servers(&self, args: Parameters<ApiKeyArgs>) -> Json<Value> {
         answer(self.client.sync_servers(args.0.api_key).await)
@@ -597,7 +597,7 @@ impl UsecodeServer {
     /// (e.g. what to put after the "-" in "x1-fsn1") and valid `image` values
     /// for create_server, instead of guessing at provider naming. Run
     /// sync_servers first if this comes back empty. Falls back to the
-    /// configured USECODE_MCP_API_KEY.
+    /// configured UZCODE_MCP_API_KEY.
     #[tool]
     async fn list_catalog(&self, args: Parameters<CatalogArgs>) -> Json<Value> {
         let args = args.0;
@@ -608,7 +608,7 @@ impl UsecodeServer {
         )
     }
 
-    /// Make sure usecode agent is running on this machine, starting it via
+    /// Make sure uzcode agent is running on this machine, starting it via
     /// deploy/compose.yml if not. Reuses built images; use `reload` after
     /// code changes.
     #[tool]
@@ -623,7 +623,7 @@ impl UsecodeServer {
         })
     }
 
-    /// Stop usecode agent on this machine by tearing down the deploy/compose.yml stack.
+    /// Stop uzcode agent on this machine by tearing down the deploy/compose.yml stack.
     #[tool]
     async fn stop(&self) -> Json<Value> {
         Json(match compose::stop(&self.settings).await {
@@ -632,7 +632,7 @@ impl UsecodeServer {
         })
     }
 
-    /// Reload usecode agent by rebuilding and recreating the deploy/compose.yml
+    /// Reload uzcode agent by rebuilding and recreating the deploy/compose.yml
     /// stack: `compose up -d --build --force-recreate`. Use this after making
     /// code changes (e.g. to lib/api or lib/bot) to pick them up in the
     /// running containers.
@@ -655,10 +655,10 @@ impl UsecodeServer {
 }
 
 #[tool_handler(router = self.tool_router)]
-impl ServerHandler for UsecodeServer {
+impl ServerHandler for UzcodeServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
-            Implementation::new("usecode agent", env!("USECODE_VERSION")),
+            Implementation::new("uzcode agent", env!("UZCODE_VERSION")),
         )
     }
 }
@@ -667,8 +667,8 @@ impl ServerHandler for UsecodeServer {
 mod tests {
     use super::*;
 
-    fn server() -> UsecodeServer {
-        UsecodeServer::new(Arc::new(Settings::default())).unwrap()
+    fn server() -> UzcodeServer {
+        UzcodeServer::new(Arc::new(Settings::default())).unwrap()
     }
 
     #[test]

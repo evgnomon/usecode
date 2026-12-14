@@ -1,54 +1,54 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
-# The control-node commands, which go into the uz package, and usecoded,
+# The control-node commands, which go into the uz package, and uzcoded,
 # which is built and packaged on its own: a static (musl) binary for the
-# hosts, released as usecoded-ARCH (what uz daemon install downloads) and
-# as the usecoded package.
+# hosts, released as uzcoded-ARCH (what uz daemon install downloads) and
+# as the uzcoded package.
 NAME := uz-daemon
 BIN := uz-daemon-ctl
 # The control-node tools the same package builds: uz-net-mesh is `uz net
 # mesh`, uz-net-firewall is `uz net firewall`, uz-kube is `uz kube`.
 EXTRA_BINS := uz-net-mesh uz-net-firewall uz-kube
-EXTRA_SOURCES := init/systemd/usecode.service
-# usecoded is left out of the control-node build, see below.
+EXTRA_SOURCES := init/systemd/uzcode.service
+# uzcoded is left out of the control-node build, see below.
 CARGO_ARGS := $(addprefix --bin ,$(BIN) $(EXTRA_BINS))
 
 include ../rust.mk
 
-# build builds usecoded for the host, without --target, so it shares
+# build builds uzcoded for the host, without --target, so it shares
 # target/$(PROFILE) and its compiled dependencies with the other crates. dist
 # builds the static musl one that ships, for the machine's own arch;
-# USECODED_TARGET=aarch64-unknown-linux-musl cross-builds it (and build) for arm.
-USECODED_TARGET ?=
-USECODED_DIST_TARGET := $(or $(USECODED_TARGET),$(shell uname -m)-unknown-linux-musl)
-USECODED_ARCH := $(firstword $(subst -, ,$(USECODED_DIST_TARGET)))
-USECODED := $(ROOT_DIR)/target/$(USECODED_TARGET:%=%/)$(PROFILE)/usecoded
-USECODED_DIST := $(ROOT_DIR)/target/$(USECODED_DIST_TARGET)/$(PROFILE)/usecoded
-USECODED_ROOT := $(CURDIR)/pkg/debian
+# UZCODED_TARGET=aarch64-unknown-linux-musl cross-builds it (and build) for arm.
+UZCODED_TARGET ?=
+UZCODED_DIST_TARGET := $(or $(UZCODED_TARGET),$(shell uname -m)-unknown-linux-musl)
+UZCODED_ARCH := $(firstword $(subst -, ,$(UZCODED_DIST_TARGET)))
+UZCODED := $(ROOT_DIR)/target/$(UZCODED_TARGET:%=%/)$(PROFILE)/uzcoded
+UZCODED_DIST := $(ROOT_DIR)/target/$(UZCODED_DIST_TARGET)/$(PROFILE)/uzcoded
+UZCODED_ROOT := $(CURDIR)/pkg/debian
 DIST_DIR := $(ROOT_DIR)/dist
-# The release uz daemon install downloads usecoded from (see install.rs).
+# The release uz daemon install downloads uzcoded from (see install.rs).
 VERSION ?= $(shell git describe --tags --match 'v*' --abbrev=0 2>/dev/null | sed 's/^v//')
 export VERSION
 
-.PHONY: usecoded dist
+.PHONY: uzcoded dist
 
-build: $(USECODED)
+build: $(UZCODED)
 
-usecoded: $(USECODED)
+uzcoded: $(UZCODED)
 
-$(USECODED): $(SOURCES)
-	@$(CARGO) build -p $(NAME) --bin usecoded --profile $(PROFILE) $(USECODED_TARGET:%=--target %)
+$(UZCODED): $(SOURCES)
+	@$(CARGO) build -p $(NAME) --bin uzcoded --profile $(PROFILE) $(UZCODED_TARGET:%=--target %)
 	@touch $@
 
-# usecoded-ARCH for uz daemon install, and the usecoded package for hosts
-# that would rather apt install it: usecode.service and the scripts in
+# uzcoded-ARCH for uz daemon install, and the uzcoded package for hosts
+# that would rather apt install it: uzcode.service and the scripts in
 # debian/ enable and start it.
 dist:
-	@$(MAKE) --no-print-directory usecoded USECODED_TARGET=$(USECODED_DIST_TARGET)
-	@install -Dm755 $(USECODED_DIST) $(DIST_DIR)/usecoded-$(USECODED_ARCH)
-	@rm -rf $(USECODED_ROOT)
-	@install -Dm755 $(USECODED_DIST) $(USECODED_ROOT)/usr/local/bin/usecoded
-	@install -Dm644 init/systemd/usecode.service $(USECODED_ROOT)/usr/lib/systemd/system/usecode.service
-	@install -Dm755 -t $(USECODED_ROOT)/DEBIAN debian/postinst debian/prerm debian/postrm
+	@$(MAKE) --no-print-directory uzcoded UZCODED_TARGET=$(UZCODED_DIST_TARGET)
+	@install -Dm755 $(UZCODED_DIST) $(DIST_DIR)/uzcoded-$(UZCODED_ARCH)
+	@rm -rf $(UZCODED_ROOT)
+	@install -Dm755 $(UZCODED_DIST) $(UZCODED_ROOT)/usr/local/bin/uzcoded
+	@install -Dm644 init/systemd/uzcode.service $(UZCODED_ROOT)/usr/lib/systemd/system/uzcode.service
+	@install -Dm755 -t $(UZCODED_ROOT)/DEBIAN debian/postinst debian/prerm debian/postrm
 	@uz deb build -v "$(VERSION)" -o $(DIST_DIR)

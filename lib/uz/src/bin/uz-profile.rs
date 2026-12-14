@@ -11,7 +11,7 @@ const SUMMARY: &str = "switch this machine's profile, creating it if needed";
 
 /// Switch this machine's profile, creating it if needed.
 ///
-/// A profile is a config file, ~/.config/usecode/profiles/NAME.yaml, or a
+/// A profile is a config file, ~/.config/uzcode/profiles/NAME.yaml, or a
 /// directory, profiles/NAME/, shaped like the config root: its own
 /// config.yaml, a profile.yaml and profiles/. The active one is linked from
 /// profile.yaml and laid over config.yaml, overriding any of its keys.
@@ -25,7 +25,7 @@ const SUMMARY: &str = "switch this machine's profile, creating it if needed";
 /// fullname and useremail, and secret stores of its own in secrets/PATH.
 /// Without a name, prints the profiles, the active one marked.
 #[derive(Parser)]
-#[command(name = "uz profile", bin_name = "uz profile", version = env!("USECODE_VERSION"))]
+#[command(name = "uz profile", bin_name = "uz profile", version = env!("UZCODE_VERSION"))]
 struct Cli {
     /// The profile to switch to, e.g. `laptop-wsl` or `laptop-wsl/dark`.
     #[arg(conflicts_with = "off")]

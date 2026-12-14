@@ -21,7 +21,7 @@
 //! `uz --remote --new-url` makes a new one.
 //!
 //! Both sides keep a self-signed P-256 certificate, the remote one per port
-//! in `~/.local/state/usecode/remote/<port>` (so each remote on a machine is
+//! in `~/.local/state/uzcode/remote/<port>` (so each remote on a machine is
 //! one of its own to a TUI) and the TUI in `.../tui`; the TUI's remotes are in
 //! the user config, `remotes.yaml`.
 //!
@@ -56,14 +56,14 @@ const MAX_HELLO: u64 = 64 << 10;
 /// The longest line read from a known peer.
 const MAX_LINE: u64 = 64 << 20;
 
-/// `~/.local/state/usecode/<sub>`, made with only the user let in.
+/// `~/.local/state/uzcode/<sub>`, made with only the user let in.
 fn state_dir(sub: &str) -> Result<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
         .context("neither XDG_STATE_HOME nor HOME is set")?;
-    let dir = state.join("usecode").join(sub);
+    let dir = state.join("uzcode").join(sub);
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     set_mode(&dir, 0o700)?;
     Ok(dir)

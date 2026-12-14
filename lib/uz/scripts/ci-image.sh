@@ -7,7 +7,7 @@
 #   ci-image.sh build <static uz-ci> <local image> <tag>
 #   ci-image.sh push <local image> <tag> [registry host]
 #
-# push sends it to the cluster's own registry as usecode-ci:<tag> and
+# push sends it to the cluster's own registry as uzcode-ci:<tag> and
 # :latest, logging podman in with the login the cluster keeps in
 # registry/registry-auth. Without a registry host it's registry_host from
 # the user config (`uz ws registry`).
@@ -32,10 +32,10 @@ push)
   }
   secret password | podman login "$registry" -u "$(secret username)" --password-stdin
   for t in "$tag" latest; do
-    podman tag "$image:$tag" "$registry/usecode-ci:$t"
-    podman push "$registry/usecode-ci:$t"
+    podman tag "$image:$tag" "$registry/uzcode-ci:$t"
+    podman push "$registry/uzcode-ci:$t"
   done
-  echo "pushed $registry/usecode-ci:$tag; \`uz ci enable\` runs it"
+  echo "pushed $registry/uzcode-ci:$tag; \`uz ci enable\` runs it"
   ;;
 *)
   echo "usage: $0 build BINARY IMAGE TAG | push IMAGE TAG [REGISTRY]" >&2

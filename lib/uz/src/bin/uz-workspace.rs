@@ -23,7 +23,7 @@ use uz::workspace::{self as ws, NAMESPACE, PULL_SECRET, Spec};
 /// VS Code. It only needs kubectl to reach the cluster: SSH goes through
 /// kubectl port-forward, nothing is exposed.
 #[derive(Parser)]
-#[command(name = "uz workspace", bin_name = "uz workspace", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
+#[command(name = "uz workspace", bin_name = "uz workspace", version = env!("UZCODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// The kubeconfig context [default: the current one].
     #[arg(long, value_name = "NAME", env = "UZ_KUBE_CONTEXT", global = true)]
@@ -40,7 +40,7 @@ enum Command {
         /// The workspace [default: dev].
         #[arg(default_value = "dev")]
         name: String,
-        /// The image [default: workspace_image, else usecode-base:latest
+        /// The image [default: workspace_image, else uzcode-base:latest
         /// on registry_host, else on ghcr.io].
         #[arg(long)]
         image: Option<String>,
@@ -211,8 +211,8 @@ async fn run(cli: Cli) -> Result<()> {
                 image
                     .or(var(&vars, "workspace_image")?)
                     .unwrap_or_else(|| match &registry {
-                        Some(r) => format!("{r}/usecode-base:latest"),
-                        None => "ghcr.io/evgnomon/usecode-base:latest".into(),
+                        Some(r) => format!("{r}/uzcode-base:latest"),
+                        None => "ghcr.io/evgnomon/uzcode-base:latest".into(),
                     });
             let pull_from = registry.filter(|r| image.starts_with(&format!("{r}/")));
             let nodes = nodes(&context).await?;
@@ -245,7 +245,7 @@ async fn run(cli: Cli) -> Result<()> {
                 }
                 None => bail!(
                     "no registry_host for {context}: set it under kube: {context}: in \
-                     ~/.config/usecode/kube.yaml, or pass -e registry_host=HOST"
+                     ~/.config/uzcode/kube.yaml, or pass -e registry_host=HOST"
                 ),
             }
         }

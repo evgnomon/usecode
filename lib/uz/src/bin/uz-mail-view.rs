@@ -25,7 +25,7 @@ use uz::mail::inbox::{self, Config, Entry};
 /// it. Leave it out on a terminal (or add --edit) and the reply opens in
 /// $EDITOR, then asks before sending.
 #[derive(Parser)]
-#[command(name = "uz mail view", bin_name = "uz mail view", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
+#[command(name = "uz mail view", bin_name = "uz mail view", version = env!("UZCODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// Print these messages, e.g. work/INBOX/1-42.
     #[arg(value_name = "ID")]

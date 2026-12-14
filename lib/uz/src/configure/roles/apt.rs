@@ -32,7 +32,7 @@ fn profile_groups(profile: Profile) -> &'static [&'static str] {
 
 fn group(name: &str) -> &'static [&'static str] {
     match name {
-        // What building the usecode checkout needs: compilers, and the
+        // What building the uzcode checkout needs: compilers, and the
         // headers of Python, vim and alacritty.
         "build" => &[
             "g++",                // GNU C++ compiler, for alacritty's native dependencies
@@ -67,7 +67,7 @@ fn group(name: &str) -> &'static [&'static str] {
             "ca-certificates", // Common CA certificates for validating SSL/TLS connections
             "curl",   // Command-line HTTP client for downloading files and testing APIs
             "scdoc",  // Man page generator used to build the alacritty man pages
-            "git",    // Version control, for the usecode checkout and its submodules
+            "git",    // Version control, for the uzcode checkout and its submodules
             "pkg-config", // Finds the compile and link flags of installed libraries
             "xz-utils", // XZ compression tools for .xz archives
             "libncurses-dev", // Wide-character ncurses development files, for building Python
@@ -189,11 +189,12 @@ const OPTIONAL_REPOS: &[(&[&str], &str)] = &[(
 /// `.list` files became deb822 `.sources`. On Debian, extrepo hands over
 /// docker, dotnet and mullvad itself, so only files no source uses go here.
 /// `evgnomon.sources` became `usecode.sources`, pointing at
-/// archive.uzcode.ai.
+/// archive.uzcode.ai, and that became `uzcode.sources`.
 fn stale(distro: &str) -> &'static [&'static str] {
     match distro {
         "Ubuntu" => &[
             "/etc/apt/sources.list.d/evgnomon.sources",
+            "/etc/apt/sources.list.d/usecode.sources",
             "/etc/apt/sources.list.d/azure.list",
             "/etc/apt/sources.list.d/docker.list",
             "/etc/apt/sources.list.d/ms.list",
@@ -207,6 +208,7 @@ fn stale(distro: &str) -> &'static [&'static str] {
         ],
         "Debian" => &[
             "/etc/apt/sources.list.d/evgnomon.sources",
+            "/etc/apt/sources.list.d/usecode.sources",
             "/etc/apt/trusted.gpg.d/evgnomon.asc",
             "/etc/apt/trusted.gpg.d/mysql.gpg",
         ],
@@ -330,7 +332,7 @@ pub fn tasks(plan: &mut Plan, v: &Vars) {
         }),
     );
 
-    // Also part of `apt/packages`; on its own for what syncs only usecode.
+    // Also part of `apt/packages`; on its own for what syncs only uzcode.
     plan.add(
         Task::new(BUILD_DEPS, "Install the build package group")
             .tags(&["apt"])

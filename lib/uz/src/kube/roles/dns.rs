@@ -85,7 +85,7 @@ pub const SERVICE: &str = "pdns";
 const HOSTNAME: &str = "kubernetes.io/hostname";
 /// The pod annotation that restarts an instance when its configuration
 /// changes.
-const CONFIG_ANNOTATION: &str = "usecode.dev/config";
+const CONFIG_ANNOTATION: &str = "uzcode.ai/config";
 
 /// The `n`th instance (from 1): `pdns-<n>`.
 pub fn instance(n: usize) -> String {

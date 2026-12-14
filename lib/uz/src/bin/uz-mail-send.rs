@@ -14,9 +14,9 @@ use uz::mail::inbox::Config;
 /// Give the message with --body, --body-file or on stdin and it is sent
 /// right away, for scripts and agents. Leave it out on a terminal (or add
 /// --edit) and it opens in $EDITOR, then asks before sending. It goes out
-/// over the SMTP server of the account in ~/.config/usecode/mail.yaml.
+/// over the SMTP server of the account in ~/.config/uzcode/mail.yaml.
 #[derive(Parser)]
-#[command(name = "uz mail send", bin_name = "uz mail send", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
+#[command(name = "uz mail send", bin_name = "uz mail send", version = env!("UZCODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// To these, the same as --to.
     #[arg(value_name = "ADDRESS")]
@@ -33,7 +33,7 @@ Examples:
   echo 'Done.' | uz mail send ada@example.com --cc bob@example.com -s Build
   uz mail send -a work --to 'Ada <ada@example.com>' -s Notes -f notes.txt
 
-The account's SMTP settings in ~/.config/usecode/mail.yaml:
+The account's SMTP settings in ~/.config/uzcode/mail.yaml:
   from: Ada Lovelace <ada@example.com>   # default: user
   smtp_host: smtp.example.com            # default: host with imap. made smtp.
   smtp_port: 465                         # 587 for STARTTLS

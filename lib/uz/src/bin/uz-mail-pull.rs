@@ -10,12 +10,12 @@ use uz::mail::inbox;
 
 /// Fetch the new mail of your accounts to this machine.
 ///
-/// The accounts are in ~/.config/usecode/mail.yaml (or UZ_MAIL_CONFIG), the
-/// mail goes to ~/.local/share/usecode/mail (or UZ_MAIL_DIR), one .eml file
+/// The accounts are in ~/.config/uzcode/mail.yaml (or UZ_MAIL_CONFIG), the
+/// mail goes to ~/.local/share/uzcode/mail (or UZ_MAIL_DIR), one .eml file
 /// per message. Each pull only fetches what came since the last one, and
 /// leaves the mail on the server as it was, unread stays unread.
 #[derive(Parser)]
-#[command(name = "uz mail pull", bin_name = "uz mail pull", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
+#[command(name = "uz mail pull", bin_name = "uz mail pull", version = env!("UZCODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// Only these accounts [default: all of them].
     #[arg(value_name = "ACCOUNT")]
@@ -32,7 +32,7 @@ Examples:
   uz mail pull work
   uz mail pull work --last 200
 
-~/.config/usecode/mail.yaml:
+~/.config/uzcode/mail.yaml:
   accounts:
     - name: work
       host: imap.example.com

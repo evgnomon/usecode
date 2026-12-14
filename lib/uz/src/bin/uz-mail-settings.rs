@@ -17,7 +17,7 @@ use uz::mail::settings;
 /// mail role runs on the cluster kubectl points at, ready to type into
 /// Thunderbird, Apple Mail, K-9, mutt or any other mail app.
 #[derive(Parser)]
-#[command(name = "uz mail settings", bin_name = "uz mail settings", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
+#[command(name = "uz mail settings", bin_name = "uz mail settings", version = env!("UZCODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// The account to show as the username [default: a placeholder].
     #[arg(value_name = "USER")]

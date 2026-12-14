@@ -414,7 +414,7 @@ fn join_errs(errs: Vec<String>) -> Result<()> {
 
 /// Make sure the directory holding the config exists. A directory
 /// uz net mesh creates is root-only from the start; one that already exists
-/// is left at whatever mode its owner chose (`usecoded setup` gives
+/// is left at whatever mode its owner chose (`uzcoded setup` gives
 /// /etc/uz 0750 so a group can list it).
 fn ensure_private_dir(path: &str) -> Result<()> {
     let dir = Path::new(path).parent().unwrap_or(Path::new("."));

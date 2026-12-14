@@ -4,7 +4,7 @@
 //! `uz daemon reload`: have the daemon on hosts converge every module
 //! now, from the control node.
 //!
-//! It runs `usecoded reload` on each host over ssh, which asks the
+//! It runs `uzcoded reload` on each host over ssh, which asks the
 //! running daemon through its control socket (see
 //! [`crate::daemon::control`]) and prints how each module did. A name
 //! in the inventory is reached the way `uz daemon install` reaches it;
@@ -19,8 +19,8 @@ use crate::setup;
 const USAGE: &str = "usage: uz daemon reload NODE...
        uz daemon reload --all
 
-Have the usecode daemon on each NODE converge every module now, and
-print how each one did - the same as `systemctl reload usecode` there,
+Have the uzcode daemon on each NODE converge every module now, and
+print how each one did - the same as `systemctl reload uzcode` there,
 with an answer.
 
   NODE   a host in the inventory, or any ssh destination ([USER@]HOST
@@ -45,7 +45,7 @@ pub fn run(args: &[String]) -> Result<()> {
             return Ok(());
         }
         [flag] if flag == "--all" => load_inventory()
-            .ctx("--all needs the inventory (run it inside a usecode checkout)")?
+            .ctx("--all needs the inventory (run it inside a uzcode checkout)")?
             .hosts
             .into_iter()
             .map(|h| h.name)

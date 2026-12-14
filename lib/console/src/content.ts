@@ -265,7 +265,7 @@ export const INSIDE = {
     "WireGuard mesh, Kubernetes, databases, DNS, mail and secrets. When you " +
     "grow, you add nodes. You never have to move to a new stack.",
   team:
-    "It stays up because every node runs usecoded, a small daemon that keeps " +
+    "It stays up because every node runs uzcoded, a small daemon that keeps " +
     "its host set up and fixes drift on its own. Your setup is config in your " +
     "own repo, so moving to another cloud or your own racks means applying " +
     "the same config somewhere else. And the work adds up: every tool is a uz " +
@@ -308,7 +308,7 @@ export const FEATURES = [
     title: "Bring any node.",
     body:
       "A box under your desk, a VPS, a rack in a shop or a cloud VM. Each one " +
-      "runs one small daemon, usecoded, and that's all it needs.",
+      "runs one small daemon, uzcoded, and that's all it needs.",
   },
   {
     tag: "mesh",
@@ -354,7 +354,7 @@ export const FAQS = [
   {
     q: "What counts as a node?",
     a:
-      "Any Linux machine you can run usecoded on: an edge box, a VM, a " +
+      "Any Linux machine you can run uzcoded on: an edge box, a VM, a " +
       "dedicated server, or a node in your Kubernetes cluster.",
   },
   {

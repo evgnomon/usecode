@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! Settings, read from `USECODE_AGENT_*` environment variables (and a `.env`
+//! Settings, read from `UZCODE_AGENT_*` environment variables (and a `.env`
 //! file in the working directory, which never overrides the environment).
 
 use std::collections::BTreeMap;
@@ -79,7 +79,7 @@ pub struct Settings {
     pub database_url: String,
 
     // The *other* database instances, keyed by partition key, as
-    // "host:port/database" — e.g. {"b": "postgres-2:5432/usecode_agent"}.
+    // "host:port/database" — e.g. {"b": "postgres-2:5432/uzcode_agent"}.
     // Every shard runs the identical schema under the identical role, so
     // the driver and credentials are reused from `database_url`. This is
     // bootstrap configuration: it is what the `shard_ranges` table on the
@@ -123,7 +123,7 @@ impl Settings {
     }
 }
 
-const PREFIX: &str = "USECODE_AGENT_";
+const PREFIX: &str = "UZCODE_AGENT_";
 
 fn var(name: &str) -> Option<String> {
     env::var(format!("{PREFIX}{name}")).ok()
@@ -167,14 +167,14 @@ fn parse_json<T: serde::de::DeserializeOwned>(name: &str, default: T) -> Result<
 
 impl Settings {
     /// Refuse to serve without a name. Enforced as non-empty rather than
-    /// merely present, because USECODE_AGENT_NODE_NAME="" would otherwise
+    /// merely present, because UZCODE_AGENT_NODE_NAME="" would otherwise
     /// be just as unusable as an absent one: every such node's tasks would
     /// be assigned to "" and would all hash to the same bucket, so the
     /// nodes would sweep each other's work.
     pub fn require_node_name(&self) -> Result<()> {
         if self.node_name.is_empty() {
             bail!(
-                "USECODE_AGENT_NODE_NAME must be set to a non-empty node name, e.g. 'api-1'. \
+                "UZCODE_AGENT_NODE_NAME must be set to a non-empty node name, e.g. 'api-1'. \
                  A task's assignee is a node name and is what addresses the task, so an \
                  unnamed node could neither claim work nor find it again."
             );
@@ -228,7 +228,7 @@ impl Settings {
             console_url,
             public_url,
             oidc_clients_dir: non_empty("OIDC_CLIENTS_DIR")
-                .unwrap_or_else(|| "/etc/usecode/oidc-clients".to_string()),
+                .unwrap_or_else(|| "/etc/uzcode/oidc-clients".to_string()),
             cookie_domain: non_empty("COOKIE_DOMAIN"),
             smtp,
             stripe,
@@ -244,7 +244,7 @@ impl Settings {
             debug_expose_otp: parse_bool("DEBUG_EXPOSE_OTP", true)?,
             sms_api_url: non_empty("SMS_API_URL"),
             sms_api_key: non_empty("SMS_API_KEY"),
-            sms_sender_name: var("SMS_SENDER_NAME").unwrap_or_else(|| "usecode agent".to_string()),
+            sms_sender_name: var("SMS_SENDER_NAME").unwrap_or_else(|| "uzcode agent".to_string()),
             cors_origins: parse_json(
                 "CORS_ORIGINS",
                 vec![
@@ -253,7 +253,7 @@ impl Settings {
                 ],
             )?,
             database_url: non_empty("DATABASE_URL").unwrap_or_else(|| {
-                "postgresql://usecode_agent:usecode_agent@localhost:5432/usecode_agent".to_string()
+                "postgresql://uzcode_agent:uzcode_agent@localhost:5432/uzcode_agent".to_string()
             }),
             shards: parse_json("SHARDS", BTreeMap::new())?,
             model_container_cli: non_empty("MODEL_CONTAINER_CLI")

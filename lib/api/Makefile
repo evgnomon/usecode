@@ -1,15 +1,15 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
-NAME := usecode-agent-api
+NAME := uzcode-agent-api
 BIN := uz-agent-api
 # The old name, kept for a release so scripts calling it carry on working.
-ALIASES := usecode-agent-api
+ALIASES := uzcode-agent-api
 EXTRA_SOURCES := $(shell find migrations templates static model_image testdata -type f) build.rs ../console/public/icon.svg
 TEST_DB_PORT ?= 55433
 # The database tests run against it while `make test-db` is up, and skip
 # themselves when it isn't.
-export USECODE_AGENT_TEST_DATABASE_URL ?= postgres://postgres:test@127.0.0.1:$(TEST_DB_PORT)/api
+export UZCODE_AGENT_TEST_DATABASE_URL ?= postgres://postgres:test@127.0.0.1:$(TEST_DB_PORT)/api
 
 include ../rust.mk
 
@@ -18,7 +18,7 @@ include ../rust.mk
 run:
 	@cargo run -p $(NAME)
 
-# Bring every database in USECODE_AGENT_DATABASE_URL and _SHARDS up to date.
+# Bring every database in UZCODE_AGENT_DATABASE_URL and _SHARDS up to date.
 migrate:
 	@cargo run -q -p $(NAME) -- migrate
 

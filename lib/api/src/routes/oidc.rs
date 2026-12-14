@@ -377,7 +377,7 @@ mod tests {
     use super::*;
     use crate::testing::{self, Browser, TestApp};
 
-    const CALLBACK: &str = "https://git.example.com/user/oauth2/usecode/callback";
+    const CALLBACK: &str = "https://git.example.com/user/oauth2/uzcode/callback";
     const SECRET: &str = "forgejo-secret";
 
     /// An app with Forgejo as a client.

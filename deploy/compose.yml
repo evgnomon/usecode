@@ -5,7 +5,7 @@
 # scale horizontally:
 #
 #   caddy-1, caddy-2       load balance over the API instances
-#   api-1, api-2           each has a name (USECODE_AGENT_NODE_NAME) and refuses
+#   api-1, api-2           each has a name (UZCODE_AGENT_NODE_NAME) and refuses
 #                          to start without one — a task's assignee is a
 #                          node name, so an unnamed instance could neither
 #                          own work nor address it: `tasks` is partitioned
@@ -26,9 +26,9 @@ x-groups:
   data:     [db-01, db-02]
 
 x-postgres-env: &postgres-env
-  POSTGRES_USER: ${USECODE_AGENT_POSTGRES_USER:-usecode_agent}
-  POSTGRES_PASSWORD: ${USECODE_AGENT_POSTGRES_PASSWORD:-usecode_agent}
-  POSTGRES_DB: ${USECODE_AGENT_POSTGRES_DB:-usecode_agent}
+  POSTGRES_USER: ${UZCODE_AGENT_POSTGRES_USER:-uzcode_agent}
+  POSTGRES_PASSWORD: ${UZCODE_AGENT_POSTGRES_PASSWORD:-uzcode_agent}
+  POSTGRES_DB: ${UZCODE_AGENT_POSTGRES_DB:-uzcode_agent}
 
 x-postgres: &postgres
   image: postgres:16-alpine
@@ -37,7 +37,7 @@ x-postgres: &postgres
     test:
       [
         "CMD-SHELL",
-        "pg_isready -U ${USECODE_AGENT_POSTGRES_USER:-usecode_agent} -d ${USECODE_AGENT_POSTGRES_DB:-usecode_agent}",
+        "pg_isready -U ${UZCODE_AGENT_POSTGRES_USER:-uzcode_agent} -d ${UZCODE_AGENT_POSTGRES_DB:-uzcode_agent}",
       ]
     interval: 5s
     timeout: 5s
@@ -46,7 +46,7 @@ x-postgres: &postgres
 
 x-api: &api
   # api-1 builds this image; api-2 reuses it rather than building it again.
-  image: localhost/usecode-api:local
+  image: localhost/uzcode-api:local
   depends_on:
     postgres-1:
       condition: service_healthy
@@ -58,7 +58,7 @@ x-api: &api
       required: false
   volumes:
     # Host's rootless podman API socket, so the api container can build
-    # and run the usecode-agent-model container via podman-remote.
+    # and run the uzcode-agent-model container via podman-remote.
     - ${XDG_RUNTIME_DIR:-/run/user/1000}/podman/podman.sock:/run/podman/podman.sock
   healthcheck:
     test:
@@ -79,17 +79,17 @@ x-api-env: &api-env
   CONTAINER_HOST: unix:///run/podman/podman.sock
   # The main/first database — what a null partition key resolves to, and
   # where `shard_ranges` and the phone -> user id directory live.
-  USECODE_AGENT_DATABASE_URL: postgresql://${USECODE_AGENT_POSTGRES_USER:-usecode_agent}:${USECODE_AGENT_POSTGRES_PASSWORD:-usecode_agent}@postgres-1:5432/${USECODE_AGENT_POSTGRES_DB:-usecode_agent}
+  UZCODE_AGENT_DATABASE_URL: postgresql://${UZCODE_AGENT_POSTGRES_USER:-uzcode_agent}:${UZCODE_AGENT_POSTGRES_PASSWORD:-uzcode_agent}@postgres-1:5432/${UZCODE_AGENT_POSTGRES_DB:-uzcode_agent}
   # The other database instances, keyed by partition key. Driver and
-  # credentials are reused from USECODE_AGENT_DATABASE_URL, since every instance
+  # credentials are reused from UZCODE_AGENT_DATABASE_URL, since every instance
   # runs the identical schema under the identical role. On the *first* boot
   # of an empty deployment the virtual shards are split evenly over these
   # plus the main one and written to `shard_ranges`; afterwards resolution
   # reads that table and the split is only changed by moving rows.
-  USECODE_AGENT_SHARDS: '{"b": "postgres-2:5432/${USECODE_AGENT_POSTGRES_DB:-usecode_agent}"}'
+  UZCODE_AGENT_SHARDS: '{"b": "postgres-2:5432/${UZCODE_AGENT_POSTGRES_DB:-uzcode_agent}"}'
 
 x-caddy: &caddy
-  image: localhost/usecode-caddy:local
+  image: localhost/uzcode-caddy:local
   build:
     context: .
     dockerfile: Containerfile
@@ -139,7 +139,7 @@ services:
       dockerfile: lib/api/Containerfile
     environment:
       <<: *api-env
-      USECODE_AGENT_NODE_NAME: api-1
+      UZCODE_AGENT_NODE_NAME: api-1
     x-placement:
       group: backend
       servers: ["api-01"]
@@ -148,7 +148,7 @@ services:
     <<: *api
     environment:
       <<: *api-env
-      USECODE_AGENT_NODE_NAME: api-2
+      UZCODE_AGENT_NODE_NAME: api-2
     x-placement:
       group: backend
       servers: ["api-02"]

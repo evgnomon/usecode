@@ -27,7 +27,7 @@ pub mod rust;
 pub mod sudo_nopasswd;
 pub mod sysctl;
 pub mod udev_hwdb;
-pub mod usecode;
+pub mod uzcode;
 pub mod vim;
 pub mod webcam;
 pub mod wifi_powersave;
@@ -41,16 +41,16 @@ use crate::configure::glob_match;
 use crate::configure::vars::Vars;
 
 /// Synced on every machine: what uz needs to find its config. uz itself
-/// comes as a binary, so building the checkout is opt-in (`usecode`).
-const ESSENTIAL: &[&str] = &["local_bin", "dotfiles/usecode-config"];
+/// comes as a binary, so building the checkout is opt-in (`uzcode`).
+const ESSENTIAL: &[&str] = &["local_bin", "dotfiles/uzcode-config"];
 
 /// What a part pulls in when it is synced: the Alacritty config names the
-/// CaskaydiaMono Nerd Font, and building usecode needs the build packages,
+/// CaskaydiaMono Nerd Font, and building uzcode needs the build packages,
 /// Rust, and the go and node of the mise tools.
 const REQUIRES: &[(&str, &[&str])] = &[
     ("alacritty", &["fonts", "pkg/cascadia-mono"]),
     (
-        "usecode",
+        "uzcode",
         &[
             "rust/rustup",
             "rust/musl",
@@ -93,7 +93,7 @@ pub fn plan(v: &Vars) -> Plan {
 
     local_bin::tasks(&mut plan, v);
     pkg::tasks(&mut plan, v);
-    usecode::tasks(&mut plan, v);
+    uzcode::tasks(&mut plan, v);
     apt::tasks(&mut plan, v);
     extrepo::tasks(&mut plan, v);
     dotfiles::tasks(&mut plan, v);

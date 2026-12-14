@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `usecoded`: the usecode daemon, the one binary on every host. See
+//! `uzcoded`: the uzcode daemon, the one binary on every host. See
 //! [`uz_daemon::daemon`] for what `run` does.
 
 use std::process::ExitCode;
@@ -9,10 +9,10 @@ use std::process::ExitCode;
 use uz_daemon::daemon::control;
 use uz_daemon::{bail, daemon, error::Result, setup};
 
-const USAGE: &str = "usage: usecoded COMMAND
+const USAGE: &str = "usage: uzcoded COMMAND
 
-  run           run the daemon (what usecode.service starts)
-  setup         install this binary and usecode.service on this host
+  run           run the daemon (what uzcode.service starts)
+  setup         install this binary and uzcode.service on this host
   join BUNDLE   take what the control node delivered and reload
   reload        have the running daemon converge every module now,
                 and print how each one did
@@ -21,14 +21,14 @@ const USAGE: &str = "usage: usecoded COMMAND
 setup and join are run for you by `uz daemon install` and
 `uz net mesh apply`; they need root. reload talks to the daemon's
 control socket, which is root's too, so over ssh it's
-`ssh root@HOST usecoded reload`.";
+`ssh root@HOST uzcoded reload`.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("usecoded: error: {e}");
+            eprintln!("uzcoded: error: {e}");
             ExitCode::FAILURE
         }
     }
@@ -50,12 +50,12 @@ fn run(args: &[String]) -> Result<()> {
             let answer = control::request(control::SOCKET_PATH, "reload")?;
             print!("{answer}");
             if control::failed(&answer) {
-                bail!("reload did not go cleanly (journalctl -u usecode has the details)");
+                bail!("reload did not go cleanly (journalctl -u uzcode has the details)");
             }
             Ok(())
         }
         ["version" | "-v" | "--version"] => {
-            println!("usecoded {}", env!("USECODE_VERSION"));
+            println!("uzcoded {}", env!("UZCODE_VERSION"));
             Ok(())
         }
         ["help" | "-h" | "--help"] | [] => {

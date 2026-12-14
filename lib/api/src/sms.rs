@@ -13,7 +13,7 @@ use crate::config::Settings;
 
 pub async fn send(settings: &Settings, phone: &str, code: &str) -> Result<()> {
     let (Some(api_url), Some(api_key)) = (&settings.sms_api_url, &settings.sms_api_key) else {
-        tracing::info!("SMS to {phone}: your usecode agent login code is {code}");
+        tracing::info!("SMS to {phone}: your uzcode agent login code is {code}");
         return Ok(());
     };
     reqwest::Client::builder()
@@ -24,7 +24,7 @@ pub async fn send(settings: &Settings, phone: &str, code: &str) -> Result<()> {
         .json(&json!({
             "to": phone,
             "sender": settings.sms_sender_name,
-            "message": format!("Your usecode agent login code is {code}"),
+            "message": format!("Your uzcode agent login code is {code}"),
         }))
         .send()
         .await

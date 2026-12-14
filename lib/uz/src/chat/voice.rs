@@ -20,7 +20,7 @@
 //! (auto-detection is poor on a two-second recording); and the repository
 //! names under `~/src`, the commands on PATH and `terms:` are sent along as
 //! words to expect (`terms: false` turns that off), under every engine's own name for them,
-//! so `kubectl` and `usecode` come out right. The reply is asked for word by
+//! so `kubectl` and `uzcode` come out right. The reply is asked for word by
 //! word, and one of silence or of a word too short to be one is dropped.
 
 use super::{client, env};
@@ -187,7 +187,7 @@ impl Recording {
 /// Records the default source until `stopped` is sent or dropped; the server converts it to
 /// 16 kHz mono, which is plenty for speech.
 async fn record(stopped: tokio::sync::oneshot::Receiver<()>) -> Result<Vec<u8>> {
-    let pulse = pulseaudio::Client::from_env(c"usecode")
+    let pulse = pulseaudio::Client::from_env(c"uzcode")
         .context("no PulseAudio or PipeWire server to record from")?;
     let pcm = Arc::new(Mutex::new(Vec::new()));
     let sink = {
@@ -315,7 +315,7 @@ async fn ask(body: &Value, key: &str) -> Result<Value> {
     let response = client()
         .post(API)
         .bearer_auth(key)
-        .header("X-Title", "usecode")
+        .header("X-Title", "uzcode")
         .json(body)
         .timeout(TIMEOUT)
         .send()

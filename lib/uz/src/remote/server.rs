@@ -5,7 +5,7 @@
 //!
 //! It listens on the usual port, or the first free one after it, and keeps
 //! its identity, its pairing token and the TUIs it knows in
-//! `~/.local/state/usecode/remote/<port>`: each port is a remote of its own,
+//! `~/.local/state/uzcode/remote/<port>`: each port is a remote of its own,
 //! so several can run on one machine. It prints the pairing URL, and listens.
 //! Every session is a uz of its own, started in the remote's working
 //! directory (or the one `open` names) with the flags `uz --remote` was
@@ -110,7 +110,7 @@ struct Hub {
     /// The remote's name for the TUIs: the host, with the port when it isn't
     /// the usual one.
     host: String,
-    /// Its state, `~/.local/state/usecode/remote/<port>`: read again each
+    /// Its state, `~/.local/state/uzcode/remote/<port>`: read again each
     /// time, so `--new-url` and a pairing count at once.
     dir: PathBuf,
     sessions: Mutex<BTreeMap<u64, Session>>,

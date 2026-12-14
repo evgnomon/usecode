@@ -29,7 +29,7 @@ use crate::error::{Context, Result};
 
 /// The module's sshd drop-in. `10-` sorts before what images ship (e.g.
 /// `50-cloud-init.conf`), so its values win.
-pub const DROP_IN: &str = "/etc/ssh/sshd_config.d/10-usecode.conf";
+pub const DROP_IN: &str = "/etc/ssh/sshd_config.d/10-uzcode.conf";
 
 /// Where the settings live on a host.
 pub const SETTINGS_PATH: &str = "/etc/uz/ssh.toml";
@@ -38,7 +38,7 @@ const SSHD: &str = "/usr/sbin/sshd";
 
 /// The drop-in's contents.
 pub const KEYS_ONLY: &str = "\
-# Written by the usecode daemon: SSH logins with keys only. Bots guess
+# Written by the uzcode daemon: SSH logins with keys only. Bots guess
 # passwords on every public SSH port. Set password_login = true in
 # /etc/uz/ssh.toml to leave passwords to sshd's own config.
 PasswordAuthentication no

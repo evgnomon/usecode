@@ -29,10 +29,10 @@ cargo build -p uz-daemon --release     # the binary lands in ../../target/releas
 That is all the control node needs - no Ansible run required to install
 anything.
 
-## The usecode daemon
+## The uzcode daemon
 
-Every host runs one service, `usecode.service`, which runs one binary:
-`usecoded run`. What it does is the sum of its modules, and the mesh is
+Every host runs one service, `uzcode.service`, which runs one binary:
+`uzcoded run`. What it does is the sum of its modules, and the mesh is
 the first of them - more (think cluster setup, log collection) slot in
 next to it as the daemon grows, without a new service or a new binary.
 
@@ -41,24 +41,24 @@ mesh module waits for a config and a key in `/etc/uz`; once they show
 up it installs WireGuard (and iptables, if you forward ports), and brings
 the tunnel up. If something isn't there yet it leaves a note in the
 journal and tries again a minute later - it never takes the service
-down. It converges again straight away on `systemctl reload usecode`,
+down. It converges again straight away on `systemctl reload uzcode`,
 and whenever its config changes.
 
 The daemon also listens on a small control socket,
-`/run/usecode/usecoded.sock`, so your own tools can nudge it too - even
+`/run/uzcode/uzcoded.sock`, so your own tools can nudge it too - even
 from another machine over ssh:
 
 ```sh
 uz daemon reload edge          # from your machine: a host in the inventory, or any ssh alias
-ssh root@edge usecoded reload  # the same thing by hand
+ssh root@edge uzcoded reload  # the same thing by hand
 # mesh: ok
 ```
 
 It answers once every module has had its turn, one line each, and exits
 non-zero if any of them hit an error - handy in scripts. The socket is
 root-only, same as `systemctl reload`. If you'd rather not go through
-`usecoded`, it's one line in and the answer back:
-`echo reload | socat - UNIX-CONNECT:/run/usecode/usecoded.sock`.
+`uzcoded`, it's one line in and the answer back:
+`echo reload | socat - UNIX-CONNECT:/run/uzcode/uzcoded.sock`.
 
 ### The firewall
 
@@ -81,8 +81,8 @@ uz net firewall allow edge tcp:443:2001:db8::/32   # IPv6 source
 uz net firewall ssh-port edge 2657          # sshd isn't on 22
 ```
 
-Each of those keeps the settings in your inventory first (`usecode_firewall`
-in `~/.config/usecode/inventory/host_vars/edge.yml`), then writes
+Each of those keeps the settings in your inventory first (`uzcode_firewall`
+in `~/.config/uzcode/inventory/host_vars/edge.yml`), then writes
 `/etc/uz/firewall.toml` on the host and reloads the daemon there, which
 reapplies the chain. So your allow-lists, DDNS names included, live in
 your config next to everything else, and a rebuilt host gets them back with
@@ -187,7 +187,7 @@ Got a handful of hosts and want to see them all in one place? Have them
 call home to uzcode.ai:
 
 ```sh
-export UZ_USECODE_API_KEY=...        # from https://uzcode.ai; or usecode_api_key under uz: in config.yaml
+export UZ_UZCODE_API_KEY=...        # from https://uzcode.ai; or uzcode_api_key under uz: in config.yaml
 uz daemon register edge cave         # or --all for every host in the inventory
 ```
 
@@ -199,11 +199,11 @@ you can tell at a glance which box went quiet.
 Your API key stays on your machine. `register` asks uzcode.ai for a
 one-time token for each host and hands it over in `/etc/uz/callhome.toml`.
 The daemon registers with it, keeps the secret it gets back in
-`/var/lib/usecode/callhome.toml`, and throws the token away. A host only
+`/var/lib/uzcode/callhome.toml`, and throws the token away. A host only
 sends what's listed above, plus a hash of its machine id so a reinstall
 keeps its place. Nothing from the mesh, the firewall or the cluster is
-sent. Running your own usecode API? Point at it with `--usecode-api URL`
-(or `UZ_USECODE_API`).
+sent. Running your own uzcode API? Point at it with `--uzcode-api URL`
+(or `UZ_UZCODE_API`).
 
 It's off until you run `register`. To stop a host calling, remove it in
 the console. The daemon notices on its next check-in and stops for good,
@@ -219,17 +219,17 @@ uz daemon install edge root@203.0.113.10
 ```
 
 Run it from anywhere. It checks that the host is reachable and runs
-systemd, adds it to the inventory, downloads the static `usecoded` for
+systemd, adds it to the inventory, downloads the static `uzcoded` for
 the host's architecture from the GitHub release your uz came from
 (checked against the release's `SHA256SUMS`), copies it over and runs
-`usecoded setup` there, which installs the binary and the unit. No
+`uzcoded setup` there, which installs the binary and the unit. No
 vault, no keys, no addresses. Run it again for the same name and it just
 reinstalls - the service is restarted only when something changed.
 `uz daemon install --all` does that for every host, which is how a new
 version of the daemon rolls out.
 
 Working on the daemon itself? Run it from inside a checkout of this repo
-and it builds `usecoded` from your checkout instead. That needs the
+and it builds `uzcoded` from your checkout instead. That needs the
 host's musl target. rustup adds both
 `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` on its own
 (see `rust-toolchain.toml`), and an arm host's build links with the
@@ -259,16 +259,16 @@ The rest of this page is what that does under the hood.
 
 ## Managed: one topology, addresses handed out from it
 
-The mesh lives in `~/.config/usecode/inventory` (under `$XDG_CONFIG_HOME`
+The mesh lives in `~/.config/uzcode/inventory` (under `$XDG_CONFIG_HOME`
 if you set it) - your own multi-file Ansible inventory, kept out of the checkout,
 that is the single place recording which hosts exist and what address
 each one holds:
 
 ```text
-~/.config/usecode/inventory/hosts.yml                       who is in the mesh
-~/.config/usecode/inventory/group_vars/usecode/main.yml     the inputs you set: network, port, MTU
-~/.config/usecode/inventory/group_vars/usecode/secrets.yml  every host's private key (ansible-vault)
-~/.config/usecode/inventory/host_vars/<host>.yml            one host's address, public key, endpoint, services
+~/.config/uzcode/inventory/hosts.yml                       who is in the mesh
+~/.config/uzcode/inventory/group_vars/uzcode/main.yml     the inputs you set: network, port, MTU
+~/.config/uzcode/inventory/group_vars/uzcode/secrets.yml  every host's private key (ansible-vault)
+~/.config/uzcode/inventory/host_vars/<host>.yml            one host's address, public key, endpoint, services
 ```
 
 You don't have to create it: the first `uz daemon install` or
@@ -288,9 +288,9 @@ uz net mesh add laptop -ansible-host 198.51.100.4
 ```
 
 Each `add` reads the whole topology, takes the lowest free address in
-`usecode_network`, mints that host's WireGuard keypair, and records it:
+`uzcode_network`, mints that host's WireGuard keypair, and records it:
 the address and public key into `host_vars/<host>.yml`, the host into the
-`usecode` group, and the private key into the vaulted `secrets.yml` under
+`uzcode` group, and the private key into the vaulted `secrets.yml` under
 the host's name. Nothing is touched on the host itself yet, and the same
 address is never handed out twice - it can't be, since there is only one
 place that hands them out.
@@ -300,7 +300,7 @@ name the mesh member, not its address:
 
 ```yaml
 # host_vars/edge.yml - public port 80 goes to laptop's 8080
-usecode_services:
+uzcode_services:
   - name: web
     protocol: tcp
     remote_bind: "0.0.0.0:80"
@@ -308,7 +308,7 @@ usecode_services:
     local_port: 8080
 
 # host_vars/laptop.yml - "I run web on 8080"
-usecode_services:
+uzcode_services:
   - name: web
     protocol: tcp
     local_port: 8080
@@ -322,7 +322,7 @@ uz net mesh apply
 
 That works out each member's `config.toml` from the whole topology on
 your machine, takes its private key out of the vault, and drops both on
-the host with `usecoded join`, which reloads the daemon - and the
+the host with `uzcoded join`, which reloads the daemon - and the
 daemon's mesh module sets the mesh up from there. A host that's down doesn't stop the
 rest; run `apply` again for it later. Peers are never written
 down: each host gets a `[[peer]]` for every other member automatically,
@@ -439,8 +439,8 @@ uz net mesh apply [NAME...]         hand every member (or those named) its key a
 ```
 
 `-address` pins a host to a specific address instead of the next free one,
-and is refused if it is taken or outside `usecode_network`. `-endpoint`
-without a port gets `usecode_listen_port`.
+and is refused if it is taken or outside `uzcode_network`. `-endpoint`
+without a port gets `uzcode_listen_port`.
 
 Setup (on the host, mutate its config):
 
@@ -479,11 +479,11 @@ segment (`8080`) means "this is what I run"; four segments
 ## Useful systemd commands
 
 ```text
-sudo systemctl start usecode
-sudo systemctl stop usecode
-sudo systemctl reload usecode     # every module converges again now
-sudo usecoded reload              # the same, and prints how each module did
-sudo journalctl -u usecode        # what each module did, or is waiting for
+sudo systemctl start uzcode
+sudo systemctl stop uzcode
+sudo systemctl reload uzcode     # every module converges again now
+sudo uzcoded reload              # the same, and prints how each module did
+sudo journalctl -u uzcode        # what each module did, or is waiting for
 ```
 
 The configuration is root-only at `/etc/uz/config.toml`. `uz-net-mesh` refuses
@@ -514,18 +514,18 @@ kept as annotated references instead.
 - `cargo test` covers the parts that decide things: address allocation, config validation,
   rule building, forward-spec parsing and the `hosts.yml` edit.
 - `src/inventory/render.rs` derives one host's `config.toml` from the topology.
-- `src/bin/usecoded.rs` is the daemon binary: `run`, `setup`, `join`, `reload`.
+- `src/bin/uzcoded.rs` is the daemon binary: `run`, `setup`, `join`, `reload`.
 - `src/daemon/` is the daemon: the loop and the `Module` trait in `mod.rs`, what every module can use
-  (packages, root-owned files) in `host.rs`, the control socket (`usecoded reload`) in `control.rs`,
+  (packages, root-owned files) in `host.rs`, the control socket (`uzcoded reload`) in `control.rs`,
   and one file per module - `mesh.rs` today. A new feature is
   a new module there, listed in `modules()`.
 - `src/app.rs` brings the tunnel and forwards up and down; the mesh module and `uz net mesh up` both use it.
-- `src/install.rs` is `uz daemon install`: build `usecoded`, copy it, run `usecoded setup`, per host.
-- `src/reload.rs` is `uz daemon reload`: run `usecoded reload` on each host over ssh.
+- `src/install.rs` is `uz daemon install`: build `uzcoded`, copy it, run `uzcoded setup`, per host.
+- `src/reload.rs` is `uz daemon reload`: run `uzcoded reload` on each host over ssh.
 - `src/bin/uz-daemon-ctl.rs` is the control node's `uz daemon` binary: `install`, `reload`.
-- `src/setup.rs` is `usecoded setup` (install the binary and unit) and `usecoded join` (hand each bundle
+- `src/setup.rs` is `uzcoded setup` (install the binary and unit) and `uzcoded join` (hand each bundle
   section to its module, then reload).
 - `src/bundle.rs` is what the control node delivers to a host, one section per module.
 - `src/apply.rs` is `uz net mesh apply`: a bundle to every member, then `join` there.
-- `init/systemd/usecode.service` is the unit `setup` installs (it is compiled into the binary).
-- `~/.config/usecode/inventory` is the topology itself; `uz net mesh apply` hands it to every member.
+- `init/systemd/uzcode.service` is the unit `setup` installs (it is compiled into the binary).
+- `~/.config/uzcode/inventory` is the topology itself; `uz net mesh apply` hands it to every member.

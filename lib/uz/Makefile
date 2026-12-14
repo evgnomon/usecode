@@ -81,7 +81,7 @@ publish: dist
 
 # The image of `uz ci`'s controller, with the static uz-ci in it, and its
 # push to the cluster's registry (REGISTRY, else registry_host).
-CI_IMAGE ?= localhost/usecode-ci
+CI_IMAGE ?= localhost/uzcode-ci
 TAG ?= $(shell git rev-parse --short HEAD)
 REGISTRY ?=
 

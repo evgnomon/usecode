@@ -202,7 +202,7 @@ pub struct ServerRow {
     pub updated_at: DateTime<Utc>,
 }
 
-/// A host running usecoded that called home.
+/// A host running uzcoded that called home.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct HostRow {
     pub id: Uuid,
@@ -1234,7 +1234,7 @@ impl Store {
     }
 
     // -- Hosts (partitioned, routed by the token's shard prefix) -----------
-    // usecoded on a host calls home: it registers once with an enrollment
+    // uzcoded on a host calls home: it registers once with an enrollment
     // token, then sends heartbeats with a secret of its own. Both arrive
     // with nothing else, so both are minted with the owner's shard in
     // front (see `mint_session_token`) and the rows live with the owner.

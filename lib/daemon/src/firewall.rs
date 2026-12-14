@@ -97,7 +97,7 @@ pub struct Settings {
     pub wg_from: Option<Vec<String>>,
     /// The bastions that pass SSH on to this host, by the address their
     /// traffic leaves with. Not set by hand: `uz net mesh apply` works it
-    /// out from the bastions' `usecode_gateway` in the inventory. While
+    /// out from the bastions' `uzcode_gateway` in the inventory. While
     /// there are any, SSH is only let in from them - the way in is the
     /// tunnel - and [`Settings::ssh_from`] is not used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -164,7 +164,7 @@ impl Settings {
         self.validate()?;
         let body = toml::to_string(self).ctx("encode firewall settings")?;
         Ok(format!(
-            "# Written by `uz net firewall`; the usecode daemon reads it.\n\
+            "# Written by `uz net firewall`; the uzcode daemon reads it.\n\
              #\n\
              # Default-deny inbound, IPv4 and IPv6: only what is listed here\n\
              # (plus SSH, loopback, established traffic and the WireGuard mesh)\n\

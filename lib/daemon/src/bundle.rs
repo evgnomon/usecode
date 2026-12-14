@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! What the control node delivers to a host that the host can't work
-//! out itself, one optional section per daemon module. `usecoded join`
+//! out itself, one optional section per daemon module. `uzcoded join`
 //! hands each section to its module ([`crate::setup::join`]), and the
 //! daemon takes it from there.
 //!
@@ -103,7 +103,7 @@ impl Bundle {
         toml::from_str(&body).with_ctx(|| format!("parse {path}"))
     }
 
-    /// Hand the bundle to `usecoded join` on `target`. It may hold a
+    /// Hand the bundle to `uzcoded join` on `target`. It may hold a
     /// secret, so it only ever sits in 0700 directories, here and there,
     /// and both go away afterwards.
     pub fn deliver(&self, target: &Target) -> Result<()> {

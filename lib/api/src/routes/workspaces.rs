@@ -4,7 +4,7 @@
 //! /workspaces: the workspaces (`uz ws`) of your clusters, and a shell in
 //! one from the browser.
 //!
-//! The usecode daemon on a Kubernetes controller reports its cluster's
+//! The uzcode daemon on a Kubernetes controller reports its cluster's
 //! workspaces, and keeps a WebSocket open here (`GET /hosts/connect`) that
 //! the shells ride; see [`crate::relay`] for what goes over it.
 //!
@@ -191,7 +191,7 @@ async fn ticket(
             StatusCode::CONFLICT,
             format!(
                 "{} isn't connected for shells just now. It connects by itself while \
-                 its usecode daemon runs and is new enough to; `uz daemon install {}` \
+                 its uzcode daemon runs and is new enough to; `uz daemon install {}` \
                  brings it up to date.",
                 host.name, host.name
             ),
@@ -239,7 +239,7 @@ async fn shell(
     let gone = || {
         AppError::bad_gateway(
             "The host isn't connected just now; it connects again by itself within a minute \
-             while its usecode daemon runs.",
+             while its uzcode daemon runs.",
         )
         .into_response()
     };

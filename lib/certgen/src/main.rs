@@ -18,7 +18,7 @@ use crate::store::Store;
 ///
 /// All certificates are stored in ~/.x509/
 #[derive(Parser)]
-#[command(name = "uz-secret-cert-gen", version = env!("USECODE_VERSION"), verbatim_doc_comment)]
+#[command(name = "uz-secret-cert-gen", version = env!("UZCODE_VERSION"), verbatim_doc_comment)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

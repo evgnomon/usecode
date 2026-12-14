@@ -57,7 +57,7 @@ pub const API_PORT: u16 = 6443;
 /// takes the internet ([`API_OPEN`]) or only the nodes and the bastion
 /// ([`API_LOCKED`]). `uz kube sync -C` reads it, since from a mesh member
 /// 6443 goes through the bastion and a probe proves nothing.
-pub const API_FROM_ANNOTATION: &str = "usecode.dev/api-from";
+pub const API_FROM_ANNOTATION: &str = "uzcode.ai/api-from";
 pub const API_OPEN: &str = "open";
 pub const API_LOCKED: &str = "locked";
 
@@ -76,7 +76,7 @@ pub fn api_state(settings: &Settings, firewall_on: bool) -> &'static str {
 /// `uz net firewall ssh-from` gave it ([`API_LOCKED`]). `uz kube sync -C`
 /// reads it, since from a mesh member SSH goes through the bastion and a
 /// probe proves nothing.
-pub const SSH_FROM_ANNOTATION: &str = "usecode.dev/ssh-from";
+pub const SSH_FROM_ANNOTATION: &str = "uzcode.ai/ssh-from";
 
 /// What [`SSH_FROM_ANNOTATION`] says of a host with these firewall
 /// settings (`None` when they can't be read): SSH is locked only while the
@@ -215,7 +215,7 @@ pub const ENABLE_LB_LABEL: &str = "svccontroller.k3s.cattle.io/enablelb";
 
 /// The taint key of a zone's nodes, and the namespace label that lets a
 /// namespace's pods tolerate it ([`zones_policy`]).
-pub const ZONE_TAINT_KEY: &str = "usecode.dev/zone";
+pub const ZONE_TAINT_KEY: &str = "uzcode.ai/zone";
 
 /// What a hardened controller is tainted with, so only the cluster's own
 /// pods (which tolerate it) run next to etcd.
@@ -224,7 +224,7 @@ pub const CONTROLLER_TAINT: &str = "CriticalAddonsOnly=true:NoExecute";
 /// The kernel settings a kubelet with `protect-kernel-defaults` insists
 /// on, and where the daemon puts them.
 pub const SYSCTL_PATH: &str = "/etc/sysctl.d/90-kubelet.conf";
-pub const SYSCTLS: &str = "# Written by the usecode daemon: what a hardened kubelet wants.\n\
+pub const SYSCTLS: &str = "# Written by the uzcode daemon: what a hardened kubelet wants.\n\
 vm.panic_on_oom=0\n\
 vm.overcommit_memory=1\n\
 kernel.panic=10\n\
@@ -241,12 +241,12 @@ pub const SERVER_DIR: &str = "/var/lib/rancher/k3s/server";
 pub const MANIFESTS_DIR: &str = "/var/lib/rancher/k3s/server/manifests";
 /// The manifest with the zone policy and the network policies.
 pub const HARDENING_MANIFEST_PATH: &str =
-    "/var/lib/rancher/k3s/server/manifests/usecode-hardening.yaml";
+    "/var/lib/rancher/k3s/server/manifests/uzcode-hardening.yaml";
 
 /// Restricted Pod Security everywhere but kube-system, where the
 /// cluster's own pods run. A namespace that needs more says so with the
 /// `pod-security.kubernetes.io/enforce` label.
-pub const PSA: &str = "# Written by the usecode daemon (uz kube --hardened).
+pub const PSA: &str = "# Written by the uzcode daemon (uz kube --hardened).
 apiVersion: apiserver.config.k8s.io/v1
 kind: AdmissionConfiguration
 plugins:
@@ -269,7 +269,7 @@ plugins:
 
 /// Who did what to the cluster, without request bodies (so no Secret
 /// ever lands in the log).
-pub const AUDIT_POLICY: &str = "# Written by the usecode daemon (uz kube --hardened).
+pub const AUDIT_POLICY: &str = "# Written by the uzcode daemon (uz kube --hardened).
 apiVersion: audit.k8s.io/v1
 kind: Policy
 omitStages: [RequestReceived]
@@ -281,7 +281,7 @@ rules:
 
 /// The name of the admission policy (and its binding) that guards the
 /// zones ([`zones_policy`]).
-pub const ZONES_POLICY: &str = "usecode-zones";
+pub const ZONES_POLICY: &str = "uzcode-zones";
 
 /// Which tolerations a pod may have, as a CEL expression over one
 /// toleration `t` of a pod in namespace `namespaceObject`: one that can't
@@ -290,12 +290,12 @@ pub const ZONES_POLICY: &str = "usecode-zones";
 /// taint, nor every zone.
 pub const ZONE_TOLERATION_CEL: &str =
     "has(t.effect) && t.effect != '' && t.effect != 'NoExecute' ||
-has(t.key) && t.key != '' && t.key != 'usecode.dev/zone' ||
-has(t.key) && t.key == 'usecode.dev/zone' &&
+has(t.key) && t.key != '' && t.key != 'uzcode.ai/zone' ||
+has(t.key) && t.key == 'uzcode.ai/zone' &&
   (!has(t.operator) || t.operator == '' || t.operator == 'Equal') && has(t.value) &&
   has(namespaceObject.metadata.labels) &&
-  'usecode.dev/zone' in namespaceObject.metadata.labels &&
-  namespaceObject.metadata.labels['usecode.dev/zone'] == t.value";
+  'uzcode.ai/zone' in namespaceObject.metadata.labels &&
+  namespaceObject.metadata.labels['uzcode.ai/zone'] == t.value";
 
 /// The admission policy that keeps every zone ([`TAINTED_ZONES`]) to its
 /// own pods: a pod tolerates a zone's taint only in a namespace labelled
@@ -352,7 +352,7 @@ spec:
 /// (k3s enforces them but ships none).
 pub fn hardening_manifest() -> String {
     format!(
-        "# Written by the usecode daemon (uz kube --hardened); k3s applies it.
+        "# Written by the uzcode daemon (uz kube --hardened); k3s applies it.
 {}---
 {NETWORK_POLICIES}",
         zones_policy()
@@ -466,7 +466,7 @@ impl Settings {
         self.validate()?;
         let body = toml::to_string(self).ctx("encode kube settings")?;
         Ok(format!(
-            "# Written by `uz kube`; the usecode daemon reads it and runs k3s.\n\
+            "# Written by `uz kube`; the uzcode daemon reads it and runs k3s.\n\
              # Edit with `uz kube`, not by hand.\n\n{body}"
         ))
     }
@@ -619,7 +619,7 @@ pub fn k3s_config(settings: &Settings, cfg: &Config) -> Result<String> {
 
     let body = serde_yaml::to_string(&map).ctx("encode k3s config")?;
     Ok(format!(
-        "# Written by the usecode daemon from {SETTINGS_PATH}; change it with\n\
+        "# Written by the uzcode daemon from {SETTINGS_PATH}; change it with\n\
          # `uz kube`, not by hand.\n{body}"
     ))
 }
@@ -1135,7 +1135,7 @@ mod tests {
         let yaml = k3s_config(&settings, &mesh()).unwrap();
         assert!(yaml.contains("protect-kernel-defaults: true"), "{yaml}");
         assert!(
-            yaml.contains("- usecode.dev/zone=ingress:NoExecute"),
+            yaml.contains("- uzcode.ai/zone=ingress:NoExecute"),
             "{yaml}"
         );
         assert!(!yaml.contains("secrets-encryption"), "{yaml}");
@@ -1157,7 +1157,7 @@ mod tests {
             settings.validate().unwrap();
             let yaml = k3s_config(&settings, &mesh()).unwrap();
             assert!(
-                yaml.contains(&format!("- usecode.dev/zone={zone}:NoExecute")),
+                yaml.contains(&format!("- uzcode.ai/zone={zone}:NoExecute")),
                 "{yaml}"
             );
         }

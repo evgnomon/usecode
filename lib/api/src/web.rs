@@ -26,7 +26,7 @@ use crate::models::normalize_phone;
 use crate::otp;
 use crate::store::WebSessionRecord;
 
-const AUTH_COOKIE_NAME: &str = "usecode_agent_web_session";
+const AUTH_COOKIE_NAME: &str = "uzcode_agent_web_session";
 const COOKIE_MAX_AGE_SECONDS: u32 = 60 * 60 * 24 * 30;
 
 macro_rules! template {
@@ -303,7 +303,7 @@ async fn logout_form(State(app): State<Arc<App>>, headers: HeaderMap) -> AppResu
     response.headers_mut().insert(
         header::SET_COOKIE,
         HeaderValue::from_static(
-            "usecode_agent_web_session=\"\"; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; SameSite=lax",
+            "uzcode_agent_web_session=\"\"; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; SameSite=lax",
         ),
     );
     Ok(response)
@@ -370,7 +370,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
-            HeaderValue::from_static("a=1; usecode_agent_web_session=abcd.efg; b=2"),
+            HeaderValue::from_static("a=1; uzcode_agent_web_session=abcd.efg; b=2"),
         );
         assert_eq!(session_cookie(&headers).as_deref(), Some("abcd.efg"));
     }

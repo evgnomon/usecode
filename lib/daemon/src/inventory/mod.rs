@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! Reads and extends the mesh topology, which lives in one place: a
-//! multi-file Ansible inventory under ~/.config/usecode/inventory. It is
+//! multi-file Ansible inventory under ~/.config/uzcode/inventory. It is
 //! your own configuration, not part of the checkout.
 //!
 //! The topology is the single source of truth for who is in the mesh and
@@ -15,10 +15,10 @@
 //! The layout is:
 //!
 //! ```text
-//! ~/.config/usecode/inventory/hosts.yml                       group membership
-//! ~/.config/usecode/inventory/group_vars/usecode/main.yml     mesh-wide inputs
-//! ~/.config/usecode/inventory/group_vars/usecode/secrets.yml  vaulted private keys
-//! ~/.config/usecode/inventory/host_vars/<host>.yml            one host's unique facts
+//! ~/.config/uzcode/inventory/hosts.yml                       group membership
+//! ~/.config/uzcode/inventory/group_vars/uzcode/main.yml     mesh-wide inputs
+//! ~/.config/uzcode/inventory/group_vars/uzcode/secrets.yml  vaulted private keys
+//! ~/.config/uzcode/inventory/host_vars/<host>.yml            one host's unique facts
 //! ```
 //!
 //! Only hosts.yml and host_vars/<host>.yml are written by uz net mesh, and
@@ -29,7 +29,7 @@
 //!
 //! A host is in the inventory before it is in the mesh: `uz daemon
 //! install` records it with no address or key, and the mesh only starts
-//! for it once `uz net mesh add` sets `usecode_mesh_enabled`.
+//! for it once `uz net mesh add` sets `uzcode_mesh_enabled`.
 
 mod render;
 mod vault;
@@ -49,37 +49,37 @@ use crate::keys;
 use crate::net::{Prefix, next_addr};
 
 /// The inventory group whose members uz net mesh manages.
-pub const GROUP: &str = "usecode";
+pub const GROUP: &str = "uzcode";
 
-/// Where the inventory lives, relative to the usecode config directory
-/// ($XDG_CONFIG_HOME/usecode, or ~/.config/usecode).
+/// Where the inventory lives, relative to the uzcode config directory
+/// ($XDG_CONFIG_HOME/uzcode, or ~/.config/uzcode).
 pub const DEFAULT_DIR: &str = "inventory";
 
-/// The mesh-wide inputs, read from group_vars/usecode/main.yml. These
+/// The mesh-wide inputs, read from group_vars/uzcode/main.yml. These
 /// are the knobs a human sets; every per-host value is derived from
 /// them.
 #[derive(Debug, Default, Deserialize)]
 pub struct Settings {
     /// The CIDR every host's tunnel address is drawn from.
-    #[serde(rename = "usecode_network", default)]
+    #[serde(rename = "uzcode_network", default)]
     pub network: String,
     /// The first host number in `network` that may be allocated, so that
     /// e.g. .1 can be kept for a router if wanted.
-    #[serde(rename = "usecode_address_start", default)]
+    #[serde(rename = "uzcode_address_start", default)]
     pub address_start: i64,
     /// The WireGuard port, used to build the endpoint of a host added
     /// with a public address but no explicit port.
-    #[serde(rename = "usecode_listen_port", default)]
+    #[serde(rename = "uzcode_listen_port", default)]
     pub listen_port: i64,
     /// The WireGuard interface on every member.
-    #[serde(rename = "usecode_interface", default)]
+    #[serde(rename = "uzcode_interface", default)]
     pub interface: String,
     /// How often a member pings a peer it dials, to keep a NAT mapping
     /// open.
-    #[serde(rename = "usecode_persistent_keepalive", default)]
+    #[serde(rename = "uzcode_persistent_keepalive", default)]
     pub persistent_keepalive: Option<i64>,
     /// The tunnel MTU; 0 leaves it to the kernel.
-    #[serde(rename = "usecode_mtu", default)]
+    #[serde(rename = "uzcode_mtu", default)]
     pub mtu: i64,
 }
 
@@ -104,7 +104,7 @@ pub struct Host {
     /// the daemon installed; `uz net mesh add` turns it on together with
     /// the address and key below.
     #[serde(
-        rename = "usecode_mesh_enabled",
+        rename = "uzcode_mesh_enabled",
         default,
         skip_serializing_if = "std::ops::Not::not"
     )]
@@ -113,7 +113,7 @@ pub struct Host {
     /// "10.10.0.3". The prefix comes from [`Settings::network`]. Empty
     /// until the host joins the mesh.
     #[serde(
-        rename = "usecode_address",
+        rename = "uzcode_address",
         default,
         skip_serializing_if = "String::is_empty"
     )]
@@ -121,7 +121,7 @@ pub struct Host {
     /// The WireGuard public key of the keypair minted for this host; its
     /// private half lives in the vault, never here.
     #[serde(
-        rename = "usecode_public_key",
+        rename = "uzcode_public_key",
         default,
         skip_serializing_if = "String::is_empty"
     )]
@@ -129,7 +129,7 @@ pub struct Host {
     /// host:port other members should dial to reach this host. Empty
     /// means this host only dials out (it is behind NAT).
     #[serde(
-        rename = "usecode_endpoint",
+        rename = "uzcode_endpoint",
         default,
         skip_serializing_if = "String::is_empty"
     )]
@@ -137,7 +137,7 @@ pub struct Host {
 
     /// This host's `[[service]]` declarations, filled in by hand (or
     /// with `uz net mesh forward` on the host itself).
-    #[serde(rename = "usecode_services", default)]
+    #[serde(rename = "uzcode_services", default)]
     pub services: Vec<serde_yaml::Value>,
 
     /// What this host passes on from the tunnel to the outside, as
@@ -146,7 +146,7 @@ pub struct Host {
     /// destination may also be `kube-nodes` or `kube-controllers`, every
     /// such host as `uz kube` keeps them ([`Host::kube`]).
     #[serde(
-        rename = "usecode_gateway",
+        rename = "uzcode_gateway",
         default,
         skip_serializing_if = "Vec::is_empty"
     )]
@@ -157,7 +157,7 @@ pub struct Host {
     /// bastion's `kube-nodes` / `kube-controllers` gateway follows the
     /// cluster without being edited by hand.
     #[serde(
-        rename = "usecode_kube",
+        rename = "uzcode_kube",
         default,
         skip_serializing_if = "String::is_empty"
     )]
@@ -169,7 +169,7 @@ pub struct Host {
     /// router's DDNS name live here, not only on the host. `ssh_via` is
     /// never stored: `uz net mesh apply` works it out on the host.
     #[serde(
-        rename = "usecode_firewall",
+        rename = "uzcode_firewall",
         default,
         skip_serializing_if = "Option::is_none"
     )]
@@ -187,10 +187,10 @@ pub const KUBE_WORKER: &str = "worker";
 /// The topology as read off disk.
 #[derive(Debug)]
 pub struct Inventory {
-    /// The inventory root, e.g. `~/.config/usecode/inventory`.
+    /// The inventory root, e.g. `~/.config/uzcode/inventory`.
     pub dir: PathBuf,
     /// The directory ansible commands should run from - lib/daemon of
-    /// the usecode checkout, which is where ansible.cfg lives. Empty
+    /// the uzcode checkout, which is where ansible.cfg lives. Empty
     /// outside a checkout.
     pub root: PathBuf,
 
@@ -209,14 +209,14 @@ pub struct NewHost {
     pub ansible_user: String,
 }
 
-/// The inventory directory: $XDG_CONFIG_HOME/usecode/inventory, or
-/// ~/.config/usecode/inventory.
+/// The inventory directory: $XDG_CONFIG_HOME/uzcode/inventory, or
+/// ~/.config/uzcode/inventory.
 pub fn find() -> Result<PathBuf> {
     let config = match std::env::var_os("XDG_CONFIG_HOME") {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
         _ => PathBuf::from(std::env::var("HOME").ctx("HOME is not set")?).join(".config"),
     };
-    Ok(config.join("usecode").join(DEFAULT_DIR))
+    Ok(config.join("uzcode").join(DEFAULT_DIR))
 }
 
 /// Start an empty inventory at `dir` - no hosts, the default mesh
@@ -239,7 +239,7 @@ pub fn init(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// lib/daemon of the usecode checkout, where ansible.cfg lives: looked
+/// lib/daemon of the uzcode checkout, where ansible.cfg lives: looked
 /// for from the current directory up. None outside a checkout, which is
 /// the usual case for uz installed from its package.
 pub fn checkout() -> Option<PathBuf> {
@@ -299,7 +299,7 @@ impl Inventory {
         inv.settings =
             serde_yaml::from_str(&body).with_ctx(|| format!("parse {}", path.display()))?;
         if inv.settings.network.is_empty() {
-            bail!("{}: usecode_network is required", path.display());
+            bail!("{}: uzcode_network is required", path.display());
         }
 
         for name in inv.host_names()? {
@@ -310,12 +310,12 @@ impl Inventory {
         Ok(inv)
     }
 
-    /// The members of the usecode group in hosts.yml.
+    /// The members of the uzcode group in hosts.yml.
     fn host_names(&self) -> Result<Vec<String>> {
         let path = self.hosts_path();
         let body = fs::read_to_string(&path).with_ctx(|| format!("read {}", path.display()))?;
 
-        // Only the usecode group's host keys are needed, so walk a loose
+        // Only the uzcode group's host keys are needed, so walk a loose
         // value rather than modelling Ansible's whole inventory schema.
         let doc: serde_yaml::Value =
             serde_yaml::from_str(&body).with_ctx(|| format!("parse {}", path.display()))?;
@@ -358,14 +358,14 @@ impl Inventory {
         host.name = name.to_string();
         if host.mesh_enabled && host.address.is_empty() {
             bail!(
-                "{}: usecode_mesh_enabled is set but usecode_address is not",
+                "{}: uzcode_mesh_enabled is set but uzcode_address is not",
                 path.display()
             );
         }
         if let Some(settings) = &host.firewall {
             settings
                 .validate()
-                .with_ctx(|| format!("{}: usecode_firewall", path.display()))?;
+                .with_ctx(|| format!("{}: uzcode_firewall", path.display()))?;
         }
         Ok(host)
     }
@@ -419,16 +419,16 @@ impl Inventory {
         }
         #[derive(Serialize)]
         struct Block<'a> {
-            usecode_firewall: &'a FirewallSettings,
+            uzcode_firewall: &'a FirewallSettings,
         }
         let block = serde_yaml::to_string(&Block {
-            usecode_firewall: &keep,
+            uzcode_firewall: &keep,
         })
         .with_ctx(|| format!("encode the firewall settings of {name}"))?;
         let text = fs::read_to_string(&path).with_ctx(|| format!("read {}", path.display()))?;
         fs::write(
             &path,
-            with_key(&text, "usecode_firewall", FIREWALL_NOTE, &block),
+            with_key(&text, "uzcode_firewall", FIREWALL_NOTE, &block),
         )
         .with_ctx(|| format!("write {}", path.display()))?;
         host.firewall = Some(keep);
@@ -442,7 +442,7 @@ impl Inventory {
 
     /// Record a host with the daemon only - no address, no key, the
     /// mesh off: write host_vars/<name>.yml with how to reach it and
-    /// append it to the usecode group in hosts.yml. This needs nothing
+    /// append it to the uzcode group in hosts.yml. This needs nothing
     /// from the vault. Returns the host as recorded.
     pub fn add_host(&mut self, req: NewHost) -> Result<Host> {
         self.check_new(&req.name)?;
@@ -573,7 +573,7 @@ impl Inventory {
         for h in self.hosts.iter().filter(|h| !h.address.is_empty()) {
             let addr: Ipv4Addr = h.address.parse().with_ctx(|| {
                 format!(
-                    "{}: usecode_address {:?} is not an IP address",
+                    "{}: uzcode_address {:?} is not an IP address",
                     h.name, h.address
                 )
             })?;
@@ -601,7 +601,7 @@ impl Inventory {
         }
 
         bail!(
-            "no free address left in usecode_network {} ({} hosts); widen the network in {}",
+            "no free address left in uzcode_network {} ({} hosts); widen the network in {}",
             self.settings.network,
             self.hosts.len(),
             self.settings_path().display()
@@ -620,7 +620,7 @@ impl Inventory {
         let prefix = self.network()?;
         if !prefix.contains(addr) {
             bail!(
-                "-address {addr} is outside usecode_network {}",
+                "-address {addr} is outside uzcode_network {}",
                 self.settings.network
             );
         }
@@ -635,7 +635,7 @@ impl Inventory {
     fn network(&self) -> Result<Prefix> {
         Prefix::parse(&self.settings.network).with_ctx(|| {
             format!(
-                "{}: usecode_network {:?} must be an IPv4 CIDR (e.g. 10.10.0.0/24)",
+                "{}: uzcode_network {:?} must be an IPv4 CIDR (e.g. 10.10.0.0/24)",
                 self.settings_path().display(),
                 self.settings.network
             )
@@ -655,7 +655,7 @@ impl Inventory {
         let header = if host.mesh_enabled {
             format!(
                 "---\n\
-                 # {name} - one member of the usecode mesh.\n\
+                 # {name} - one member of the uzcode mesh.\n\
                  #\n\
                  # Created by `uz net mesh add {name}`, and not touched by uz net mesh again:\n\
                  # edit it freely. {MESH_NOTE}",
@@ -664,7 +664,7 @@ impl Inventory {
         } else {
             format!(
                 "---\n\
-                 # {name} - a host running the usecode daemon, with the mesh off.\n\
+                 # {name} - a host running the uzcode daemon, with the mesh off.\n\
                  #\n\
                  # Created by `uz daemon install {name}`: edit it freely. `uz net mesh add\n\
                  # {name}` turns the mesh on for it by appending its address and key here.\n",
@@ -696,7 +696,7 @@ impl Inventory {
         // Only the mesh keys: services stay whatever the file already says.
         let body: String = body
             .lines()
-            .filter(|l| !l.starts_with("usecode_services:"))
+            .filter(|l| !l.starts_with("uzcode_services:"))
             .map(|l| format!("{l}\n"))
             .collect();
 
@@ -713,7 +713,7 @@ impl Inventory {
         Ok(())
     }
 
-    /// Append `name` to the usecode group in hosts.yml, editing the text
+    /// Append `name` to the uzcode group in hosts.yml, editing the text
     /// rather than re-encoding it, so the comments and layout of a
     /// hand-maintained inventory survive.
     fn add_to_group(&self, name: &str) -> Result<()> {
@@ -729,23 +729,23 @@ impl Inventory {
 }
 
 /// Where a mesh host's facts come from, for the comment above them.
-const MESH_NOTE: &str = "usecode_address was allocated from\n\
-# usecode_network in group_vars/usecode/main.yml, and the private key half\n\
-# of usecode_public_key is in group_vars/usecode/secrets.yml under this\n\
+const MESH_NOTE: &str = "uzcode_address was allocated from\n\
+# uzcode_network in group_vars/uzcode/main.yml, and the private key half\n\
+# of uzcode_public_key is in group_vars/uzcode/secrets.yml under this\n\
 # host's name.\n";
 
 /// The comment `uz kube` puts above [`Host::kube`].
 const KUBE_NOTE: &str = "# Its part in Kubernetes, kept by `uz kube`: a bastion's kube-nodes and\n\
 # kube-controllers gateway follow it.\n";
 
-/// A host_vars file's text with `usecode_kube` set to `role`, or taken
+/// A host_vars file's text with `uzcode_kube` set to `role`, or taken
 /// out when `role` is empty. Every other line stays as it was.
 fn with_kube(text: &str, role: &str) -> String {
     let block = match role {
         "" => String::new(),
-        role => format!("usecode_kube: {role}\n"),
+        role => format!("uzcode_kube: {role}\n"),
     };
-    with_key(text, "usecode_kube", KUBE_NOTE, &block)
+    with_key(text, "uzcode_kube", KUBE_NOTE, &block)
 }
 
 /// The comment `uz net firewall` puts above [`Host::firewall`].

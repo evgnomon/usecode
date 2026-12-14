@@ -1,11 +1,11 @@
 ---
 name: uz
-description: Using the `uz` command line tool of usecode to run machines and the things on them. Use for virtual machines (`uz vm`, local KVM/QEMU or on Hetzner or UpCloud with --provider), workspaces (`uz ws`), Forgejo Actions runners on the cluster (`uz ci`), port forwards (`uz forward`), the usecode daemon and k3s on hosts (`uz daemon`, `uz kube`), the WireGuard mesh, firewall and IPsec (`uz net`), DNS records (`uz dns`), S3 buckets (`uz fs`), mail (`uz mail`), secrets, certificates and profiles (`uz secret`, `uz secret cert`, `uz profile`), Debian packages, container images and databases (`uz deb`, `uz image`, `uz db`), configuring this machine (`uz sync`), scaffolding (`uz new`), dated scratch directories, worktrees and graduating them to projects (`uz try`), terminal windows (`uz terminal`) and the agent's settings (`uz agent`). Triggers include "make a VM", "spin up a server on Hetzner", "ssh into the vm", "snapshot it", "start my workspace", "run our CI on the cluster", "add a runner pool", "add a DNS record", "copy this to the bucket", "set up k3s on these hosts", "open port 443", "read my mail", "sync my machine", "publish the deb", "start a try", "make a worktree to try this", "graduate this try".
+description: Using the `uz` command line tool of uzcode to run machines and the things on them. Use for virtual machines (`uz vm`, local KVM/QEMU or on Hetzner or UpCloud with --provider), workspaces (`uz ws`), Forgejo Actions runners on the cluster (`uz ci`), port forwards (`uz forward`), the uzcode daemon and k3s on hosts (`uz daemon`, `uz kube`), the WireGuard mesh, firewall and IPsec (`uz net`), DNS records (`uz dns`), S3 buckets (`uz fs`), mail (`uz mail`), secrets, certificates and profiles (`uz secret`, `uz secret cert`, `uz profile`), Debian packages, container images and databases (`uz deb`, `uz image`, `uz db`), configuring this machine (`uz sync`), scaffolding (`uz new`), dated scratch directories, worktrees and graduating them to projects (`uz try`), terminal windows (`uz terminal`) and the agent's settings (`uz agent`). Triggers include "make a VM", "spin up a server on Hetzner", "ssh into the vm", "snapshot it", "start my workspace", "run our CI on the cluster", "add a runner pool", "add a DNS record", "copy this to the bucket", "set up k3s on these hosts", "open port 443", "read my mail", "sync my machine", "publish the deb", "start a try", "make a worktree to try this", "graduate this try".
 ---
 
 # uz
 
-`uz` is the one command of usecode: with no arguments it is the coding agent,
+`uz` is the one command of uzcode: with no arguments it is the coding agent,
 with a command it manages machines and what runs on them. This file is the
 map; the details of each command are in `references/` next to it. Read the
 one for the command at hand before running it.
@@ -35,7 +35,7 @@ The installed help is the source of truth when it and a reference disagree:
 ## Things that hold everywhere
 
 - Flags: the command line wins over `UZ_<FLAG>` in the environment, which
-  wins over `uz:` in `~/.config/usecode/config.yaml`.
+  wins over `uz:` in `~/.config/uzcode/config.yaml`.
 - Commands that talk to the cluster (`ws`, `ci`, `forward`, `kube`, `dns`, `fs`,
   `mail` server commands) take `--context NAME` or `UZ_KUBE_CONTEXT`;
   without it, the current kubeconfig context.

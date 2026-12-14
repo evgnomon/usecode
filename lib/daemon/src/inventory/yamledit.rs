@@ -198,7 +198,7 @@ fn value_of(line: &str) -> String {
 mod tests {
     use super::*;
 
-    const PATH: [&str; 4] = ["all", "children", "usecode", "hosts"];
+    const PATH: [&str; 4] = ["all", "children", "uzcode", "hosts"];
 
     fn insert(text: &str) -> String {
         insert_key(text, &PATH, "laptop").unwrap()
@@ -207,51 +207,51 @@ mod tests {
     #[test]
     fn appends_to_a_populated_group() {
         let got = insert(
-            "---\n# keep me\nall:\n  children:\n    usecode:\n      hosts:\n        edge: {}\n",
+            "---\n# keep me\nall:\n  children:\n    uzcode:\n      hosts:\n        edge: {}\n",
         );
         assert_eq!(
             got,
-            "---\n# keep me\nall:\n  children:\n    usecode:\n      hosts:\n        edge: {}\n        laptop: {}\n"
+            "---\n# keep me\nall:\n  children:\n    uzcode:\n      hosts:\n        edge: {}\n        laptop: {}\n"
         );
     }
 
     #[test]
     fn expands_an_empty_flow_mapping() {
-        let got = insert("all:\n  children:\n    usecode:\n      hosts: {}\n");
+        let got = insert("all:\n  children:\n    uzcode:\n      hosts: {}\n");
         assert_eq!(
             got,
-            "all:\n  children:\n    usecode:\n      hosts:\n        laptop: {}\n"
+            "all:\n  children:\n    uzcode:\n      hosts:\n        laptop: {}\n"
         );
     }
 
     #[test]
     fn fills_in_a_null_hosts_key() {
-        let got = insert("all:\n  children:\n    usecode:\n      hosts:\n");
+        let got = insert("all:\n  children:\n    uzcode:\n      hosts:\n");
         assert_eq!(
             got,
-            "all:\n  children:\n    usecode:\n      hosts:\n        laptop: {}\n"
+            "all:\n  children:\n    uzcode:\n      hosts:\n        laptop: {}\n"
         );
     }
 
     #[test]
     fn creates_the_levels_that_are_missing() {
-        let got = insert("all:\n  children:\n    usecode:\n");
+        let got = insert("all:\n  children:\n    uzcode:\n");
         assert_eq!(
             got,
-            "all:\n  children:\n    usecode:\n      hosts:\n        laptop: {}\n"
+            "all:\n  children:\n    uzcode:\n      hosts:\n        laptop: {}\n"
         );
 
         let got = insert("all:\n  hosts: {}\n");
         assert_eq!(
             got,
-            "all:\n  hosts: {}\n  children:\n    usecode:\n      hosts:\n        laptop: {}\n"
+            "all:\n  hosts: {}\n  children:\n    uzcode:\n      hosts:\n        laptop: {}\n"
         );
     }
 
     #[test]
     fn keeps_what_follows_the_group() {
         let got = insert(
-            "all:\n  children:\n    usecode:\n      hosts:\n        edge: {}\n\n    other:\n      hosts:\n        box: {}\n",
+            "all:\n  children:\n    uzcode:\n      hosts:\n        edge: {}\n\n    other:\n      hosts:\n        box: {}\n",
         );
         assert!(
             got.contains("        edge: {}\n        laptop: {}\n\n    other:"),

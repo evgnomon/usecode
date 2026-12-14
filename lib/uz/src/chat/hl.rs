@@ -345,7 +345,7 @@ fn env_var(word: &str) -> bool {
         && (dollar || name.contains('_'))
 }
 
-/// `lib/uz/src/chat.rs`, `~/.config/usecode`, `/etc/hosts`, `Cargo.toml`,
+/// `lib/uz/src/chat.rs`, `~/.config/uzcode`, `/etc/hosts`, `Cargo.toml`,
 /// a URL; not `and/or`.
 fn path(word: &str) -> bool {
     if word.starts_with("http://") || word.starts_with("https://") {
@@ -482,7 +482,7 @@ mod tests {
     fn paths() {
         for p in [
             "lib/uz/src/chat.rs",
-            "~/.config/usecode",
+            "~/.config/uzcode",
             "/etc/hosts",
             "lib/uz/",
             "src/",

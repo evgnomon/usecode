@@ -5,7 +5,7 @@
 //! control node. See [`uz_daemon::firewall`] for the policy itself.
 //!
 //! Every change is worked out against the settings kept in the inventory
-//! (`usecode_firewall` in the host's host_vars; the host's current
+//! (`uzcode_firewall` in the host's host_vars; the host's current
 //! /etc/uz/firewall.toml the first time), kept there, and delivered as a
 //! [`Bundle`] the daemon on the host joins (so it writes the file itself
 //! and reloads). It never touches a rule the daemon does not own.
@@ -30,7 +30,7 @@ const USAGE: &str = "usage: uz net firewall COMMAND HOST [ARGS...]
 
 Default-deny inbound firewall on a host, IPv4 and IPv6: everything but SSH
 is closed unless allowed. Changes are kept in the inventory first
-(usecode_firewall in host_vars/HOST.yml of ~/.config/usecode/inventory),
+(uzcode_firewall in host_vars/HOST.yml of ~/.config/uzcode/inventory),
 then written to /etc/uz/firewall.toml on the host and the daemon there
 reloads, so the host never holds the only copy. On a Kubernetes node it
 also closes the NodePorts (30000-32767) to all but the cluster; allow one
@@ -535,7 +535,7 @@ fn over_the_mesh(name: &str) -> Result<String> {
         .filter(|h| h.mesh_enabled && !h.address.is_empty())
         .ok_or_else(|| {
             err!(
-                "{name} isn't in the mesh (no usecode_mesh_enabled and usecode_address in \
+                "{name} isn't in the mesh (no uzcode_mesh_enabled and uzcode_address in \
                  the inventory), so SSH from the mesh only would let nobody in"
             )
         })?;
@@ -753,7 +753,7 @@ fn set_enabled(args: &[String], enabled: bool) -> Result<()> {
 }
 
 /// Change a host's settings: starting from the copy kept in the
-/// inventory (`usecode_firewall` in its host_vars), else from what the
+/// inventory (`uzcode_firewall` in its host_vars), else from what the
 /// host has now, keep the result there first and then have the daemon
 /// pick it up. The host never holds the only copy. The host is how `uz
 /// daemon reload` reaches one: through the inventory if it is there, as
@@ -911,7 +911,7 @@ fn read_settings(target: &Target) -> Result<Settings> {
     Settings::parse(&body)
 }
 
-/// Hand the settings to the host's daemon through `usecoded join`, the
+/// Hand the settings to the host's daemon through `uzcoded join`, the
 /// same path `uz net mesh apply` uses, so the daemon writes the file and
 /// reloads with an answer.
 fn deliver(target: &Target, name: &str, settings: &Settings) -> Result<()> {

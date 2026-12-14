@@ -5,9 +5,9 @@
 //! up in the console with their version, uptime and how each module is
 //! doing.
 //!
-//! For each host it asks the usecode API for a one-time enrollment token
+//! For each host it asks the uzcode API for a one-time enrollment token
 //! with your API key and delivers it as the bundle's `callhome` section
-//! (`usecoded join`). The daemon there registers with it and from then on
+//! (`uzcoded join`). The daemon there registers with it and from then on
 //! calls with a secret of its own (see [`crate::callhome`]); your API key
 //! stays on the control node. Registering a host again is fine: it keeps
 //! its place in the console and gets a new secret.
@@ -18,10 +18,10 @@ use crate::error::{Context, Result};
 use crate::inventory::{self, Inventory};
 use crate::remote::Target;
 
-const USAGE: &str = "usage: uz daemon register [--usecode-api-key KEY] [--usecode-api URL] NODE...
-       uz daemon register [--usecode-api-key KEY] [--usecode-api URL] --all
+const USAGE: &str = "usage: uz daemon register [--uzcode-api-key KEY] [--uzcode-api URL] NODE...
+       uz daemon register [--uzcode-api-key KEY] [--uzcode-api URL] --all
 
-Have the usecode daemon on each NODE call home to uzcode.ai: it
+Have the uzcode daemon on each NODE call home to uzcode.ai: it
 registers the host and says it's alive every few minutes, with the
 daemon's version, the uptime and how each module is doing, so you see all
 your hosts in one place. Remove a host in the console to stop it calling.
@@ -29,13 +29,13 @@ your hosts in one place. Remove a host in the console to stop it calling.
   NODE                    a host in the inventory, or any ssh destination
                           ([USER@]HOST or an alias from ~/.ssh/config)
   --all                   every host in the inventory
-  --usecode-api-key KEY   your uzcode.ai API key; also UZ_USECODE_API_KEY
-                          (or USECODE_MCP_API_KEY), or usecode_api_key under
+  --uzcode-api-key KEY   your uzcode.ai API key; also UZ_UZCODE_API_KEY
+                          (or UZCODE_MCP_API_KEY), or uzcode_api_key under
                           uz: in config.yaml. It stays here: each host gets
                           a one-time token instead
-  --usecode-api URL       the usecode API to call home to, for your own
+  --uzcode-api URL       the uzcode API to call home to, for your own
                           (default https://api.uzcode.ai); also
-                          UZ_USECODE_API, or usecode_api in config.yaml";
+                          UZ_UZCODE_API, or uzcode_api in config.yaml";
 
 pub const SUMMARY: &str = "have hosts call home to uzcode.ai";
 
@@ -66,28 +66,28 @@ pub fn run(args: &[String]) -> Result<()> {
                 return Ok(());
             }
             "--all" => all = true,
-            "--usecode-api-key" => api_key = Some(value(flag)?),
-            "--usecode-api" => endpoint = Some(value(flag)?),
+            "--uzcode-api-key" => api_key = Some(value(flag)?),
+            "--uzcode-api" => endpoint = Some(value(flag)?),
             f if f.starts_with('-') => bail!("unknown flag {f}\n\n{USAGE}"),
             name => names.push(name.to_string()),
         }
     }
 
     let api_key = api_key
-        .or_else(|| env("UZ_USECODE_API_KEY"))
-        .or_else(|| env("USECODE_MCP_API_KEY"))
+        .or_else(|| env("UZ_UZCODE_API_KEY"))
+        .or_else(|| env("UZCODE_MCP_API_KEY"))
         .ok_or_else(|| {
             err!(
                 "this needs your uzcode.ai API key: sign in at https://uzcode.ai, make one, \
-                 and give it with --usecode-api-key, UZ_USECODE_API_KEY or usecode_api_key \
+                 and give it with --uzcode-api-key, UZ_UZCODE_API_KEY or uzcode_api_key \
                  under uz: in config.yaml"
             )
         })?;
     let endpoint = endpoint
-        .or_else(|| env("UZ_USECODE_API"))
+        .or_else(|| env("UZ_UZCODE_API"))
         .unwrap_or_else(|| callhome::DEFAULT_ENDPOINT.to_string());
     if !endpoint.starts_with("https://") && !endpoint.starts_with("http://") {
-        bail!("--usecode-api {endpoint:?} must be an http(s):// URL");
+        bail!("--uzcode-api {endpoint:?} must be an http(s):// URL");
     }
 
     let inv = Inventory::load(&inventory::find()?).ok();

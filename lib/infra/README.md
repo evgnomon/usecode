@@ -5,7 +5,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 
 # infra
 
-What runs on top of a usecode k3s cluster (`uz kube`): cert-manager for
+What runs on top of a uzcode k3s cluster (`uz kube`): cert-manager for
 Let's Encrypt certificates, a small nginx site on your domain so you
 can see the whole path work end to end. Traffic comes in through the
 edge, Envoy Gateway (`uz kube sync -t envoy_gateway`): its controller sits
@@ -54,7 +54,7 @@ Running it again changes nothing. Added or replaced a node? Just
 `uz kube sync -t envoy_gateway` runs Envoy Gateway's controller on the
 controllers and one Envoy on each ingress node (each worker, on a cluster
 without zones). Every role gets its own Gateway for 443 on the one
-`usecode` GatewayClass, so they all share one fleet of Envoys and one
+`uzcode` GatewayClass, so they all share one fleet of Envoys and one
 load balancer, and the `edge` Gateway in `envoy-gateway-system` takes port
 80: the roles' HTTP-to-HTTPS redirects and cert-manager's HTTP-01 answers.
 
@@ -81,7 +81,7 @@ for Traefik next to their Gateways until it's gone, so moving over is:
 ## Settings for `uz kube sync`
 
 Everything below is switched on from your user config
-(`~/src/github.com/<you>/config/config.yaml`, also at `~/.config/usecode`),
+(`~/src/github.com/<you>/config/config.yaml`, also at `~/.config/uzcode`),
 so a plain `uz kube sync` keeps the whole cluster in shape. Settings
 for one cluster go under `kube.<context>`; settings at the top level count
 for every cluster:
@@ -120,12 +120,12 @@ uz kube sync -t registry
 the workers by itself. Want more room? `registry_size: 50Gi` grows the
 volume (it never shrinks).
 
-The first run makes one login, user `usecode` with a random password, and
+The first run makes one login, user `uzcode` with a random password, and
 keeps it in a secret. Log in from your machine:
 
 ```bash
 kubectl -n registry get secret registry-auth -o jsonpath='{.data.password}' \
-  | base64 -d | docker login registry.$INFRA_DOMAIN -u usecode --password-stdin
+  | base64 -d | docker login registry.$INFRA_DOMAIN -u uzcode --password-stdin
 docker tag myapp registry.$INFRA_DOMAIN/myapp:1
 docker push registry.$INFRA_DOMAIN/myapp:1
 ```
@@ -134,7 +134,7 @@ To pull from it inside the cluster, give the namespace a pull secret:
 
 ```bash
 kubectl -n myns create secret docker-registry registry \
-  --docker-server=registry.$INFRA_DOMAIN --docker-username=usecode \
+  --docker-server=registry.$INFRA_DOMAIN --docker-username=uzcode \
   --docker-password="$(kubectl -n registry get secret registry-auth -o jsonpath='{.data.password}' | base64 -d)"
 ```
 
@@ -355,7 +355,7 @@ It works for any namespace, your own apps too (`uz forward shop`), and picks
 the same local ports every time, so bookmarks keep working.
 
 With RustFS on the cluster, vmui's Dashboards tab shows dashboards you keep
-in code: drop `.json` files in `~/.config/usecode/kube/<context>/dashboards`
+in code: drop `.json` files in `~/.config/uzcode/kube/<context>/dashboards`
 (or wherever `obs_dashboards_dir` says) and run `uz kube sync -t obs`.
 A `cluster.json` with nodes, workloads and volumes comes built in. Each file
 is checked before it's uploaded, and shows up within a minute. The format is

@@ -30,7 +30,7 @@ preflight() {
 ensure_env() {
     [[ -f lib/api/.env ]] && return
     cp lib/api/.env.example lib/api/.env
-    echo "USECODE_AGENT_SECRET_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '/+=')" >> lib/api/.env
+    echo "UZCODE_AGENT_SECRET_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '/+=')" >> lib/api/.env
     echo "created lib/api/.env"
 }
 

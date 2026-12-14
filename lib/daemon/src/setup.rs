@@ -1,15 +1,15 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! Putting things on the host `usecoded` runs on. Neither command here
+//! Putting things on the host `uzcoded` runs on. Neither command here
 //! sets anything up - that is the daemon's job, done by its modules
 //! whenever it runs (see [`crate::daemon`]).
 //!
-//! - `usecoded setup` installs the daemon: this binary at [`BINARY_PATH`]
-//!   and usecode.service, enabled and started. It is what
+//! - `uzcoded setup` installs the daemon: this binary at [`BINARY_PATH`]
+//!   and uzcode.service, enabled and started. It is what
 //!   `uz daemon install` runs on the target after copying the binary
 //!   there, and it needs nothing else on the host.
-//! - `usecoded join BUNDLE` hands each section of a [`Bundle`] to the
+//! - `uzcoded join BUNDLE` hands each section of a [`Bundle`] to the
 //!   module it belongs to, which puts its files in place, and reloads
 //!   the daemon if anything changed - through its control socket, so it
 //!   can say how each module took it.
@@ -25,27 +25,31 @@ use crate::daemon::{control, host, legacy, mesh};
 use crate::error::{Context, Result};
 use crate::{callhome, firewall, kube};
 
-pub const BINARY_PATH: &str = "/usr/local/bin/usecoded";
+pub const BINARY_PATH: &str = "/usr/local/bin/uzcoded";
 const CONFIG_DIR: &str = "/etc/uz";
-const UNIT_PATH: &str = "/etc/systemd/system/usecode.service";
-const UNIT: &str = include_str!("../init/systemd/usecode.service");
+const UNIT_PATH: &str = "/etc/systemd/system/uzcode.service";
+const UNIT: &str = include_str!("../init/systemd/uzcode.service");
 
-/// The unit's name before it became usecode.service. Left behind, it
-/// would be a second unit driving the same interface.
-const OLD_UNIT: &str = "uc-daemon";
+/// The unit's names before it became uzcode.service (uc-daemon, then
+/// usecode). Left behind, one would be a second unit driving the same
+/// interface.
+const OLD_UNITS: [&str; 2] = ["uc-daemon", "usecode"];
+
+/// The binary before it became uzcoded.
+const OLD_BINARY: &str = "/usr/local/bin/usecoded";
 
 /// Install the daemon on this host.
 pub fn run() -> Result<()> {
     let mut restart = false;
 
-    let exe = std::env::current_exe().ctx("locate usecoded executable")?;
+    let exe = std::env::current_exe().ctx("locate uzcoded executable")?;
     let binary = fs::read(&exe).with_ctx(|| format!("read {}", exe.display()))?;
     restart |= host::put(BINARY_PATH, &binary, 0o755)?;
 
     // The old daemon is stopped first: running on while its settings are
     // gone, it would take them for "off" and stop k3s and the mesh.
     if legacy::has_old_config() {
-        let _ = host::systemctl(&["stop", "usecode"]);
+        let _ = host::systemctl(&["stop", "uzcode"]);
         legacy::move_config();
         restart = true;
     }
@@ -55,10 +59,10 @@ pub fn run() -> Result<()> {
     restart |= host::put(UNIT_PATH, UNIT.as_bytes(), 0o644)?;
 
     host::systemctl(&["daemon-reload"])?;
-    host::systemctl(&["enable", "--quiet", "usecode"])?;
-    host::systemctl(&[if restart { "restart" } else { "start" }, "usecode"])?;
+    host::systemctl(&["enable", "--quiet", "uzcode"])?;
+    host::systemctl(&[if restart { "restart" } else { "start" }, "uzcode"])?;
     println!(
-        "usecode is {}",
+        "uzcode is {}",
         if restart { "restarted" } else { "running" }
     );
     Ok(())
@@ -88,7 +92,7 @@ pub fn join(bundle_path: &str) -> Result<()> {
     }
     match control::request(control::SOCKET_PATH, "reload") {
         Ok(answer) => {
-            println!("{}: delivered; usecode reloaded", bundle.host);
+            println!("{}: delivered; uzcode reloaded", bundle.host);
             for line in answer.lines() {
                 println!("  {line}");
             }
@@ -96,24 +100,35 @@ pub fn join(bundle_path: &str) -> Result<()> {
         // Not running, or a daemon from before the control socket:
         // reload-or-restart does both, and also starts a stopped unit.
         Err(_) => {
-            host::systemctl(&["reload-or-restart", "usecode"]).ctx(
-                "reload usecode (is the daemon installed? `uz daemon install` puts it on the host)",
+            host::systemctl(&["reload-or-restart", "uzcode"]).ctx(
+                "reload uzcode (is the daemon installed? `uz daemon install` puts it on the host)",
             )?;
-            println!("{}: delivered; usecode reloaded", bundle.host);
+            println!("{}: delivered; uzcode reloaded", bundle.host);
         }
     }
     Ok(())
 }
 
-/// Stop, disable and delete the pre-rename unit if it is still around.
+/// Stop, disable and delete the pre-rename units (and the usecoded
+/// binary) if they are still around. The daemon moves what they left
+/// in place when it starts ([`legacy::move_usecode`]).
 fn remove_old_unit() -> Result<bool> {
-    let path = format!("/etc/systemd/system/{OLD_UNIT}.service");
-    if !std::path::Path::new(&path).exists() {
-        return Ok(false);
+    let mut removed = false;
+    for unit in OLD_UNITS {
+        let path = format!("/etc/systemd/system/{unit}.service");
+        if !std::path::Path::new(&path).exists() {
+            continue;
+        }
+        // It may already be stopped or broken; removing it is what matters.
+        let _ = host::systemctl(&["disable", "--now", unit]);
+        fs::remove_file(&path).with_ctx(|| format!("remove {path}"))?;
+        println!("removed {path}");
+        removed = true;
     }
-    // It may already be stopped or broken; removing it is what matters.
-    let _ = host::systemctl(&["disable", "--now", OLD_UNIT]);
-    fs::remove_file(&path).with_ctx(|| format!("remove {path}"))?;
-    println!("removed {path}");
-    Ok(true)
+    if std::path::Path::new(OLD_BINARY).exists() {
+        fs::remove_file(OLD_BINARY).with_ctx(|| format!("remove {OLD_BINARY}"))?;
+        println!("removed {OLD_BINARY}");
+        removed = true;
+    }
+    Ok(removed)
 }

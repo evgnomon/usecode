@@ -5,14 +5,14 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 
 # AGENTS.md
 
-General rules for working in the usecode project.
+General rules for working in the uzcode project.
 
 
-# General rules for working in the usecode project:
+# General rules for working in the uzcode project:
 * Remove if's inside make files to keep them short.
 * Long logic should be implemented in scripts, not make files.
-* Prefer Rust-native solutions in the Rust code. Call HTTP APIs directly with `reqwest` (rustls) instead of running `curl`, a vendor CLI (`cf`, `hcloud`, ...) or `dig`, and use a crate before shelling out to a tool. Keep crates that build static for musl (like `uz`) free of C: use reqwest's `rustls-no-provider` with the pure-Rust `rustls-graviola` provider, not the default aws-lc or ring. The daemon (`usecoded`) is the exception: it only runs on Debian-family hosts, so C dependencies are fine there (see `lib/daemon/AGENTS.md`). Only run external programs when they are the thing being managed (`kubectl`, `helm`, `systemctl`, ...).
-* uz ships as a binary and a .deb, so no uz binary may need the usecode checkout: never read from, link into or clone it at run time. Files a binary needs are built into it (see `lib/uz/src/configure/AGENTS.md`).
+* Prefer Rust-native solutions in the Rust code. Call HTTP APIs directly with `reqwest` (rustls) instead of running `curl`, a vendor CLI (`cf`, `hcloud`, ...) or `dig`, and use a crate before shelling out to a tool. Keep crates that build static for musl (like `uz`) free of C: use reqwest's `rustls-no-provider` with the pure-Rust `rustls-graviola` provider, not the default aws-lc or ring. The daemon (`uzcoded`) is the exception: it only runs on Debian-family hosts, so C dependencies are fine there (see `lib/daemon/AGENTS.md`). Only run external programs when they are the thing being managed (`kubectl`, `helm`, `systemctl`, ...).
+* uz ships as a binary and a .deb, so no uz binary may need the uzcode checkout: never read from, link into or clone it at run time. Files a binary needs are built into it (see `lib/uz/src/configure/AGENTS.md`).
 * Each time you change a component and the task is done, build and install that component only: `make` and then `sudo make install` in its own directory (e.g. `lib/uz`), not the top-level `make`, which builds every component.
 * After changing the console (`lib/console`), deploy it once the task is done: `make` and then `make deploy` in `lib/console` (see `lib/console/AGENTS.md`).
 
@@ -25,15 +25,15 @@ General rules for working in the usecode project.
 * use a friendly language in a friendly way, that means "here's something I made that might be useful for you", instead of acting like you're some big giant new startup coming to change the world.
 * be a seller.
 
-# Architecture: the usecode daemon (lib/daemon)
-* Every host runs one service, `usecode.service`, running one binary: `usecoded run`.
+# Architecture: the uzcode daemon (lib/daemon)
+* Every host runs one service, `uzcode.service`, running one binary: `uzcoded run`.
 * Features are modules of that daemon in `lib/daemon/src/daemon/` (implement `Module`, add it to `modules()`); the WireGuard mesh is the first. A new feature (k8s, log collection, ...) is a new module, not a new service or binary.
 * Each module sets its part of the host up itself once its preconditions are there, and retries until they are. It logs what it's waiting for and never fails the service.
-* `uz daemon install` only puts `usecoded` and the unit on a host. The control node only delivers files (`usecoded join`, one bundle section per module, e.g. `uz net mesh apply`).
+* `uz daemon install` only puts `uzcoded` and the unit on a host. The control node only delivers files (`uzcoded join`, one bundle section per module, e.g. `uz net mesh apply`).
 * No Ansible role or playbook for installing. See `lib/daemon/AGENTS.md` for details.
 
 # The user's config
-* The user config is `~/.config/usecode` (the same directory as `~/src/github.com/<user>/config`).
+* The user config is `~/.config/uzcode` (the same directory as `~/src/github.com/<user>/config`).
 * Settings a command makes for a host or service (firewall allow-lists and their DDNS names, mesh, DNS, kube values, ...) are stored in the user config first (for a host, its `inventory/host_vars/<host>.yml`) and delivered from there. A host or a provider never holds the only copy: a new setting comes with the stored place it lives, and a way to deliver it again (`apply`) and to take in what a host has now (`save`).
 
 # Git

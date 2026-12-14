@@ -257,10 +257,10 @@ pub fn unset(cluster: &Cluster, key: &str, example: &str) -> String {
 }
 
 /// Where the files written for a cluster are kept, next to the mesh
-/// inventory: `~/.config/usecode/kube/<context>`.
+/// inventory: `~/.config/uzcode/kube/<context>`.
 pub fn files_dir(vars: &Vars, cluster: &Cluster) -> PathBuf {
     vars.home
-        .join(".config/usecode/kube")
+        .join(".config/uzcode/kube")
         .join(cluster.context.replace('/', "_"))
 }
 

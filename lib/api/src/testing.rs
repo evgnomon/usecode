@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! For the tests that need Postgres: a database of their own on the server
-//! at `USECODE_AGENT_TEST_DATABASE_URL` (`make test-db`), and the whole app
+//! at `UZCODE_AGENT_TEST_DATABASE_URL` (`make test-db`), and the whole app
 //! on one. Without that server they skip themselves.
 
 use std::env;
@@ -23,7 +23,7 @@ use crate::{App, accounts, chat_store, crypto, migrate, routes, web};
 
 /// A new, empty database: its URL and its options.
 pub async fn fresh_database() -> Option<(String, PgConnectOptions)> {
-    let url = env::var("USECODE_AGENT_TEST_DATABASE_URL").ok()?;
+    let url = env::var("UZCODE_AGENT_TEST_DATABASE_URL").ok()?;
     let options: PgConnectOptions = url.parse().unwrap();
     let mut admin = match PgConnection::connect_with(&options).await {
         Ok(conn) => conn,

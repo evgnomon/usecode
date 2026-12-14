@@ -1,26 +1,26 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
-# The usecode daemon: the one service on every host. What it does is the
+# The uzcode daemon: the one service on every host. What it does is the
 # sum of its modules (today the WireGuard mesh); each one sets its part
 # of the host up once what it needs is there, and a module that can't
 # yet only logs a note and tries again - it never fails the service.
 
 [Unit]
-Description=usecode daemon
-Documentation=https://github.com/evgnomon/usecode
+Description=uzcode daemon
+Documentation=https://git.uzcode.ai/uzcode/uzcode
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/usecoded run
+ExecStart=/usr/local/bin/uzcoded run
 # SIGHUP makes every module converge again, e.g. after
 # `uz net mesh apply` delivered a new config.
 ExecReload=/bin/kill -HUP $MAINPID
-# Home of the control socket, /run/usecode/usecoded.sock, which does the
-# same and answers with how each module did (`usecoded reload`).
-RuntimeDirectory=usecode
+# Home of the control socket, /run/uzcode/uzcoded.sock, which does the
+# same and answers with how each module did (`uzcoded reload`).
+RuntimeDirectory=uzcode
 RuntimeDirectoryMode=0755
 
 # Full root, deliberately: the daemon's job is setting the host up -

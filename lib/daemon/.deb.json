@@ -1,6 +1,6 @@
 {
-  "name": "usecoded",
-  "description": "The usecode daemon: usecoded and usecode.service, the one service on every host",
+  "name": "uzcoded",
+  "description": "The uzcode daemon: uzcoded and uzcode.service, the one service on every host",
   "maintainer": "hg@evgnomon.org",
   "depends": "",
   "section": "admin",

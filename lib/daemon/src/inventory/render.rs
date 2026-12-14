@@ -20,7 +20,7 @@ const DEFAULT_INTERFACE: &str = "wg-uz";
 const DEFAULT_LISTEN_PORT: i64 = 51820;
 const DEFAULT_KEEPALIVE: i64 = 25;
 
-/// One entry of `usecode_services` in host_vars, as written by hand. A
+/// One entry of `uzcode_services` in host_vars, as written by hand. A
 /// forward names the mesh member it targets (`peer`), and that is
 /// resolved to its address here, so no address is ever repeated by hand;
 /// `client_address` is for pointing somewhere outside the mesh.
@@ -78,7 +78,7 @@ impl Inventory {
             .ok_or_else(|| err!("{name} is not in the inventory"))?;
         if host.address.is_empty() || host.public_key.is_empty() {
             bail!(
-                "{name} has no usecode_address/usecode_public_key. Hosts join the mesh with \
+                "{name} has no uzcode_address/uzcode_public_key. Hosts join the mesh with \
                  `uz net mesh add {name}`, which allocates the address and mints the keypair - \
                  don't write host_vars by hand."
             );
@@ -130,7 +130,7 @@ impl Inventory {
 
         for (i, value) in host.services.iter().enumerate() {
             let svc: ServiceVars = serde_yaml::from_value(value.clone())
-                .with_ctx(|| format!("{name}: usecode_services[{i}]"))?;
+                .with_ctx(|| format!("{name}: uzcode_services[{i}]"))?;
             cfg.services.push(self.service(name, svc)?);
         }
 
@@ -375,7 +375,7 @@ fn bastion_address(h: &Host) -> Result<String> {
     };
     if from.is_empty() {
         bail!(
-            "{} is a gateway but has no usecode_endpoint to tell its address by",
+            "{} is a gateway but has no uzcode_endpoint to tell its address by",
             h.name
         );
     }
@@ -395,11 +395,11 @@ fn bastion_address(h: &Host) -> Result<String> {
         })
 }
 
-/// A host's `usecode_gateway` entries, parsed.
+/// A host's `uzcode_gateway` entries, parsed.
 fn gateways_of(host: &Host) -> Result<Vec<Gateway>> {
     host.gateway
         .iter()
-        .map(|s| parse_gateway(s).with_ctx(|| format!("{}: usecode_gateway", host.name)))
+        .map(|s| parse_gateway(s).with_ctx(|| format!("{}: uzcode_gateway", host.name)))
         .collect()
 }
 
@@ -408,11 +408,11 @@ mod tests {
     use crate::inventory::tests::new_inventory;
     use std::collections::BTreeMap;
 
-    const SETTINGS: &str = "usecode_network: 10.10.0.0/24\nusecode_interface: wg-usecode\n";
+    const SETTINGS: &str = "uzcode_network: 10.10.0.0/24\nuzcode_interface: wg-uzcode\n";
 
     fn member(address: &str, extra: &str) -> String {
         format!(
-            "usecode_mesh_enabled: true\nusecode_address: {address}\nusecode_public_key: \
+            "uzcode_mesh_enabled: true\nuzcode_address: {address}\nuzcode_public_key: \
              key-{address}\n{extra}"
         )
     }
@@ -422,7 +422,7 @@ mod tests {
         let vars = BTreeMap::from([
             (
                 "edge",
-                member("10.10.0.1", "usecode_endpoint: edge.example:51820\n"),
+                member("10.10.0.1", "uzcode_endpoint: edge.example:51820\n"),
             ),
             ("laptop", member("10.10.0.2", "")),
             ("phone", member("10.10.0.3", "")),
@@ -431,7 +431,7 @@ mod tests {
         let (_tmp, inv) = new_inventory(SETTINGS, &vars);
 
         let cfg = inv.config_for("laptop").unwrap();
-        assert_eq!(cfg.interface.name, "wg-usecode");
+        assert_eq!(cfg.interface.name, "wg-uzcode");
         assert_eq!(cfg.interface.address, "10.10.0.2/24");
         let names: Vec<&str> = cfg.peers.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["edge", "phone"]);
@@ -442,7 +442,7 @@ mod tests {
 
     #[test]
     fn a_forward_resolves_its_peer_to_an_address() {
-        let services = "usecode_services:\n  - name: web\n    remote_bind: \"0.0.0.0:80\"\n    \
+        let services = "uzcode_services:\n  - name: web\n    remote_bind: \"0.0.0.0:80\"\n    \
                         peer: laptop\n    local_port: 8080\n";
         let vars = BTreeMap::from([
             ("edge", member("10.10.0.1", services)),
@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn a_forward_to_a_stranger_is_refused() {
-        let services = "usecode_services:\n  - name: web\n    remote_bind: \"0.0.0.0:80\"\n    \
+        let services = "uzcode_services:\n  - name: web\n    remote_bind: \"0.0.0.0:80\"\n    \
                         peer: nobody\n    local_port: 8080\n";
         let vars = BTreeMap::from([("edge", member("10.10.0.1", services))]);
         let (_tmp, inv) = new_inventory(SETTINGS, &vars);
@@ -468,7 +468,7 @@ mod tests {
 
     #[test]
     fn a_bastions_destinations_are_routed_through_it() {
-        let gateway = "usecode_endpoint: 198.51.100.1:51820\nusecode_gateway:\n  - \
+        let gateway = "uzcode_endpoint: 198.51.100.1:51820\nuzcode_gateway:\n  - \
                        tcp:6443:203.0.113.5\n  - tcp:6443:203.0.113.6\n";
         let vars = BTreeMap::from([
             ("bastion", member("10.10.0.1", gateway)),
@@ -492,7 +492,7 @@ mod tests {
 
     #[test]
     fn ssh_behind_a_bastion_comes_from_its_endpoint() {
-        let gateway = "usecode_endpoint: 198.51.100.1:51820\nusecode_gateway:\n  - \
+        let gateway = "uzcode_endpoint: 198.51.100.1:51820\nuzcode_gateway:\n  - \
                        tcp:6443:203.0.113.5\n  - tcp:22:203.0.113.5\n  - \
                        tcp:6443:203.0.113.6\n";
         let vars = BTreeMap::from([
@@ -518,9 +518,9 @@ mod tests {
 
     #[test]
     fn the_api_goes_through_the_bastions_that_pass_it_on() {
-        let by_address = "usecode_endpoint: 198.51.100.1:51820\nusecode_gateway:\n  - \
+        let by_address = "uzcode_endpoint: 198.51.100.1:51820\nuzcode_gateway:\n  - \
                           tcp:6443:203.0.113.5\n  - tcp:22:203.0.113.0/24\n";
-        let by_role = "usecode_endpoint: 198.51.100.2:51820\nusecode_gateway:\n  - \
+        let by_role = "uzcode_endpoint: 198.51.100.2:51820\nuzcode_gateway:\n  - \
                        tcp:6000-7000:kube-controllers\n";
         let vars = BTreeMap::from([
             ("bastion", member("10.10.0.1", by_address)),
@@ -545,13 +545,13 @@ mod tests {
 
     #[test]
     fn kube_destinations_follow_the_nodes() {
-        let gateway = "usecode_endpoint: 198.51.100.1:51820\nusecode_gateway:\n  - \
+        let gateway = "uzcode_endpoint: 198.51.100.1:51820\nuzcode_gateway:\n  - \
                        tcp:6443:kube-controllers\n  - tcp:22:kube-nodes\n  - \
                        tcp:443:192.0.2.9\n";
         let vars = BTreeMap::from([
             ("bastion", member("10.10.0.1", gateway)),
-            ("cp-1", "usecode_kube: controller\n".to_string()),
-            ("worker-1", "usecode_kube: worker\n".to_string()),
+            ("cp-1", "uzcode_kube: controller\n".to_string()),
+            ("worker-1", "uzcode_kube: worker\n".to_string()),
             ("other", "ansible_user: root\n".to_string()),
         ]);
         let (_tmp, mut inv) = new_inventory(SETTINGS, &vars);
@@ -590,12 +590,12 @@ mod tests {
                 "bastion",
                 member(
                     "10.10.0.1",
-                    "usecode_gateway: [\"tcp:6443:203.0.113.0/24\"]\n",
+                    "uzcode_gateway: [\"tcp:6443:203.0.113.0/24\"]\n",
                 ),
             ),
             (
                 "edge",
-                member("10.10.0.2", "usecode_endpoint: 203.0.113.9:51820\n"),
+                member("10.10.0.2", "uzcode_endpoint: 203.0.113.9:51820\n"),
             ),
         ]);
         let (_tmp, inv) = new_inventory(SETTINGS, &vars);

@@ -42,7 +42,7 @@
 //! (`provider:` and `model:` in `agent.yaml`), and the sessions a switch is typed in save it too:
 //! the other `uz` processes running keep their model, the ones started after
 //! follow. The
-//! lists of models are kept in `~/.cache/usecode/models.json` so that
+//! lists of models are kept in `~/.cache/uzcode/models.json` so that
 //! starting uz does not wait on the providers; `uz agent model-update` fetches them
 //! again. A model
 //! more than one provider serves is
@@ -57,7 +57,7 @@
 //! session,
 //! `uz agent export [FILE]` writes the conversation to a file and `uz agent
 //! import [FILE]` carries on from one (typed in a shell, in a new session),
-//! every session is saved as it goes in `~/.local/state/usecode/sessions`
+//! every session is saved as it goes in `~/.local/state/uzcode/sessions`
 //! (a cleared context starts a new one) and `uz agent session [N|NAME]`
 //! checks one out again, in the directory it was in, on its model (the
 //! picker picks it, with dates, without an argument),
@@ -2269,7 +2269,7 @@ fn system_prompt(
     // tools before it) once for every session, in any directory.
     let subagents = if subagents() { SUBAGENTS_SKILL } else { "" };
     format!(
-        "You are uz, the usecode coding agent, running in a terminal on the user's machine. \
+        "You are uz, the uzcode coding agent, running in a terminal on the user's machine. \
          Use the tools to look around, run commands and change files.\n\n{MAIN_SKILL}\
          {subagents}{}\
          You run on the model {model}. The working directory is {cwd}. Commands: {confirms}. \
@@ -2945,7 +2945,7 @@ impl Session {
             }
         }
         Exported {
-            usecode_session: 1,
+            uzcode_session: 1,
             provider: self.provider.clone(),
             model: self.model.clone(),
             effort: self.effort.clone(),
@@ -4598,13 +4598,13 @@ static EDITOR: Mutex<Option<Editor<Completion, DefaultHistory>>> = Mutex::new(No
 /// How many earlier lines Up and Down go through: all of them, in practice.
 const HISTORY_SIZE: usize = 1_000_000;
 
-/// uz's own directory for what it keeps: `~/.local/state/usecode`.
+/// uz's own directory for what it keeps: `~/.local/state/uzcode`.
 fn state_dir() -> Option<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
-    Some(state.join("usecode"))
+    Some(state.join("uzcode"))
 }
 
 /// The commands typed at the main prompt before uz kept them in bash's
@@ -5033,7 +5033,7 @@ fn skill_picker(found: &[skills::Skill], on: &mut Vec<String>) -> Option<Vec<Str
 /// prompt, and the lines typed with where each sits among them.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Exported {
-    usecode_session: u32,
+    uzcode_session: u32,
     provider: String,
     model: String,
     effort: String,
@@ -5103,7 +5103,7 @@ fn write_session(path: &std::path::Path, exported: &Exported) -> Result<()> {
 }
 
 /// Where uz saves its sessions, and `uz agent export` puts a conversation
-/// without a file named: `~/.local/state/usecode/sessions`.
+/// without a file named: `~/.local/state/uzcode/sessions`.
 fn sessions_dir() -> Option<PathBuf> {
     state_dir().map(|d| d.join("sessions"))
 }
@@ -5839,14 +5839,14 @@ fn content(message: &Value) -> Option<&str> {
 }
 
 /// Where the model lists are kept between runs, so starting `uz` does not
-/// wait on the providers: `$XDG_CACHE_HOME/usecode/models.json`, else
-/// `~/.cache/usecode/models.json`. `uz agent model-update` fetches them again.
+/// wait on the providers: `$XDG_CACHE_HOME/uzcode/models.json`, else
+/// `~/.cache/uzcode/models.json`. `uz agent model-update` fetches them again.
 fn cache_path() -> Option<PathBuf> {
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
-    Some(cache.join("usecode/models.json"))
+    Some(cache.join("uzcode/models.json"))
 }
 
 /// What the cache keeps under `key`, if it is there.
@@ -6801,7 +6801,7 @@ mod tests {
     #[test]
     fn an_old_session_has_its_asked_lines_for_prompts() {
         let mut exported: Exported = serde_json::from_value(json!({
-            "usecode_session": 1, "provider": "p", "model": "m", "effort": "",
+            "uzcode_session": 1, "provider": "p", "model": "m", "effort": "",
             "started": "2026-01-01T00:00:00+00:00",
             "messages": [], "asked": [[0, "hi"]],
         }))

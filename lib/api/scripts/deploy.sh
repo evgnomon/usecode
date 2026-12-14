@@ -19,7 +19,7 @@ cd "$(dirname "$0")/../../.."
 
 step=all
 case ${1:-} in push | rollout) step=$1 && shift ;; esac
-image=localhost/usecode-api
+image=localhost/uzcode-api
 registry=${1:-${CONTAINER_REGISTRY:-${REGISTRY:-$(kubectl -n registry get ingress registry -o jsonpath='{.spec.rules[0].host}')}}}
 
 git fetch --quiet origin
@@ -43,8 +43,8 @@ push() {
   }
   secret password | podman login "$registry" -u "$(secret username)" --password-stdin
   for t in "$tag" latest; do
-    podman tag "$image:$tag" "$registry/usecode-api:$t"
-    podman push "$registry/usecode-api:$t"
+    podman tag "$image:$tag" "$registry/uzcode-api:$t"
+    podman push "$registry/uzcode-api:$t"
   done
 }
 
@@ -57,7 +57,7 @@ rollout() {
   fi
   live=$(kubectl -n console get statefulset api -o jsonpath='{.spec.template.spec.containers[0].image}')
   echo "rolling the API out at $tag on https://$host (live now: ${live##*:})"
-  kubectl -n console set image statefulset/api "api=$registry/usecode-api:$tag"
+  kubectl -n console set image statefulset/api "api=$registry/uzcode-api:$tag"
   kubectl -n console rollout status statefulset/api --timeout=10m
   # Quiet while it tries: a 502 or two while the ingress moves to the new
   # pods is normal. Only giving up is worth saying.

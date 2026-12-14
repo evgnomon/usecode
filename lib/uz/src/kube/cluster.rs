@@ -27,22 +27,22 @@ pub const ZONE_INGRESS: &str = "ingress";
 
 /// The taint key of a zone's nodes, and the namespace label that lets a
 /// namespace's pods tolerate it.
-pub const ZONE_TAINT_KEY: &str = "usecode.dev/zone";
+pub const ZONE_TAINT_KEY: &str = "uzcode.ai/zone";
 
 /// The IngressClass k3s's own Traefik serves.
 pub const TRAEFIK_CLASS: &str = "traefik";
 
-/// The annotation a controller's usecode daemon puts on its node: `open`
+/// The annotation a controller's uzcode daemon puts on its node: `open`
 /// while its API (6443) takes the internet, `locked` while it takes the
 /// nodes and the bastion only (`uz kube lock`).
-pub const API_FROM_ANNOTATION: &str = "usecode.dev/api-from";
+pub const API_FROM_ANNOTATION: &str = "uzcode.ai/api-from";
 pub const API_LOCKED: &str = "locked";
 
-/// The annotation every node's usecode daemon puts on its node: `open`
+/// The annotation every node's uzcode daemon puts on its node: `open`
 /// while its SSH takes the internet, `locked` while it takes the bastion
 /// or the sources of `uz net firewall ssh-from` only. Locked is
 /// [`API_LOCKED`].
-pub const SSH_FROM_ANNOTATION: &str = "usecode.dev/ssh-from";
+pub const SSH_FROM_ANNOTATION: &str = "uzcode.ai/ssh-from";
 
 #[derive(Debug, Clone, Default)]
 pub struct Cluster {

@@ -29,22 +29,22 @@ use tokio_rustls::rustls::pki_types::ServerName;
 /// How many messages one `UID FETCH` asks for.
 const BATCH: usize = 50;
 
-/// `~/.config/usecode/mail.yaml`, or `UZ_MAIL_CONFIG`.
+/// `~/.config/uzcode/mail.yaml`, or `UZ_MAIL_CONFIG`.
 pub fn config_path() -> PathBuf {
     match std::env::var_os("UZ_MAIL_CONFIG").filter(|p| !p.is_empty()) {
         Some(path) => PathBuf::from(path),
-        None => home().join(".config/usecode/mail.yaml"),
+        None => home().join(".config/uzcode/mail.yaml"),
     }
 }
 
-/// `UZ_MAIL_DIR`, else `$XDG_DATA_HOME/usecode/mail`, else
-/// `~/.local/share/usecode/mail`.
+/// `UZ_MAIL_DIR`, else `$XDG_DATA_HOME/uzcode/mail`, else
+/// `~/.local/share/uzcode/mail`.
 pub fn data_dir() -> PathBuf {
     let env = |name| std::env::var_os(name).filter(|p| !p.is_empty());
     match (env("UZ_MAIL_DIR"), env("XDG_DATA_HOME")) {
         (Some(dir), _) => PathBuf::from(dir),
-        (None, Some(data)) => PathBuf::from(data).join("usecode/mail"),
-        (None, None) => home().join(".local/share/usecode/mail"),
+        (None, Some(data)) => PathBuf::from(data).join("uzcode/mail"),
+        (None, None) => home().join(".local/share/uzcode/mail"),
     }
 }
 

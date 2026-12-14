@@ -5,7 +5,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 
 # uz-agent-api
 
-Rust (axum + sqlx) backend for usecode agent: OTP login, API keys, cloud
+Rust (axum + sqlx) backend for uzcode agent: OTP login, API keys, cloud
 provider credentials, servers and their background tasks, the AI model
 container, and a server-rendered chat UI.
 
@@ -50,7 +50,7 @@ See [docs/usecode-agent-architecture.md](../../docs/usecode-agent-architecture.m
 
 ## Hosts calling home
 
-The usecode daemon (`usecoded`) on a host registers itself and checks in every few
+The uzcode daemon (`uzcoded`) on a host registers itself and checks in every few
 minutes; `uz daemon register` sets that up (see `lib/daemon/README.md`).
 
 - `POST /hosts/enrollments` — with the user's `X-API-Key`: a one-time token, good for an
@@ -96,7 +96,7 @@ addresses the task (see
 startup.
 
 ```sh
-USECODE_AGENT_NODE_NAME=api-1 cargo run   # http://localhost:8000
+UZCODE_AGENT_NODE_NAME=api-1 cargo run   # http://localhost:8000
 ```
 
 `make build` / `make install` / `make check` work as in the other Rust
@@ -111,49 +111,49 @@ make up   # from the repo root: http://localhost:8430 (and :8431)
 
 ## Configuration
 
-Settings are read from `USECODE_AGENT_*` environment variables, and from a
+Settings are read from `UZCODE_AGENT_*` environment variables, and from a
 `.env` file in the working directory (the environment wins). Copy
 `.env.example` to `.env` and adjust as needed. By default no SMS provider is
 configured, so OTP codes are logged to the console and echoed back in the
 `/auth/otp/request` response (`debug_code`) so the frontend can be exercised
-without a real SMS provider. Set `USECODE_AGENT_DEBUG_EXPOSE_OTP=false` and
-`USECODE_AGENT_SMS_API_URL` / `USECODE_AGENT_SMS_API_KEY` (a generic HTTP
+without a real SMS provider. Set `UZCODE_AGENT_DEBUG_EXPOSE_OTP=false` and
+`UZCODE_AGENT_SMS_API_URL` / `UZCODE_AGENT_SMS_API_KEY` (a generic HTTP
 provider that accepts `{to, sender, message}`) before deploying.
 
-- `USECODE_AGENT_BIND` — listen address, default `0.0.0.0:8000`.
-- `USECODE_AGENT_MODEL_CONTAINER_CLI` — container tooling used for `/models/*`: `podman`
+- `UZCODE_AGENT_BIND` — listen address, default `0.0.0.0:8000`.
+- `UZCODE_AGENT_MODEL_CONTAINER_CLI` — container tooling used for `/models/*`: `podman`
   (default) or `docker`.
-- `USECODE_AGENT_HETZNER_API_BASE` / `USECODE_AGENT_UPCLOUD_API_BASE` — override a
+- `UZCODE_AGENT_HETZNER_API_BASE` / `UZCODE_AGENT_UPCLOUD_API_BASE` — override a
   provider's API base URL, e.g. to point at a fake in tests.
 - `RUST_LOG` — log filter, default `info`.
 
 The console (uzcode.ai) and its accounts:
 
-- `USECODE_AGENT_CONSOLE_URL` — where the console's pages are, default `http://localhost:8080`.
+- `UZCODE_AGENT_CONSOLE_URL` — where the console's pages are, default `http://localhost:8080`.
   They call the API straight from the browser, so it is always an allowed origin, and Stripe
   sends people back there. Cookies are `Secure` once it is `https://`.
-- `USECODE_AGENT_COOKIE_DOMAIN` — the domain the session cookie is set for, e.g. `uzcode.ai`,
+- `UZCODE_AGENT_COOKIE_DOMAIN` — the domain the session cookie is set for, e.g. `uzcode.ai`,
   so the console's own server sees it too.
-- `USECODE_AGENT_SMTP_PASSWORD` — mail for the sign up and log in codes is on once it is set;
+- `UZCODE_AGENT_SMTP_PASSWORD` — mail for the sign up and log in codes is on once it is set;
   `_SMTP_HOST` (default `mail.clusterlean.net`), `_SMTP_PORT` (465, TLS; others STARTTLS),
   `_SMTP_USER` (`no-reply@uzcode.ai`), `_SMTP_FROM`. Without it the codes go to the log on
   an `http://` console, and can't go out on an `https://` one.
-- `USECODE_AGENT_STRIPE_SECRET_KEY`, `_STRIPE_PRICE_ID`, `_STRIPE_WEBHOOK_SECRET` — billing is
+- `UZCODE_AGENT_STRIPE_SECRET_KEY`, `_STRIPE_PRICE_ID`, `_STRIPE_WEBHOOK_SECRET` — billing is
   on once all three are set; Stripe's webhook goes to `/stripe/webhook`.
 
 A missing database is made on start, so a new deployment needs nothing done by hand.
 
 Horizontal scaling settings:
 
-- `USECODE_AGENT_NODE_NAME` (required) — this instance's name, e.g. `api-1`. Tasks this instance
+- `UZCODE_AGENT_NODE_NAME` (required) — this instance's name, e.g. `api-1`. Tasks this instance
   starts are assigned to it, only it sweeps them, and the name is what places them: `tasks`
   is partitioned on the assignee, so a node's whole backlog is one query on one database.
-- `USECODE_AGENT_DATABASE_URL` — the main/first PostgreSQL instance: what a null partition key
+- `UZCODE_AGENT_DATABASE_URL` — the main/first PostgreSQL instance: what a null partition key
   resolves to, and where the `shard_ranges` map is read from. The SQLAlchemy spelling
   `postgresql+asyncpg://` is still accepted.
-- `USECODE_AGENT_SHARDS` — the other instances keyed by partition key, as JSON, e.g.
-  `{"b": "postgres-2:5432/usecode-agent"}`. Driver and credentials are reused from
-  `USECODE_AGENT_DATABASE_URL`, since every instance runs the identical schema under the identical
+- `UZCODE_AGENT_SHARDS` — the other instances keyed by partition key, as JSON, e.g.
+  `{"b": "postgres-2:5432/uzcode-agent"}`. Driver and credentials are reused from
+  `UZCODE_AGENT_DATABASE_URL`, since every instance runs the identical schema under the identical
   role. On the first boot of an empty deployment the 65536 virtual shards are split evenly
   over these instances plus the main one — **once per table**, since `shard_ranges` holds a
   map per table. Afterwards a row's instance is found by hashing the key of the table it

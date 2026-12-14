@@ -14,12 +14,12 @@
 //! What the role sets up:
 //!
 //! * The pinned chart in `envoy-gateway-system`, which is labelled
-//!   `usecode.dev/zone=ingress` so the proxies may tolerate the ingress
+//!   `uzcode.ai/zone=ingress` so the proxies may tolerate the ingress
 //!   zone's taint. Its own CRDs follow the chart on every run; the Gateway
 //!   API CRDs it brings (the experimental channel, with `TCPRoute`,
 //!   `UDPRoute` and `TLSRoute`) only go in where the cluster has none of its
 //!   own, so the ones k3s's Traefik installed stay as they are.
-//! * One `GatewayClass`, `usecode`, whose `EnvoyProxy` merges every role's
+//! * One `GatewayClass`, `uzcode`, whose `EnvoyProxy` merges every role's
 //!   Gateway onto one fleet of Envoys behind one `LoadBalancer`, with
 //!   `externalTrafficPolicy: Local` so the backends see who connected. The
 //!   Envoys run on every ingress node when the cluster has an ingress zone,
@@ -103,7 +103,7 @@ const CHART: &str = "oci://docker.io/envoyproxy/gateway-helm";
 const CHART_VERSION: &str = "v1.10.0";
 const CONTROLLER: &str = "gateway.envoyproxy.io/gatewayclass-controller";
 /// The GatewayClass every role's Gateway is in, and its EnvoyProxy.
-pub const CLASS: &str = "usecode";
+pub const CLASS: &str = "uzcode";
 /// The Gateway that takes port 80.
 pub const EDGE: &str = "edge";
 /// Its one listener.
@@ -139,7 +139,7 @@ const CORAZA_VERSION: &str = "0.6.0";
 /// Envoy Gateway refuses an image with any other digest.
 const CORAZA_DIGEST: &str = "65d6009b9da2e8965e592a08b74a86725435fc01aa39c756dce0bd5ea64b3f4e";
 /// The label on every WAF policy the role made.
-const WAF_LABEL: &str = "usecode.dev/waf";
+const WAF_LABEL: &str = "uzcode.ai/waf";
 /// The registry's login the controller pulls the module with, and the
 /// ReferenceGrant that lets the policies name it.
 const WAF_PULL: &str = "waf-pull";
@@ -702,7 +702,7 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
     plan.add(
         Task::new(
             READY,
-            "Make the usecode GatewayClass, its Envoys and the edge on port 80",
+            "Make the uzcode GatewayClass, its Envoys and the edge on port 80",
         )
         .tags(&["envoy_gateway", "edge"])
         .after(["envoy_gateway/install"])
@@ -1867,7 +1867,7 @@ pub async fn forget_traefik(ctx: &Ctx, cluster: &Cluster, left: &Leftovers<'_>) 
         for gateway in left.gateways {
             kubectl(ctx, cluster)
                 .args(["-n", ns, "annotate", "gateway", gateway, "--overwrite"])
-                .arg(format!("usecode.dev/left-traefik={stamp}"))
+                .arg(format!("uzcode.ai/left-traefik={stamp}"))
                 .any_code()
                 .output()
                 .await?;

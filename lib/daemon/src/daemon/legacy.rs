@@ -52,6 +52,69 @@ pub fn move_config() {
     }
 }
 
+/// What the daemon kept under its name before `usecode` became `uzcode`.
+const OLD_STATE_DIR: &str = "/var/lib/usecode";
+const OLD_SSH_DROP_IN: &str = "/etc/ssh/sshd_config.d/10-usecode.conf";
+const OLD_HARDENING: &str = "/var/lib/rancher/k3s/server/manifests/usecode-hardening.yaml";
+const OLD_INTERFACE: &str = "wg-usecode";
+const INTERFACE: &str = "wg-uzcode";
+
+/// Take over what a usecoded left: its call-home registration in
+/// `/var/lib/usecode` moves to [`crate::callhome::STATE_DIR`], the mesh's
+/// `wg-usecode` becomes `wg-uzcode` (in the settings, and the old link
+/// goes, so the new one can have its port), and its sshd drop-in and k3s
+/// manifest go, as the modules write theirs under the new names. Runs
+/// in the daemon before the modules, never over ssh: taking the tunnel
+/// down there could cut the session doing it.
+pub fn move_usecode() {
+    let state = crate::callhome::STATE_DIR;
+    if Path::new(OLD_STATE_DIR).is_dir() {
+        let empty = fs::read_dir(state)
+            .map(|mut d| d.next().is_none())
+            .unwrap_or(true);
+        if empty {
+            let _ = fs::remove_dir(state);
+            match fs::rename(OLD_STATE_DIR, state) {
+                Ok(()) => eprintln!("moved {OLD_STATE_DIR} to {state}"),
+                Err(e) => eprintln!("move {OLD_STATE_DIR} to {state}: {e}"),
+            }
+        } else {
+            eprintln!("{OLD_STATE_DIR} left as it is: {state} has a registration already");
+        }
+    }
+
+    let config = crate::config::DEFAULT_PATH;
+    if let Ok(body) = fs::read_to_string(config) {
+        let old = format!("interface = \"{OLD_INTERFACE}\"");
+        if body.contains(&old) {
+            let new = body.replace(&old, &format!("interface = \"{INTERFACE}\""));
+            match fs::write(config, new) {
+                Ok(()) => eprintln!("{config}: the mesh is {INTERFACE} now"),
+                Err(e) => eprintln!("rename the mesh in {config}: {e}"),
+            }
+        }
+    }
+    if Path::new(&format!("/sys/class/net/{OLD_INTERFACE}")).exists() {
+        match Command::new("ip").args(["link", "del", OLD_INTERFACE]).output() {
+            Ok(out) if out.status.success() => eprintln!("removed the old {OLD_INTERFACE}"),
+            Ok(out) => eprintln!(
+                "ip link del {OLD_INTERFACE}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Err(e) => eprintln!("ip: {e}"),
+        }
+    }
+
+    for path in [OLD_SSH_DROP_IN, OLD_HARDENING] {
+        if Path::new(path).exists() {
+            match fs::remove_file(path) {
+                Ok(()) => eprintln!("removed {path}"),
+                Err(e) => eprintln!("remove {path}: {e}"),
+            }
+        }
+    }
+}
+
 /// Take out every `UC_*` chain and the rules that jump to them, in every
 /// table of both families.
 pub fn drop_old_chains() {
@@ -168,7 +231,7 @@ mod tests {
             -N UC_PODS_LOCAL\n\
             -A INPUT -j UC_FIREWALL\n\
             -A INPUT -j UZ_FIREWALL\n\
-            -A PREROUTING ! -i wg-usecode -m comment --comment \"uc-daemon:steer it\" -j UC_PODS_LOCAL\n\
+            -A PREROUTING ! -i wg-uzcode -m comment --comment \"uc-daemon:steer it\" -j UC_PODS_LOCAL\n\
             -A UC_FIREWALL -j UC_PODS_LOCAL\n\
             -A UC_FIREWALL -j DROP\n";
         let (jumps, chains) = old_rules(listing);
@@ -181,7 +244,7 @@ mod tests {
                 "PREROUTING",
                 "!",
                 "-i",
-                "wg-usecode",
+                "wg-uzcode",
                 "-m",
                 "comment",
                 "--comment",

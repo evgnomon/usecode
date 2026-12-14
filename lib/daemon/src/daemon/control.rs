@@ -2,14 +2,14 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! The daemon's control socket, [`SOCKET_PATH`]: how a tool on the host,
-//! or on the control node over ssh (`ssh HOST usecoded reload`), asks
+//! or on the control node over ssh (`ssh HOST uzcoded reload`), asks
 //! the running daemon to do something and hears back how it went.
 //!
 //! The protocol is one line each way and a hang-up. The client sends a
 //! command (`reload`); the daemon answers once it has done it, one line
 //! per module - `mesh: ok`, `mesh: error: ...` - and closes. Anything
 //! it doesn't know gets `error: ...`. The socket is root's alone, the
-//! same as `systemctl reload usecode`, so being able to connect is the
+//! same as `systemctl reload uzcode`, so being able to connect is the
 //! authorisation.
 
 use std::fs;
@@ -23,7 +23,7 @@ use std::time::Duration;
 use crate::daemon::Event;
 use crate::error::{Context, Result};
 
-pub const SOCKET_PATH: &str = "/run/usecode/usecoded.sock";
+pub const SOCKET_PATH: &str = "/run/uzcode/uzcoded.sock";
 
 /// How long a client gets to send its command, so one that connects and
 /// says nothing can't hold up the next.
@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn a_reload_is_handed_to_the_loop_and_answered() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run/usecoded.sock");
+        let path = dir.path().join("run/uzcoded.sock");
         let path = path.to_str().unwrap().to_string();
         let (tx, rx) = mpsc::channel();
         listen(&path, tx).unwrap();
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn an_unknown_command_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("usecoded.sock");
+        let path = dir.path().join("uzcoded.sock");
         let path = path.to_str().unwrap();
         let (tx, _rx) = mpsc::channel();
         listen(path, tx).unwrap();

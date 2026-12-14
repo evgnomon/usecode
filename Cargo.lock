@@ -5487,58 +5487,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "usecode-agent-api"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.22.1",
- "blake2",
- "chrono",
- "dotenvy",
- "fernet",
- "futures",
- "hmac 0.12.1",
- "mail-send",
- "minijinja",
- "p256",
- "rand 0.9.5",
- "reqwest",
- "rustls-graviola",
- "scrypt",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "subtle",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "unicode-normalization",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "usecode-mcp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dotenvy",
- "reqwest",
- "rmcp",
- "schemars",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
 name = "utf8_iter"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5636,6 +5584,58 @@ dependencies = [
  "toml",
  "tungstenite",
  "x25519-dalek",
+]
+
+[[package]]
+name = "uzcode-agent-api"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "blake2",
+ "chrono",
+ "dotenvy",
+ "fernet",
+ "futures",
+ "hmac 0.12.1",
+ "mail-send",
+ "minijinja",
+ "p256",
+ "rand 0.9.5",
+ "reqwest",
+ "rustls-graviola",
+ "scrypt",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "subtle",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-normalization",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "uzcode-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dotenvy",
+ "reqwest",
+ "rmcp",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

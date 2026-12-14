@@ -5,7 +5,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 
 # uz
 
-The top level `usecode` command. `uz` itself holds no subcommand logic: like
+The top level `uzcode` command. `uz` itself holds no subcommand logic: like
 `git`, it looks up `uz-<name>` and hands the process over to it, so a new
 subcommand is added by dropping a `uz-<name>` executable next to `uz` or
 anywhere on `PATH`.
@@ -59,11 +59,11 @@ No OpenRouter key yet? No problem: `uz` starts anyway with the AI off, and
 every line you type just runs in bash. Set the key whenever you like and
 the model is there next time.
 
-The providers and their keys live in `~/.config/usecode/agent.yaml`, not in
+The providers and their keys live in `~/.config/uzcode/agent.yaml`, not in
 the environment:
 
 ```yaml
-# ~/.config/usecode/agent.yaml
+# ~/.config/uzcode/agent.yaml
 providers:
   openrouter:
     api_key: sk-or-...                        # https://openrouter.ai/keys
@@ -166,7 +166,7 @@ You often don't need an alias at all. A name without a version is
 the newest of that family any of your providers serves: `opus` and
 `claude-opus` are the newest Claude Opus, `glm` the newest GLM, and
 `claude-opus-4.7` is just that one. The model lists behind this are kept in
-`~/.cache/usecode/models.json` and fetched again once they're a day old
+`~/.cache/uzcode/models.json` and fetched again once they're a day old
 (or right away with `uz agent model-update`); if a provider can't be
 reached, yesterday's list still works.
 
@@ -203,7 +203,7 @@ export UZ_NO_SHELL=1                          # this shell and what it starts
 ```
 
 ```yaml
-# ~/.config/usecode/config.yaml
+# ~/.config/uzcode/config.yaml
 uz:
   no_shell: true                              # every time
 ```
@@ -216,7 +216,7 @@ name that fits several, like `uz agent model claude`, opens the picker filtered 
 new model gets the whole conversation and carries on from there, even on
 another provider. `model:` in `agent.yaml` sets the one to start on.
 
-The lists of models are kept in `~/.cache/usecode/models.json`, so starting
+The lists of models are kept in `~/.cache/uzcode/models.json`, so starting
 `uz` does not wait on the providers. A new model not showing up? `uz agent model-update`
 fetches the lists again.
 
@@ -273,7 +273,7 @@ its own too, so "use the review skill" just works, and it turns one on by
 itself when your task is what the skill is for.
 
 Need to stop for the day, or pick a conversation up on another terminal?
-`uz agent export` writes it to a file in `~/.local/state/usecode/sessions`
+`uz agent export` writes it to a file in `~/.local/state/uzcode/sessions`
 (or `uz agent export notes.json` to put it where you like), and `uz agent
 import` in a shell starts uz right where you left off, with the picker
 showing your saved conversations and how each began. Typed at a uz prompt,
@@ -294,12 +294,12 @@ whichever you run, and OpenRouter turns your voice into text with the same key.
 It transcribes with MAI-Transcribe 2, the best of the engines at a short
 command and a tenth of GPT-4o Transcribe's price, and sends the names of your
 repositories and commands along as words to expect, so `kubectl`, `fzf` and
-`usecode` come out right; word by word rather than as a block, so a word the
+`uzcode` come out right; word by word rather than as a block, so a word the
 engine is unsure of, or a recording that was only a knock, is dropped instead
 of sent:
 
 ```yaml
-# ~/.config/usecode/agent.yaml
+# ~/.config/uzcode/agent.yaml
 voice:
   model: openai/gpt-transcribe                # MAI-Transcribe 2 unless you pick another
   language: de                                # the language your locale is in, if unset
@@ -316,7 +316,7 @@ rendered in a real browser, so pages built by JavaScript come through as
 clean markdown instead of an empty shell:
 
 ```yaml
-# ~/.config/usecode/agent.yaml, all optional
+# ~/.config/uzcode/agent.yaml, all optional
 search:
   parallel: {api_key: ...}                    # https://parallel.ai
   exa: {api_key: ...}                         # https://exa.ai
@@ -362,8 +362,8 @@ Enter sends, Esc stops the model, Ctrl-L clears the session and its context
 just as it does in uz, Alt-Up/Down switches tabs, Ctrl-D (or Ctrl-W)
 closes a session and Ctrl-Q leaves the TUI. Sessions keep going on the remote when you
 leave, and everyone paired sees them all and can type into them, like tmux.
-The remote keeps its keys in `~/.local/state/usecode/remote/<port>`, the TUI in
-`~/.local/state/usecode/tui`, and the TUI's remotes are in `remotes.yaml` in
+The remote keeps its keys in `~/.local/state/uzcode/remote/<port>`, the TUI in
+`~/.local/state/uzcode/tui`, and the TUI's remotes are in `remotes.yaml` in
 your config.
 
 ## Encrypting files
@@ -406,7 +406,7 @@ is uz itself: install the .deb or drop in the binary and run `uz sync`, no
 checkout required.
 
 Out of the box it only touches what uz itself needs: `~/.local/bin` and the
-`~/.config/usecode` link. Everything else
+`~/.config/uzcode` link. Everything else
 is yours to switch on, by role, task id or glob, in the `sync` list of your
 config (`all` turns on every role):
 
@@ -582,14 +582,14 @@ uz profile                       # list profiles, * marks the active one
 uz profile --off                 # back to the main config
 ```
 
-Profiles live in `~/.config/usecode/profiles/`, and the active one is
+Profiles live in `~/.config/uzcode/profiles/`, and the active one is
 linked from `profile.yaml`, laid over `config.yaml` so it can override any
 key. A profile is a file, `NAME.yaml`, or a directory, `NAME/`, shaped just
 like the config root: its own `config.yaml`, a `profile.yaml` link over it
 once something nests in it, and `profiles/`:
 
 ```
-~/.config/usecode/
+~/.config/uzcode/
   .gitignore                    # profile.yaml, profiles/**/profile.yaml
   config.yaml
   profile.yaml -> profiles/cochroack-wsl
@@ -730,7 +730,7 @@ switching scripts over to the `uz` commands is a good idea.
 | `uz vm` | `uz-vm-local`, arguments and all; with `--provider`, built in (see below) | `vm` |
 | `uz new script`, `unit` | `uz-new-script`, `uz-new-unit` | `shole`, `mkunit` |
 | `uz secret server` | `uz-secret-server` | `secd` |
-| `uz agent api`, `mcp` | `uz-agent-api`, `uz-agent-mcp` | `usecode-agent-api`, `usecode-mcp` |
+| `uz agent api`, `mcp` | `uz-agent-api`, `uz-agent-mcp` | `uzcode-agent-api`, `uzcode-mcp` |
 | `uz agent usage` | built in (OpenRouter and Claude usage) | |
 | `uz terminal` | `uz-terminal-tm`, arguments and all | |
 

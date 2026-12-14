@@ -126,7 +126,7 @@ pub const MAIL_PORTS: [(&str, u16); 5] = [
 /// The label every node has with its name.
 const HOSTNAME: &str = "kubernetes.io/hostname";
 /// The pod annotation that restarts Stalwart when its certificate is renewed.
-const TLS_ANNOTATION: &str = "usecode.dev/tls-not-after";
+const TLS_ANNOTATION: &str = "uzcode.ai/tls-not-after";
 /// Stalwart's own recursive resolver, a sidecar in its pod: DNS blocklists
 /// (Spamhaus, ...) refuse queries that come through public resolvers, so
 /// the spam filter asks the blocklists itself, through it.
@@ -138,7 +138,7 @@ pub const RESOLVER_PORT: u16 = 5335;
 const RESOLVER_UID: u32 = 101;
 const RESOLVER_GID: u32 = 102;
 /// The pod annotation that restarts Stalwart when the resolver's config changes.
-const RESOLVER_ANNOTATION: &str = "usecode.dev/resolver-conf";
+const RESOLVER_ANNOTATION: &str = "uzcode.ai/resolver-conf";
 /// unbound's config: validating, recursive, caching, on the pod's loopback only.
 const RESOLVER_CONF: &str = "\
 server:

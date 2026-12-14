@@ -5,7 +5,7 @@ after the Stalwart mail server on your cluster.
 
 ## Your mail
 
-Accounts are in `~/.config/usecode/mail.yaml`:
+Accounts are in `~/.config/uzcode/mail.yaml`:
 
 ```yaml
 accounts:

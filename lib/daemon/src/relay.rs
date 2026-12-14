@@ -4,7 +4,7 @@
 //! Shells into this cluster's workspaces (`uz ws`), from the console.
 //!
 //! A browser can't reach the cluster, but a controller can reach the
-//! usecode API. So a registered controller keeps one WebSocket open to it
+//! uzcode API. So a registered controller keeps one WebSocket open to it
 //! (`/hosts/connect`, with the host's own secret), says on it which
 //! workspaces there are, and every shell the console opens rides it: the
 //! API sends `open`, `input`, `resize` and `close` for a session as JSON,
@@ -44,7 +44,7 @@ const K3S: &str = "/usr/local/bin/k3s";
 /// The workspaces' namespace and the label on their objects, as `uz ws`
 /// makes them.
 const NAMESPACE: &str = "workspace";
-const LABEL: &str = "usecode.dev/workspace";
+const LABEL: &str = "uzcode.ai/workspace";
 
 /// The most shells this host carries at once.
 pub const MAX_SESSIONS: usize = 16;
@@ -155,7 +155,7 @@ fn workspace_of(deployment: &Value) -> Option<Workspace> {
         .as_array()
         .into_iter()
         .flatten()
-        .find(|e| e["name"] == "USECODE_USER")
+        .find(|e| e["name"] == "UZCODE_USER")
         .and_then(|e| e["value"].as_str())
         .filter(|u| valid_user(u))
         // What the image's entrypoint makes without one.
@@ -403,7 +403,7 @@ fn connect(state: &State) -> Result<std::result::Result<Socket, String>> {
     headers.insert("authorization", auth.parse().ctx("host secret")?);
     headers.insert(
         "user-agent",
-        concat!("usecoded/", env!("USECODE_VERSION"))
+        concat!("uzcoded/", env!("UZCODE_VERSION"))
             .parse()
             .ctx("user agent")?,
     );
@@ -702,11 +702,11 @@ mod tests {
              "status": {}},
             {"metadata": {"labels": {LABEL: "dev"}},
              "spec": {"replicas": 1, "template": {"spec": {"containers": [{"image": "base:1",
-                "env": [{"name": "USECODE_USER", "value": "ada"}]}]}}},
+                "env": [{"name": "UZCODE_USER", "value": "ada"}]}]}}},
              "status": {"readyReplicas": 1}},
             {"metadata": {"labels": {LABEL: "odd"}},
              "spec": {"template": {"spec": {"containers": [{"image": "i",
-                "env": [{"name": "USECODE_USER", "value": "-oops"}]}]}}},
+                "env": [{"name": "UZCODE_USER", "value": "-oops"}]}]}}},
              "status": {}},
             {"metadata": {"labels": {}}, "spec": {}},
         ]});
@@ -726,7 +726,7 @@ mod tests {
         );
     }
 
-    /// Against a running usecode API, when UZ_CALLHOME_TEST_API and
+    /// Against a running uzcode API, when UZ_CALLHOME_TEST_API and
     /// UZ_CALLHOME_TEST_KEY (an API key there) are set; skipped otherwise.
     /// The page's side asks for a shell in a workspace this machine (no
     /// k3s) hasn't got, and hears so from the daemon, through the API.
@@ -748,7 +748,7 @@ mod tests {
         let facts = Facts {
             name: "relay-e2e".into(),
             machine_id: "relay-e2e".into(),
-            version: env!("USECODE_VERSION").into(),
+            version: env!("UZCODE_VERSION").into(),
             arch: std::env::consts::ARCH.into(),
             os: "test".into(),
         };

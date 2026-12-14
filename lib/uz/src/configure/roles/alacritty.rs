@@ -75,7 +75,7 @@ pub fn tasks(plan: &mut Plan, v: &Vars) {
             let shared_copy = copy::content(
                 &ctx,
                 &maximized(&without_import(&without_shell(&text))),
-                &dir.join("usecode.toml"),
+                &dir.join("uzcode.toml"),
                 None,
                 false,
             )
@@ -248,7 +248,7 @@ fn windows_config(appdata: &str, distro: Option<&str>) -> String {
         "{MARKER}; edit local.toml next to this file.\n\
          \n\
          [general]\n\
-         import = ['{appdata}\\alacritty\\usecode.toml', '{appdata}\\alacritty\\theme.toml', '{appdata}\\alacritty\\local.toml']\n\
+         import = ['{appdata}\\alacritty\\uzcode.toml', '{appdata}\\alacritty\\theme.toml', '{appdata}\\alacritty\\local.toml']\n\
          \n\
          [terminal]\n\
          shell = {{ program = \"wsl.exe\", args = [{args}] }}\n"
@@ -263,7 +263,7 @@ mod tests {
     fn windows_config_opens_the_distro() {
         let text = windows_config(r"C:\Users\me\AppData\Roaming", Some("Debian"));
         assert!(text.contains(
-            r"import = ['C:\Users\me\AppData\Roaming\alacritty\usecode.toml', 'C:\Users\me\AppData\Roaming\alacritty\theme.toml', 'C:\Users\me\AppData\Roaming\alacritty\local.toml']"
+            r"import = ['C:\Users\me\AppData\Roaming\alacritty\uzcode.toml', 'C:\Users\me\AppData\Roaming\alacritty\theme.toml', 'C:\Users\me\AppData\Roaming\alacritty\local.toml']"
         ));
         assert!(text.contains(
             r#"shell = { program = "wsl.exe", args = ["-d", "Debian", "--cd", "~", "--", "bash", "--login", "-c", "'tmux new-session -A -s main'"] }"#

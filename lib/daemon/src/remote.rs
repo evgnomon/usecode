@@ -3,9 +3,9 @@
 
 //! Runs things on another host: a [`Target`] stages files in a private
 //! directory there and runs commands against them, as root when they
-//! need it. `uz daemon install` uses it to copy usecoded to a host
-//! and run `usecoded setup` there; `uz net mesh apply` to hand a
-//! member its bundle and run `usecoded join`.
+//! need it. `uz daemon install` uses it to copy uzcoded to a host
+//! and run `uzcoded setup` there; `uz net mesh apply` to hand a
+//! member its bundle and run `uzcoded join`.
 //!
 //! A target reached over ssh takes several ssh invocations (probe, copy,
 //! run, clean up), but the user should only ever authenticate once. So

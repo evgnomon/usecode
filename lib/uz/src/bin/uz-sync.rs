@@ -22,7 +22,7 @@ const SUMMARY: &str = "configure this machine, running independent tasks in para
 /// name, `never` tasks only when asked for. A task's id and its role
 /// (the part before the `/`) can be used as tags, and tags may contain `*`.
 #[derive(Parser)]
-#[command(name = "uz sync", bin_name = "uz sync", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
+#[command(name = "uz sync", bin_name = "uz sync", version = env!("UZCODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// Only run tasks with one of these tags (comma separated or repeated).
     #[arg(short, long, value_name = "TAGS", value_delimiter = ',')]

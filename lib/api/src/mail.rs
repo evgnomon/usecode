@@ -51,7 +51,7 @@ impl Mailer {
                 tracing::info!("mail to {to}: {subject}\n{text}");
                 Ok(())
             }
-            Mailer::Off => bail!("mail is off: set USECODE_AGENT_SMTP_PASSWORD"),
+            Mailer::Off => bail!("mail is off: set UZCODE_AGENT_SMTP_PASSWORD"),
             Mailer::Memory(sent) => {
                 sent.lock().unwrap().push(Sent {
                     to: to.into(),

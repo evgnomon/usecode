@@ -32,7 +32,7 @@ const SUMMARY: &str = "Kubernetes (k3s) on your hosts, and kubectl for them";
 
 const USAGE: &str = "usage: uz kube COMMAND [ARGS...]
 
-Kubernetes on your hosts, run by the usecode daemon there as a k3s
+Kubernetes on your hosts, run by the uzcode daemon there as a k3s
 controller or worker. You say what you want; the daemon downloads k3s,
 starts it, and keeps it running.
 
@@ -48,8 +48,8 @@ starts it, and keeps it running.
                               the node node-restriction.kubernetes.io/
                               zone=ZONE, which a node can't set on itself.
                               ingress, workspace and ci nodes are tainted
-                              usecode.dev/zone=ZONE:NoExecute: only pods of
-                              a namespace labelled usecode.dev/zone=ZONE
+                              uzcode.ai/zone=ZONE:NoExecute: only pods of
+                              a namespace labelled uzcode.ai/zone=ZONE
                               may tolerate it (an admission policy, put on
                               the cluster with the first zone). workspace
                               and ci nodes reach the others on the API and
@@ -113,7 +113,7 @@ starts it, and keeps it running.
                               close the Kubernetes API (6443) to the
                               internet: only the nodes, the bastions that
                               pass it on (a mesh host whose
-                              usecode_gateway has tcp:6443) and the
+                              uzcode_gateway has tcp:6443) and the
                               --from sources reach it. A new cluster is
                               locked from the start; this is for one
                               founded before, or after a new bastion.
@@ -147,7 +147,7 @@ starts it, and keeps it running.
 HOST is an inventory name or any ssh destination ([USER@]HOST or an alias
 from ~/.ssh/config). The daemon has to be on it: `uz daemon install HOST`.
 enable, replace, remove and disable --purge keep each inventory host's
-part (usecode_kube in its host_vars), and a bastion whose usecode_gateway
+part (uzcode_kube in its host_vars), and a bastion whose uzcode_gateway
 names kube-nodes or kube-controllers follows: `uz net mesh apply` runs,
 and the nodes let SSH in from the bastion only.";
 
@@ -559,7 +559,7 @@ fn learn_controllers(settings: &mut Settings, controllers: &[String], own: &str)
 
 /// Whether a new cluster is founded without hardening: `--no-harden`,
 /// else `UZ_NO_HARDEN`, else `no_harden` under `uz:` in the user config
-/// (`~/.config/usecode/config.yaml`). `0`, `false`, `no`, `off` or empty
+/// (`~/.config/uzcode/config.yaml`). `0`, `false`, `no`, `off` or empty
 /// turn it off.
 fn no_harden(flags: &[(&str, &str)]) -> bool {
     if flag(flags, "--no-harden").is_some() {
@@ -1362,7 +1362,7 @@ fn api_bastions(public: &str) -> Result<Vec<String>> {
 
 /// How to get a bastion, for when there is none.
 const NO_BASTION: &str = "no bastion passes the Kubernetes API on, so only the nodes reach it. \
-     Make one: a mesh host whose host_vars say\n\n  usecode_gateway:\n    - \
+     Make one: a mesh host whose host_vars say\n\n  uzcode_gateway:\n    - \
      tcp:6443:kube-controllers\n    - tcp:22:kube-nodes\n\nthen `uz net mesh apply` and \
      `uz kube lock` the controllers again";
 
@@ -1378,7 +1378,7 @@ fn through_bastion(address: &str) -> Result<()> {
         .and_then(|dir| Inventory::load(&dir).ok())
         .map(|inv| inv.settings.interface)
         .filter(|i| !i.is_empty())
-        .unwrap_or_else(|| "wg-usecode".into());
+        .unwrap_or_else(|| "wg-uzcode".into());
     if !std::path::Path::new("/sys/class/net").join(&iface).exists() {
         bail!(
             "this machine isn't in the mesh (no {iface}), so kubectl would go straight to \
@@ -2662,7 +2662,7 @@ fn bracket(addr: &str) -> String {
     }
 }
 
-/// Hand the settings to the host's daemon through `usecoded join`, the
+/// Hand the settings to the host's daemon through `uzcoded join`, the
 /// same way `uz net firewall` does, so the daemon writes the file and
 /// reloads with an answer.
 fn deliver(target: &Target, name: &str, settings: &Settings) -> Result<()> {

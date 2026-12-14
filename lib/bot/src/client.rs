@@ -33,7 +33,7 @@ fn is_repeatable(method: &Method) -> bool {
 static CURSOR: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone, Error)]
-#[error("usecode agent API error {status_code}: {detail}")]
+#[error("uzcode agent API error {status_code}: {detail}")]
 pub struct ApiError {
     pub status_code: u16,
     pub detail: String,
@@ -63,7 +63,7 @@ impl ApiError {
         };
         Self::new(
             503,
-            format!("No usecode agent endpoint reachable ({joined}): {cause}"),
+            format!("No uzcode agent endpoint reachable ({joined}): {cause}"),
         )
     }
 

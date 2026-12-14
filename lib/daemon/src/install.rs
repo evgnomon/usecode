@@ -1,13 +1,13 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `uz daemon install`: puts the usecode daemon on hosts from the
+//! `uz daemon install`: puts the uzcode daemon on hosts from the
 //! control node.
 //!
 //! It only puts the daemon on the host - no mesh, no keys, no vault. For
-//! each host it gets usecoded for the host's architecture - downloaded
-//! from the GitHub release of this uz, or built when run inside a usecode
-//! checkout - copies it over and runs `usecoded setup` there, which installs the binary and
+//! each host it gets uzcoded for the host's architecture - downloaded
+//! from the GitHub release of this uz, or built when run inside a uzcode
+//! checkout - copies it over and runs `uzcoded setup` there, which installs the binary and
 //! the systemd unit (see [`crate::setup`]). Whatever the mesh needs is
 //! the daemon's own business once it runs.
 //!
@@ -32,7 +32,7 @@ use crate::remote::Target;
 const USAGE: &str = "usage: uz daemon install NAME [[USER@]SSH_HOST]
        uz daemon install --all
 
-Install the usecode daemon (binary and systemd service) on a host with
+Install the uzcode daemon (binary and systemd service) on a host with
 systemd. That is all it does: the daemon starts with the mesh off, and
 sets the mesh up itself once `uz net mesh add NAME` and
 `uz net mesh apply` have given it a config.
@@ -44,12 +44,12 @@ sets the mesh up itself once `uz net mesh add NAME` and
   --all     reinstall every host in the inventory, e.g. to roll out a
             new version of the daemon
 
-usecoded comes from the GitHub release of this uz, checked against the
-release's SHA256SUMS. Run from inside a usecode checkout, it is built
+uzcoded comes from the GitHub release of this uz, checked against the
+release's SHA256SUMS. Run from inside a uzcode checkout, it is built
 from the checkout instead. Running it again for a host that is already
 installed reinstalls it.";
 
-pub const SUMMARY: &str = "install the usecode daemon on a host with systemd";
+pub const SUMMARY: &str = "install the uzcode daemon on a host with systemd";
 
 pub fn run(args: &[String]) -> Result<()> {
     match args {
@@ -125,7 +125,7 @@ fn check_target(user: &str, host: &str) -> Result<()> {
     Ok(())
 }
 
-/// Copy usecoded to `host` and run setup there.
+/// Copy uzcoded to `host` and run setup there.
 fn install(root: &Path, builds: &mut Builds, host: &Host) -> Result<()> {
     println!(
         "
@@ -137,19 +137,19 @@ fn install(root: &Path, builds: &mut Builds, host: &Host) -> Result<()> {
     let arch = target.output("uname -m")?;
     let binary = builds.get(root, &arch)?;
 
-    let dir = target.stage(&[("usecoded", binary.as_path())])?;
-    let result = target.run_as_root(&[format!("{dir}/usecoded"), "setup".to_string()]);
+    let dir = target.stage(&[("uzcoded", binary.as_path())])?;
+    let result = target.run_as_root(&[format!("{dir}/uzcoded"), "setup".to_string()]);
     target.remove_all(&dir);
     result
 }
 
-/// usecoded binaries, one per target architecture, so installing on
+/// uzcoded binaries, one per target architecture, so installing on
 /// twenty hosts doesn't mean twenty downloads or compiles.
 #[derive(Default)]
 struct Builds(BTreeMap<String, PathBuf>);
 
 impl Builds {
-    /// A static (musl) usecoded for `arch` as `uname -m` reports it, so
+    /// A static (musl) uzcoded for `arch` as `uname -m` reports it, so
     /// it runs on a target whose libc is older than the control node's:
     /// built from the checkout at `root`, or downloaded when `root` is
     /// empty.
@@ -158,7 +158,7 @@ impl Builds {
             return Ok(path.clone());
         }
         if !matches!(arch, "x86_64" | "aarch64") {
-            bail!("no usecoded for a {arch} host (x86_64 and aarch64 are supported)");
+            bail!("no uzcoded for a {arch} host (x86_64 and aarch64 are supported)");
         }
         let home = std::env::var_os("HOME").ok_or_else(|| err!("HOME is not set"))?;
         let cache = Path::new(&home).join(".cache/uz-daemon");
@@ -172,11 +172,11 @@ impl Builds {
     }
 }
 
-/// Build usecoded for `arch` from the checkout at `root`. Cargo's own
+/// Build uzcoded for `arch` from the checkout at `root`. Cargo's own
 /// incremental state in `cache` makes a rebuild cheap across runs.
 fn build(root: &Path, cache: &Path, arch: &str) -> Result<PathBuf> {
     let triple = format!("{arch}-unknown-linux-musl");
-    println!("building usecoded for {triple}");
+    println!("building uzcoded for {triple}");
     let status = Command::new("cargo")
         .args([
             "build",
@@ -185,7 +185,7 @@ fn build(root: &Path, cache: &Path, arch: &str) -> Result<PathBuf> {
             "-p",
             "uz-daemon",
             "--bin",
-            "usecoded",
+            "uzcoded",
         ])
         .args(["--target", &triple])
         .arg("--target-dir")
@@ -199,21 +199,21 @@ fn build(root: &Path, cache: &Path, arch: &str) -> Result<PathBuf> {
              `rustup target add {triple}`"
         );
     }
-    Ok(cache.join(&triple).join("release/usecoded"))
+    Ok(cache.join(&triple).join("release/uzcoded"))
 }
 
 /// The release this uz came from, set by make (see /Makefile); without
 /// one, the latest release.
 const RELEASE: Option<&str> = option_env!("VERSION");
 
-/// Download `usecoded-ARCH` from the GitHub release into `dir`, checked
+/// Download `uzcoded-ARCH` from the GitHub release into `dir`, checked
 /// against the release's SHA256SUMS.
 fn download(dir: &Path, arch: &str) -> Result<PathBuf> {
     let (base, tag) = match RELEASE.filter(|v| !v.is_empty()) {
         Some(v) => (format!("{RELEASES}/download/v{v}"), format!("v{v}")),
         None => (format!("{RELEASES}/latest/download"), "latest".to_string()),
     };
-    let name = format!("usecoded-{arch}");
+    let name = format!("uzcoded-{arch}");
     println!("downloading {name} from the {tag} release");
 
     // graviola, or ring where this CPU can't run it (see crate::tls).

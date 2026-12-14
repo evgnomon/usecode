@@ -13,7 +13,7 @@ use postgres::Client;
 
 /// uz-db-resources-pods — manage pods via podman from a PostgreSQL resource store.
 #[derive(Parser)]
-#[command(name = "uz-db-resources-pods", version = env!("USECODE_VERSION"))]
+#[command(name = "uz-db-resources-pods", version = env!("UZCODE_VERSION"))]
 struct Cli {
     #[command(subcommand)]
     command: Command,

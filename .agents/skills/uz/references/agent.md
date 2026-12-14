@@ -1,7 +1,7 @@
 # uz agent
 
 `uz` with no command is the coding agent. `uz agent` is its settings and
-servers, all kept in `~/.config/usecode/agent.yaml`.
+servers, all kept in `~/.config/uzcode/agent.yaml`.
 
 Inside a session, use the `chat` and `skill` tools rather than these
 commands: they act on the running session. The commands below change what
@@ -52,7 +52,7 @@ other aliases (`{opus: claude-opus, claude-opus: claude-opus-5.5}`),
 wherever a model is named, including the keys of `model_providers:`.
 A name without a version, after aliases, is the newest of its family any
 provider serves (`opus`, `claude-opus` → the newest `claude-opus-X.Y`). The
-model lists are cached a day in `~/.cache/usecode/models.json`;
+model lists are cached a day in `~/.cache/uzcode/models.json`;
 `uz agent model-update` fetches them now.
 
 Each kind of subagent can have its own model: `uz agent model --sub

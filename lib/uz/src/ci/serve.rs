@@ -83,7 +83,7 @@ pub async fn run(config: Config) -> Result<()> {
     let kube = Kube::in_cluster()?;
     log(&format!(
         "uz ci serve {}: jobs from {} run in {NAMESPACE}{}",
-        env!("USECODE_VERSION"),
+        env!("UZCODE_VERSION"),
         config.setup.forgejo_url,
         if config.setup.zoned {
             ", on the ci zone's nodes"

@@ -27,8 +27,8 @@ changes and cancelling, both through the API.
 
 ```sh
 make -C ../api test-db   # a throwaway Postgres for the API
-USECODE_AGENT_DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/api \
-  USECODE_AGENT_NODE_NAME=api-1 make -C ../api run   # the API on :8000
+UZCODE_AGENT_DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/api \
+  UZCODE_AGENT_NODE_NAME=api-1 make -C ../api run   # the API on :8000
 make serve               # http://localhost:8080
 make dev                 # the pages with hot reload on :5173
 make test
@@ -83,7 +83,7 @@ is prerendered, so new copy and fonts show straight away) or
 
 Alternatively `uz kube sync -t console` reconciles the whole role — image,
 Postgres, Gateway, certificate — and pins a build with
-`-e console_image=$CONTAINER_REGISTRY/usecode-console:<sha>`.
+`-e console_image=$CONTAINER_REGISTRY/uzcode-console:<sha>`.
 
 The `console` role runs it next to its own Postgres on a Hetzner Volume,
 behind the edge (Envoy Gateway) with a Let's Encrypt certificate, on the name your config

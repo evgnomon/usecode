@@ -26,7 +26,7 @@
 //! * `registry_size`: the volume size (default: 10Gi, Hetzner's smallest).
 //!   It can grow later, never shrink: a bigger volume keeps its size.
 //! * `registry_storage_class`: (default: `hcloud-volumes`).
-//! * `registry_user`: the login (default: `usecode`).
+//! * `registry_user`: the login (default: `uzcode`).
 //! * `registry_dns_target`, `registry_dns_zone`: as `forgejo_dns_target`
 //!   and `forgejo_dns_zone` in [`forgejo`](super::forgejo).
 //!
@@ -100,7 +100,7 @@ impl Settings {
             host,
             size: var(vars, "registry_size")?.unwrap_or_else(|| "10Gi".into()),
             class: var(vars, "registry_storage_class")?.unwrap_or_else(|| GENERIC_CLASS.into()),
-            user: var(vars, "registry_user")?.unwrap_or_else(|| "usecode".into()),
+            user: var(vars, "registry_user")?.unwrap_or_else(|| "uzcode".into()),
             dns_target,
             dns_zone,
         })
@@ -679,7 +679,7 @@ mod tests {
             host: Some("registry.example.com".into()),
             size: "10Gi".into(),
             class: GENERIC_CLASS.into(),
-            user: "usecode".into(),
+            user: "uzcode".into(),
             dns_target: None,
             dns_zone: "example.com".into(),
         }

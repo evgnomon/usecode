@@ -4,10 +4,10 @@
 //! `uz net mesh apply [NAME...]`: hands every mesh member (or just the
 //! ones named) what the topology says it should have - its keypair and a
 //! config.toml with every other member as a peer - by running
-//! `usecoded join` on it. The daemon there reloads and its mesh module
+//! `uzcoded join` on it. The daemon there reloads and its mesh module
 //! sets the mesh up; this only delivers.
 //!
-//! Then the hosts behind a bastion (a member's `usecode_gateway` covers
+//! Then the hosts behind a bastion (a member's `uzcode_gateway` covers
 //! their address), in the mesh or not: when the bastion passes SSH on to
 //! one, its firewall settings get the bastion as the only way in to SSH
 //! ([`Settings::ssh_via`]), and its daemon closes SSH to everyone else.

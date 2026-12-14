@@ -1,7 +1,7 @@
 License-Identifier: HGL
 Copyright (C) The Usecode Authors (see AUTHORS)
 
-usecode - Intelligence without overhead
+uzcode - Intelligence without overhead
 ==============================
 
 Use code! When your coding agent can run code, it solves problems better and
@@ -9,10 +9,10 @@ burns fewer tokens doing it, so it has more time left for the interesting
 stuff.
 
 To run code, an agent needs a place to run it; it can't work in a void.
-usecode is that container: machines your agent can spin up, tools it can
+uzcode is that container: machines your agent can spin up, tools it can
 run, and an API it can call.
 
-usecode is open source and freely distributed. The code is right here.
+uzcode is open source and freely distributed. The code is right here.
 
 The easiest way to use it is uzcode.ai. It's already set up and kept
 running, so your agents can start working today:
@@ -20,10 +20,10 @@ running, so your agents can start working today:
   1. Sign in at https://uzcode.ai (free for individuals) and get an API key.
   2. Hand it to your agent. For Claude Code that's one line:
 
-       claude mcp add usecode -e USECODE_MCP_API_KEY=<your key> -- uz-agent-mcp
+       claude mcp add uzcode -e UZCODE_MCP_API_KEY=<your key> -- uz-agent-mcp
 
 Cursor, Codex, Gemini CLI, opencode and friends, see:
-https://github.com/evgnomon/usecode/blob/master/docs/coding-agents.md
+https://git.uzcode.ai/uzcode/uzcode/src/branch/master/docs/coding-agents.md
 
 Upgrades, backups and uptime are on us, not your weekend.
 
@@ -34,7 +34,7 @@ Running it yourself
 The code is here under the HGL General License (COPYING). On a Debian or
 Ubuntu box, put the `uz` and `uz-sync` binaries on your PATH, then:
 
-  uz sync -t usecode -d
+  uz sync -t uzcode -d
 
 It clones this repository, installs what the build needs, then builds and
 installs the rest of the tools. Then run `uz help`.

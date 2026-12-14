@@ -35,12 +35,12 @@ pub(crate) fn user_repo(repo: &str) -> PathBuf {
     ))
 }
 
-/// `rel` in the user config, `~/.config/usecode`, or in the config
+/// `rel` in the user config, `~/.config/uzcode`, or in the config
 /// repository `$HOME/src/github.com/$USER/config` while it is not linked
 /// there yet. A binary install has only the first.
 pub(crate) fn user_config(rel: &str) -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
-    let path = PathBuf::from(format!("{home}/.config/usecode/{rel}"));
+    let path = PathBuf::from(format!("{home}/.config/uzcode/{rel}"));
     if path.exists() {
         path
     } else {

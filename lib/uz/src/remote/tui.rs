@@ -66,7 +66,7 @@ struct RemotesFile {
 
 fn remotes_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
-    PathBuf::from(home).join(".config/usecode/remotes.yaml")
+    PathBuf::from(home).join(".config/uzcode/remotes.yaml")
 }
 
 fn read_remotes() -> Vec<RemoteCfg> {

@@ -114,7 +114,7 @@ A VM is a host like any other, so the rest of uz builds on it (see
 `cluster.md` and `net.md`):
 
 ```bash
-uz daemon install web1                  # the usecode daemon (web1 is already an ssh alias)
+uz daemon install web1                  # the uzcode daemon (web1 is already an ssh alias)
 uz net mesh add web1                    # put it in the WireGuard mesh (control node, in a checkout)
 uz net mesh apply web1                  # hand it its config; the daemon sets the mesh up
 uz kube enable web1 --control           # a one-node k3s cluster, added to kubeconfig

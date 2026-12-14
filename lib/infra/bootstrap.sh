@@ -2,7 +2,7 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 #
-# Bring the current kube context (a usecode k3s cluster) to the desired
+# Bring the current kube context (a uzcode k3s cluster) to the desired
 # state: the edge (Envoy Gateway, `uz kube sync -t envoy_gateway`),
 # cert-manager and its Let's Encrypt issuer, DNS pointing at the nodes the
 # edge answers on, and the nginx test site with its TLS certificate. The

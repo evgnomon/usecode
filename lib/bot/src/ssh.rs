@@ -41,7 +41,7 @@ impl Entry {
     pub fn render(&self) -> String {
         let mut text = MARKER.to_string();
         if let Some(id) = &self.server_id {
-            text.push_str(&format!(" for usecode server {id}"));
+            text.push_str(&format!(" for uzcode server {id}"));
         }
         text.push_str(&format!(
             "\nHost {}\n  Hostname {}\n  IdentityFile {}\n  User {}\n",
@@ -205,7 +205,7 @@ mod tests {
     fn renders_user_key_and_bastion() {
         assert_eq!(
             entry(Some("shadow")).render(),
-            "# Written by uz-agent-mcp for usecode server s1\n\
+            "# Written by uz-agent-mcp for uzcode server s1\n\
              Host web\n  Hostname 1.2.3.4\n  IdentityFile ~/.ssh/id_ed25519\n  User root\n  ProxyJump shadow\n"
         );
         assert!(!entry(None).render().contains("ProxyJump"));

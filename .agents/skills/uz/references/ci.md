@@ -25,12 +25,12 @@ uz ci disable                     # remove the controller, jobs and runners; kee
 uz ci disable --purge             # and the token, the uz-ci account and ci-system
 ```
 
-- Pools live in the user config first, `~/.config/usecode/kube/<context>/ci.yaml`:
+- Pools live in the user config first, `~/.config/uzcode/kube/<context>/ci.yaml`:
   `up`, `down` and `save` write it, `up`, `down`, `apply` and `enable` deliver
   it to the `ci-system/ci-pools` ConfigMap, which the controller reads every
   five seconds.
 - A pool has a scope (`ORG` or `OWNER/REPO`, default the pool's name), labels
-  (`--label NAME=IMAGE`, repeatable, default `debian=<registry_host>/usecode-base:latest`),
+  (`--label NAME=IMAGE`, repeatable, default `debian=<registry_host>/uzcode-base:latest`),
   `--max` jobs at once (default 2), `--cpu`, `--memory` and `--timeout`
   (default 3h). `up` on an existing pool changes only what it is given.
   Every flag also works as `UZ_<FLAG>` or under `uz:` in `config.yaml`.
@@ -38,7 +38,7 @@ uz ci disable --purge             # and the token, the uz-ci account and ci-syst
   itself (the runner's `host` mode), as root in a user namespace of its own.
   The runner and a CA bundle are copied in from the controller's image, so
   any image with a shell works; JavaScript actions (`actions/checkout`) need
-  `node`, which `usecode-base` has.
+  `node`, which `uzcode-base` has.
 - The controller acts as the Forgejo account `uz-ci`, a site admin that
   `enable` makes once, with a token (`write:organization,write:repository`)
   kept in `ci-system/forgejo-token`. Its service account may only make, read

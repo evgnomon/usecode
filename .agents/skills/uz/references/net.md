@@ -4,7 +4,7 @@ Mesh networks, VPNs, firewalls and DNS lookups.
 
 ## uz net mesh (WireGuard)
 
-The usual way: from the control node, in a usecode checkout, put hosts in the
+The usual way: from the control node, in a uzcode checkout, put hosts in the
 mesh and hand them their config; the daemon on each sets it up.
 
 ```bash
@@ -34,8 +34,8 @@ Config is `/etc/uz/config.toml` (0600, root); keys are under
 ## uz net firewall
 
 Default-deny inbound, IPv4 and IPv6, everything but SSH closed unless allowed.
-Changes are kept in the inventory first (`usecode_firewall` in
-`~/.config/usecode/inventory/host_vars/HOST.yml`), then go to
+Changes are kept in the inventory first (`uzcode_firewall` in
+`~/.config/uzcode/inventory/host_vars/HOST.yml`), then go to
 `/etc/uz/firewall.toml` on the host and the daemon reloads. Look there for a
 host's firewall config (DDNS names in `wg_from`/`ssh_from` included), not
 only on the host.

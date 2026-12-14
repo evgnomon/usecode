@@ -1,8 +1,8 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! The usecode daemon and its tools. `usecoded` is the one binary on
-//! every host: `usecoded run` is the daemon ([`daemon`]), which grows by
+//! The uzcode daemon and its tools. `uzcoded` is the one binary on
+//! every host: `uzcoded run` is the daemon ([`daemon`]), which grows by
 //! modules - the WireGuard mesh, the firewall, Kubernetes (k3s) and calling
 //! home to uzcode.ai. `uz-daemon-ctl` puts it on a host
 //! from the control node (`uz daemon install`) and reloads it there

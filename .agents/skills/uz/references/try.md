@@ -84,7 +84,7 @@ cd "$dest"
 ## Settings
 
 Each is `UZ_<NAME>` in the environment, or `<name>:` under `uz:` in
-`~/.config/usecode/config.yaml`; the old `TRY_PATH`/`TRY_PROJECTS` still work.
+`~/.config/uzcode/config.yaml`; the old `TRY_PATH`/`TRY_PROJECTS` still work.
 
 - `UZ_TRY_PATH`: the tries directory (default `~/src/github.com/$USER/tries`).
 - `UZ_TRY_PROJECTS`: where tries graduate to (default: the tries' parent).

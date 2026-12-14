@@ -22,13 +22,13 @@
     }
   },
   "mcp": {
-    "usecode": {
+    "uzcode": {
       "type": "local",
       "command": [
         "uz-agent-mcp"
       ],
       "environment": {
-        "USECODE_MCP_API_BASE_URL": "http://localhost:8430/api"
+        "UZCODE_MCP_API_BASE_URL": "http://localhost:8430/api"
       },
       "enabled": true
     }

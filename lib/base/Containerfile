@@ -64,8 +64,8 @@ RUN rm -f /etc/motd /etc/update-motd.d/* \
 # you log in as yourself.
 RUN rm -f /etc/ssh/ssh_host_*
 
-COPY sshd_config /etc/ssh/sshd_config.d/usecode.conf
-COPY entrypoint.sh /usr/local/sbin/usecode-workspace
+COPY sshd_config /etc/ssh/sshd_config.d/uzcode.conf
+COPY entrypoint.sh /usr/local/sbin/uzcode-workspace
 
 EXPOSE 22
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/sbin/usecode-workspace"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/sbin/uzcode-workspace"]

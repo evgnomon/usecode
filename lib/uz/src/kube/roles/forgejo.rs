@@ -32,7 +32,7 @@
 //! * `forgejo_admin`: who runs the site. With `forgejo_oidc`, an account
 //!   from the issuer, e.g. `evgnomon`: once it has logged in for the first
 //!   time, the role makes it the site admin (default: nobody). Without it,
-//!   the local admin login (default: `usecode`).
+//!   the local admin login (default: `uzcode`).
 //! * `forgejo_admin_email`: the local admin's email, without `forgejo_oidc`
 //!   only (default: `admin@<forgejo_host>`).
 //! * `forgejo_ssh_port`: serve git over SSH on this port of the edge (of
@@ -56,7 +56,7 @@
 //!   none. Without it, nobody signs up, and the admin makes the accounts.
 //! * `forgejo_oidc_namespace`: where the issuer reads its clients from, the
 //!   `oidc-clients` secret (default: `console`, on the same cluster).
-//! * `forgejo_name`: the site's name in titles and mails (default: `usecode`).
+//! * `forgejo_name`: the site's name in titles and mails (default: `uzcode`).
 //! * `forgejo_mail_from`: the mail account notifications go out from, e.g.
 //!   `git@example.com` (default: `git@<forgejo_dns_zone>`; empty turns mail
 //!   off). Forgejo logs in to it with the password from `FORGEJO_SMTP_PASSWORD`
@@ -75,7 +75,7 @@
 //!   told: repositories, LFS, packages, attachments, artifacts (default:
 //!   1GiB; -1 for no limit).
 //! * `forgejo_uncapped`: the accounts and organizations with no quota,
-//!   besides `forgejo_admin` (default: `[usecode]`). The role puts them in
+//!   besides `forgejo_admin` (default: `[uzcode]`). The role puts them in
 //!   Forgejo's `uncapped` quota group; one that doesn't exist yet is put
 //!   there on a later run.
 //!
@@ -87,7 +87,7 @@
 //! of the Forgejo that runs (15.0.x for 15.0), so a security release shows
 //! up in `uz kube sync -C -t forgejo`; it names the chart that carries it.
 //!
-//! It wears usecode's colours: the console's icon is the logo and favicon
+//! It wears uzcode's colours: the console's icon is the logo and favicon
 //! (from the `forgejo-brand` ConfigMap, over Forgejo's own in
 //! `$GITEA_CUSTOM/public/assets/img`), the icon's amber is the primary
 //! colour of the light, dark and auto themes (`forgejo-theme`, a
@@ -98,7 +98,7 @@
 //! Without `forgejo_oidc`, the admin password is made once, at random, and
 //! kept in forgejo/forgejo-admin: the secret is the source of truth, so changing it
 //! is editing the secret and restarting the deployment. So is the client
-//! secret Forgejo logs in to the issuer with, in forgejo/forgejo-oauth-usecode;
+//! secret Forgejo logs in to the issuer with, in forgejo/forgejo-oauth-uzcode;
 //! the role hands it to the issuer as the `forgejo` key of its
 //! `oidc-clients` secret, with the address to send people back to.
 
@@ -176,11 +176,11 @@ const SSH_LISTEN_PORT: u16 = 2222;
 const SSH_SERVICE: &str = "forgejo-ssh";
 /// The OpenID Connect login source: its name is in the callback's path and
 /// on the button.
-const OIDC_SOURCE: &str = "usecode";
+const OIDC_SOURCE: &str = "uzcode";
 /// The client id Forgejo has with the issuer, and its key in oidc-clients.
 const OIDC_CLIENT_ID: &str = "forgejo";
 /// The client id and secret, as the chart reads them (`key`, `secret`).
-const OAUTH_SECRET: &str = "forgejo-oauth-usecode";
+const OAUTH_SECRET: &str = "forgejo-oauth-uzcode";
 /// The ConfigMap with the logo and favicons, and where Forgejo looks for
 /// them (`$GITEA_CUSTOM` is /data/gitea in the chart).
 const BRAND: &str = "forgejo-brand";
@@ -190,7 +190,7 @@ const ICON_SVG: &str = include_str!("../../../../console/public/icon.svg");
 const ICON_192: &[u8] = include_bytes!("../../../../console/public/icon-192.png");
 const ICON_512: &[u8] = include_bytes!("../../../../console/public/icon-512.png");
 const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../../../../console/public/apple-touch-icon.png");
-/// The ConfigMap with the `custom/header` template that puts usecode's
+/// The ConfigMap with the `custom/header` template that puts uzcode's
 /// amber over Forgejo's orange, and where Forgejo looks for it.
 const THEME: &str = "forgejo-theme";
 const THEME_DIR: &str = "/data/gitea/templates/custom";
@@ -325,7 +325,7 @@ impl Settings {
         let admin = admin
             .map(|a| a.trim().to_string())
             .filter(|a| !a.is_empty())
-            .or_else(|| oidc.is_none().then(|| "usecode".into()));
+            .or_else(|| oidc.is_none().then(|| "uzcode".into()));
         let repo_limit: i64 = var(vars, "forgejo_repo_limit")?.unwrap_or(5);
         if repo_limit < -1 {
             bail!("forgejo_repo_limit is a number of repositories, or -1 for no limit");
@@ -340,7 +340,7 @@ impl Settings {
             bail!("forgejo_quota is a size like 1GiB, or -1 for no limit");
         }
         let uncapped: Vec<String> =
-            var(vars, "forgejo_uncapped")?.unwrap_or_else(|| vec!["usecode".into()]);
+            var(vars, "forgejo_uncapped")?.unwrap_or_else(|| vec!["uzcode".into()]);
         Ok(Settings {
             old_hosts,
             repo_limit,
@@ -363,7 +363,7 @@ impl Settings {
             oidc,
             oidc_namespace: var(vars, "forgejo_oidc_namespace")?
                 .unwrap_or_else(|| CONSOLE_NAMESPACE.into()),
-            name: var(vars, "forgejo_name")?.unwrap_or_else(|| "usecode".into()),
+            name: var(vars, "forgejo_name")?.unwrap_or_else(|| "uzcode".into()),
             mail_from: match var::<String>(vars, "forgejo_mail_from")? {
                 Some(from) => Some(from.trim().to_lowercase()).filter(|f| !f.is_empty()),
                 None => Some(format!("git@{dns_zone}")),
@@ -456,7 +456,7 @@ impl Settings {
                 ]}]
             }}},
             "gitea": {
-                "podAnnotations": {"usecode.dev/theme": theme_version()},
+                "podAnnotations": {"uzcode.ai/theme": theme_version()},
                 "admin": {
                     "existingSecret": ADMIN_SECRET,
                     "email": self.admin_email,
@@ -475,7 +475,7 @@ impl Settings {
             },
             // The Gateway and its routes, next to the chart's own objects.
             "extraDeploy": extra,
-            // usecode's logo, favicons and colours over Forgejo's.
+            // uzcode's logo, favicons and colours over Forgejo's.
             "extraVolumes": [
                 {"name": "brand", "configMap": {"name": BRAND}},
                 {"name": "theme", "configMap": {"name": THEME}},
@@ -1148,7 +1148,7 @@ async fn smtp(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
 }
 
 /// Forgejo's client with the issuer: its secret made once, in
-/// forgejo/forgejo-oauth-usecode, and handed to the issuer with the address
+/// forgejo/forgejo-oauth-uzcode, and handed to the issuer with the address
 /// to send people back to, as the `forgejo` key of its oidc-clients secret.
 async fn oidc_client(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
     let ns = s.oidc_namespace.as_str();
@@ -1920,7 +1920,7 @@ mod tests {
             old_hosts: Vec::new(),
             size: "10Gi".into(),
             class: GENERIC_CLASS.into(),
-            admin: Some("usecode".into()),
+            admin: Some("uzcode".into()),
             admin_email: "admin@git.example.com".into(),
             ssh_port,
             version: CHART_VERSION.into(),
@@ -1929,14 +1929,14 @@ mod tests {
             dns_zone: "example.com".into(),
             oidc: None,
             oidc_namespace: "console".into(),
-            name: "usecode".into(),
+            name: "uzcode".into(),
             mail_from: Some("git@example.com".into()),
             smtp_host: "mail.example.com".into(),
             smtp_port: 465,
             smtp_password: None,
             repo_limit: 5,
             quota: "1GiB".into(),
-            uncapped: vec!["usecode".into()],
+            uncapped: vec!["uzcode".into()],
         }
     }
 
@@ -1960,10 +1960,10 @@ mod tests {
         }
         let s = Settings {
             admin: Some("Evgnomon".into()),
-            uncapped: vec!["usecode".into(), "evgnomon".into()],
+            uncapped: vec!["uzcode".into(), "evgnomon".into()],
             ..settings(None)
         };
-        assert_eq!(s.uncapped(), ["Evgnomon", "usecode"]);
+        assert_eq!(s.uncapped(), ["Evgnomon", "uzcode"]);
         let none = Settings {
             admin: None,
             uncapped: vec![],
@@ -1992,7 +1992,7 @@ mod tests {
         assert_eq!(mailer["PROTOCOL"], "smtps");
         assert_eq!(mailer["SMTP_ADDR"], "mail.example.com");
         assert_eq!(mailer["USER"], "git@example.com");
-        assert_eq!(mailer["FROM"], "usecode <git@example.com>");
+        assert_eq!(mailer["FROM"], "uzcode <git@example.com>");
         assert_eq!(mailer["PASSWD"], Value::Null);
         assert_eq!(v["gitea"]["config"]["service"]["ENABLE_NOTIFY_MAIL"], true);
         let env = &v["gitea"]["additionalConfigFromEnvs"][0];
@@ -2019,9 +2019,9 @@ mod tests {
     }
 
     #[test]
-    fn wears_usecode_colours() {
+    fn wears_uzcode_colours() {
         let v = settings(None).values();
-        assert_eq!(v["gitea"]["config"]["APP_NAME"], "usecode");
+        assert_eq!(v["gitea"]["config"]["APP_NAME"], "uzcode");
         assert_eq!(v["gitea"]["config"]["server"]["LANDING_PAGE"], "login");
         assert_eq!(
             v["gitea"]["config"]["other"]["SHOW_FOOTER_POWERED_BY"],
@@ -2058,7 +2058,7 @@ mod tests {
         assert_eq!(v["extraVolumes"][1]["configMap"]["name"], THEME);
         assert_eq!(v["extraContainerVolumeMounts"][1]["mountPath"], THEME_DIR);
         assert_eq!(
-            v["gitea"]["podAnnotations"]["usecode.dev/theme"],
+            v["gitea"]["podAnnotations"]["uzcode.ai/theme"],
             theme_version()
         );
     }
@@ -2107,7 +2107,7 @@ mod tests {
         );
         assert_eq!(
             s.callback(),
-            "https://git.example.com/user/oauth2/usecode/callback"
+            "https://git.example.com/user/oauth2/uzcode/callback"
         );
     }
 
@@ -2155,9 +2155,9 @@ mod tests {
     fn reads_the_user_table() {
         let table = "2025/01/01 WARN something\n\
                      ID   Username Email               IsActive IsAdmin 2FA\n\
-                     1    usecode  admin@git.example.com true   true    false\n\
+                     1    uzcode  admin@git.example.com true   true    false\n\
                      2    Evgnomon e@example.com         true   false   false\n";
-        assert_eq!(usernames(table), ["usecode", "evgnomon"]);
+        assert_eq!(usernames(table), ["uzcode", "evgnomon"]);
         assert!(usernames("no table").is_empty());
     }
 

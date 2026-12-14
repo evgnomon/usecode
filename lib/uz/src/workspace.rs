@@ -13,7 +13,7 @@
 //! A workspace runs code nobody vouched for, as root if it likes, so once
 //! the cluster has a `workspace` zone (`uz kube enable HOST --zone
 //! workspace`, ADR-0001) the pods run on its nodes and nowhere else: the
-//! namespace is labelled `usecode.dev/zone=workspace`, which lets its pods
+//! namespace is labelled `uzcode.ai/zone=workspace`, which lets its pods
 //! tolerate the zone's taint.
 //!
 //! Root in a workspace is not root on the node: the pod runs in a user
@@ -46,9 +46,9 @@ pub const NAMESPACE: &str = "workspace";
 /// The login to `registry_host` the pods pull the image with.
 pub const PULL_SECRET: &str = "registry";
 /// The label every workspace object carries, with the workspace's name.
-pub const LABEL: &str = "usecode.dev/workspace";
+pub const LABEL: &str = "uzcode.ai/workspace";
 /// The annotation on the pods with the fingerprint of the keys.
-const KEYS_FINGERPRINT: &str = "usecode.dev/keys-fingerprint";
+const KEYS_FINGERPRINT: &str = "uzcode.ai/keys-fingerprint";
 pub const SSH_PORT: u16 = 22;
 /// The zone (ADR-0001) the workspaces run in once the cluster has one:
 /// its nodes are labelled [`ZONE_LABEL`]`=workspace` and tainted
@@ -377,15 +377,15 @@ pub fn manifests(spec: &Spec, keys: &str) -> Vec<Value> {
             "image": spec.image,
             "imagePullPolicy": if spec.image.ends_with(":latest") { "Always" } else { "IfNotPresent" },
             "env": [
-                {"name": "USECODE_USER", "value": spec.user.name},
-                {"name": "USECODE_UID", "value": spec.user.uid.to_string()},
+                {"name": "UZCODE_USER", "value": spec.user.name},
+                {"name": "UZCODE_UID", "value": spec.user.uid.to_string()},
             ],
             "ports": [{"name": "ssh", "containerPort": SSH_PORT}],
             "resources": {"requests": requests},
             "readinessProbe": {"tcpSocket": {"port": SSH_PORT}, "periodSeconds": 5},
             "volumeMounts": [
                 {"name": "home", "mountPath": "/home"},
-                {"name": "keys", "mountPath": "/etc/usecode", "readOnly": true},
+                {"name": "keys", "mountPath": "/etc/uzcode", "readOnly": true},
             ],
         }],
         "volumes": [
@@ -605,7 +605,7 @@ mod tests {
     fn spec() -> Spec {
         Spec {
             name: "ada".into(),
-            image: "registry.example.com/usecode-base:latest".into(),
+            image: "registry.example.com/uzcode-base:latest".into(),
             user: User {
                 name: "hg".into(),
                 uid: 1001,
@@ -642,8 +642,8 @@ mod tests {
         assert_eq!(pod["containers"][0]["imagePullPolicy"], "Always");
         assert_eq!(pod["containers"][0]["resources"]["requests"]["cpu"], "2");
         let env = &pod["containers"][0]["env"];
-        assert_eq!(env[0], json!({"name": "USECODE_USER", "value": "hg"}));
-        assert_eq!(env[1], json!({"name": "USECODE_UID", "value": "1001"}));
+        assert_eq!(env[0], json!({"name": "UZCODE_USER", "value": "hg"}));
+        assert_eq!(env[1], json!({"name": "UZCODE_UID", "value": "1001"}));
         assert_eq!(
             pod["volumes"][0]["persistentVolumeClaim"]["claimName"],
             "ws-ada"
@@ -681,12 +681,12 @@ mod tests {
         assert_eq!(pod["nodeSelector"], json!({ZONE_LABEL: "workspace"}));
         assert_eq!(
             pod["tolerations"],
-            json!([{"key": "usecode.dev/zone", "operator": "Equal",
+            json!([{"key": "uzcode.ai/zone", "operator": "Equal",
                     "value": "workspace", "effect": "NoExecute"}])
         );
         // The namespace is what lets the pod tolerate the zone.
         assert_eq!(
-            namespace()["metadata"]["labels"]["usecode.dev/zone"],
+            namespace()["metadata"]["labels"]["uzcode.ai/zone"],
             "workspace"
         );
     }
@@ -777,7 +777,7 @@ mod tests {
         let envoys = &egress[2];
         assert_eq!(
             envoys["to"][0]["podSelector"]["matchLabels"][OWNING_CLASS],
-            "usecode"
+            "uzcode"
         );
         assert_eq!(
             envoys["ports"],

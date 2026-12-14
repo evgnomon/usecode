@@ -2,10 +2,10 @@
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
 [package]
-name = "usecode-mcp"
+name = "uzcode-mcp"
 version = "0.1.0"
 edition.workspace = true
-description = "MCP server for operating usecode agent"
+description = "MCP server for operating uzcode agent"
 license.workspace = true
 authors.workspace = true
 

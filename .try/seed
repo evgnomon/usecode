@@ -2,7 +2,7 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 #
-# Run by `try . <name>` in a new worktree of usecode: start its target/ from
+# Run by `try . <name>` in a new worktree of uzcode: start its target/ from
 # the compiled dependencies of the checkout it came from ($TRY_SOURCE), so the
 # first build only compiles the workspace crates. Those rebuild anyway (their
 # sources are newer than what's copied), so their binaries and test

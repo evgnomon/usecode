@@ -66,7 +66,7 @@ pub fn router(app: Arc<App>) -> Router {
 }
 
 /// The origins whose pages may call the API with the browser's cookies:
-/// the console's, and any in USECODE_AGENT_CORS_ORIGINS.
+/// the console's, and any in UZCODE_AGENT_CORS_ORIGINS.
 fn allowed_origins(settings: &Settings) -> Vec<String> {
     let mut origins = settings.cors_origins.clone();
     origins.push(settings.console_url.clone());
@@ -115,7 +115,7 @@ const STATIC_FILES: &[(&str, &str, &str)] = &[
         "text/css; charset=utf-8",
         include_str!("../../static/css/app.css"),
     ),
-    // usecode's icon, the console's (made by lib/console/scripts/icons.sh).
+    // uzcode's icon, the console's (made by lib/console/scripts/icons.sh).
     (
         "icon.svg",
         "image/svg+xml",

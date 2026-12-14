@@ -1,6 +1,6 @@
 # uz daemon and uz kube
 
-Every host runs one service, `usecode.service` (`usecoded run`), and features
+Every host runs one service, `uzcode.service` (`uzcoded run`), and features
 are modules of it: the WireGuard mesh, k3s, the firewall. uz only puts the
 daemon on a host and hands it files; the daemon sets things up itself and
 retries until it can.
@@ -16,11 +16,11 @@ uz daemon install web1 root@203.0.113.5 # name, and where ssh reaches it
 uz daemon install --all                 # reinstall every inventory host (roll out a new version)
 uz daemon reload web1 web2              # converge every module now, and say how each did
 uz daemon reload --all
-uz daemon register web1                 # have it call home to usecode.dev (needs UZ_USECODE_API_KEY)
+uz daemon register web1                 # have it call home to usecode.dev (needs UZ_UZCODE_API_KEY)
 ```
 
-`install` takes `usecoded` from the GitHub release of this uz, checked
-against SHA256SUMS; run inside a usecode checkout, it builds it from the
+`install` takes `uzcoded` from the GitHub release of this uz, checked
+against SHA256SUMS; run inside a uzcode checkout, it builds it from the
 checkout instead. Running it again reinstalls. The mesh stays off until
 `uz net mesh add` and `apply` (see `net.md`).
 
@@ -61,7 +61,7 @@ NetworkPolicy), and a probe of every node's public addresses from this
 machine. The probe pods come and go in check mode too.
 
 A new cluster's API is locked from the start: only the nodes and the
-bastions (mesh hosts whose `usecode_gateway` has `tcp:6443`) reach 6443,
+bastions (mesh hosts whose `uzcode_gateway` has `tcp:6443`) reach 6443,
 and etcd takes the controllers only. `connect` needs this machine in the
 mesh and a bastion passing 6443 on, so kubectl never goes straight to a
 controller. `lock` is for a cluster founded before that, or after a new

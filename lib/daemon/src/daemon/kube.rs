@@ -358,7 +358,7 @@ fn installed_version() -> Option<String> {
 fn install(settings: &Settings, role: &Role) -> Result<()> {
     host::ensure_tools(&[("curl", "curl")])?;
     let dir = tempfile::Builder::new()
-        .prefix("usecoded-k3s-")
+        .prefix("uzcoded-k3s-")
         .tempdir()
         .ctx("create a download directory")?;
     let script = dir.path().join("install.sh");

@@ -3,16 +3,16 @@ License-Identifier: HGL
 Copyright (C) The Usecode Authors (see AUTHORS)
 -->
 
-# Use usecode from your coding agent
+# Use uzcode from your coding agent
 
-Your coding agent is already good at writing code. Give it usecode and it can
+Your coding agent is already good at writing code. Give it uzcode and it can
 also spin up servers, run the AI model container and look after its own
 workspace, all from the same chat. You just ask in plain words ("make me a
 small Ubuntu box", "start the model") and it picks the right tools.
 
 It works through `uz-agent-mcp`, a small MCP server that talks to
 [uzcode.ai](https://uzcode.ai) out of the box. Set it up once and every
-session gets the usecode tools.
+session gets the uzcode tools.
 
 ## What you need
 
@@ -33,31 +33,31 @@ you got from uzcode.ai.
 One line:
 
 ```bash
-claude mcp add usecode -e USECODE_MCP_API_KEY=<your API key> -- uz-agent-mcp
+claude mcp add uzcode -e UZCODE_MCP_API_KEY=<your API key> -- uz-agent-mcp
 ```
 
 Check it with `claude mcp list`, or run `/mcp` inside a session. To remove it:
-`claude mcp remove usecode`.
+`claude mcp remove uzcode`.
 
 ## Claude Desktop
 
-Open **Settings → Developer → Edit Config** and add usecode to
+Open **Settings → Developer → Edit Config** and add uzcode to
 `claude_desktop_config.json`:
 
 ```json
 {
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "command": "uz-agent-mcp",
       "env": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
 }
 ```
 
-Restart Claude Desktop and the usecode tools show up in the tools menu.
+Restart Claude Desktop and the uzcode tools show up in the tools menu.
 
 ## Cursor
 
@@ -67,10 +67,10 @@ just one):
 ```json
 {
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "command": "uz-agent-mcp",
       "env": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
@@ -87,11 +87,11 @@ workspace:
 ```json
 {
   "servers": {
-    "usecode": {
+    "uzcode": {
       "type": "stdio",
       "command": "uz-agent-mcp",
       "env": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
@@ -100,41 +100,41 @@ workspace:
 
 Click the **Start** codelens above the entry, or run **MCP: List Servers** from
 the Command Palette. Since this file often gets committed, you may prefer to
-keep the key out of it and set `USECODE_MCP_API_KEY` in your shell instead.
+keep the key out of it and set `UZCODE_MCP_API_KEY` in your shell instead.
 
 ## GitHub Copilot CLI
 
 ```bash
-copilot mcp add usecode --env USECODE_MCP_API_KEY=<your API key> -- uz-agent-mcp
+copilot mcp add uzcode --env UZCODE_MCP_API_KEY=<your API key> -- uz-agent-mcp
 ```
 
-Check it with `copilot mcp list`. To remove it: `copilot mcp remove usecode`.
+Check it with `copilot mcp list`. To remove it: `copilot mcp remove uzcode`.
 
 ## OpenAI Codex CLI
 
 ```bash
-codex mcp add usecode --env USECODE_MCP_API_KEY=<your API key> -- uz-agent-mcp
+codex mcp add uzcode --env UZCODE_MCP_API_KEY=<your API key> -- uz-agent-mcp
 ```
 
 Or add it to `~/.codex/config.toml` by hand:
 
 ```toml
-[mcp_servers.usecode]
+[mcp_servers.uzcode]
 command = "uz-agent-mcp"
-env = { USECODE_MCP_API_KEY = "<your API key>" }
+env = { UZCODE_MCP_API_KEY = "<your API key>" }
 ```
 
 ## Gemini CLI
 
-Add usecode to `~/.gemini/settings.json`:
+Add uzcode to `~/.gemini/settings.json`:
 
 ```json
 {
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "command": "uz-agent-mcp",
       "env": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
@@ -150,11 +150,11 @@ Add this to your Zed `settings.json`:
 ```json
 {
   "context_servers": {
-    "usecode": {
+    "uzcode": {
       "command": "uz-agent-mcp",
       "args": [],
       "env": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
@@ -163,42 +163,42 @@ Add this to your Zed `settings.json`:
 
 ## opencode
 
-Add usecode to `~/.config/opencode/opencode.json` (for every project) or
+Add uzcode to `~/.config/opencode/opencode.json` (for every project) or
 `opencode.json` at the root of a project:
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "usecode": {
+    "uzcode": {
       "type": "local",
       "command": ["uz-agent-mcp"],
       "enabled": true,
       "environment": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
 }
 ```
 
-It pairs nicely with a local model: the agent can start usecode's model
+It pairs nicely with a local model: the agent can start uzcode's model
 container and then use it.
 
 ## Crush
 
-Add usecode to `~/.config/crush/crush.json` (for every project) or
+Add uzcode to `~/.config/crush/crush.json` (for every project) or
 `crush.json` at the root of a project:
 
 ```json
 {
   "$schema": "https://charm.land/crush.json",
   "mcp": {
-    "usecode": {
+    "uzcode": {
       "type": "stdio",
       "command": "uz-agent-mcp",
       "env": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
@@ -207,15 +207,15 @@ Add usecode to `~/.config/crush/crush.json` (for every project) or
 
 ## Windsurf
 
-Add usecode to `~/.codeium/windsurf/mcp_config.json`:
+Add uzcode to `~/.codeium/windsurf/mcp_config.json`:
 
 ```json
 {
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "command": "uz-agent-mcp",
       "env": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
@@ -234,10 +234,10 @@ project. Then add:
 ```json
 {
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "command": "uz-agent-mcp",
       "env": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
@@ -246,29 +246,29 @@ project. Then add:
 
 ## Grok Build
 
-Add usecode to `~/.grok/config.toml` (for every project) or
+Add uzcode to `~/.grok/config.toml` (for every project) or
 `.grok/config.toml` in a project:
 
 ```toml
-[mcp_servers.usecode]
+[mcp_servers.uzcode]
 command = "uz-agent-mcp"
-env = { USECODE_MCP_API_KEY = "<your API key>" }
+env = { UZCODE_MCP_API_KEY = "<your API key>" }
 ```
 
 Run `grok inspect` to check that it was picked up.
 
 ## Muse Code
 
-Add usecode to `~/.config/muse/settings.json`:
+Add uzcode to `~/.config/muse/settings.json`:
 
 ```json
 {
   "mcp_servers": {
-    "usecode": {
+    "uzcode": {
       "transport": "stdio",
       "command": "uz-agent-mcp",
       "env": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
@@ -276,36 +276,36 @@ Add usecode to `~/.config/muse/settings.json`:
 ```
 
 Muse Code stops a run if a server it needs doesn't start. If you'd rather it
-carry on without usecode, add `"mode": "optional"`.
+carry on without uzcode, add `"mode": "optional"`.
 
 ## Hermes Agent
 
-Add usecode to `~/.hermes/config.yaml`:
+Add uzcode to `~/.hermes/config.yaml`:
 
 ```yaml
 mcp_servers:
-  usecode:
+  uzcode:
     command: "uz-agent-mcp"
     env:
-      USECODE_MCP_API_KEY: "<your API key>"
+      UZCODE_MCP_API_KEY: "<your API key>"
 ```
 
-Check it with `hermes mcp test usecode`, or run `/reload-mcp` in a session
+Check it with `hermes mcp test uzcode`, or run `/reload-mcp` in a session
 after editing.
 
 ## Oh My Pi
 
 Plain pi leaves out MCP on purpose, but its fork Oh My Pi (`omp`) supports it.
-Add usecode to `~/.omp/agent/mcp.json` (for every project) or `.omp/mcp.json`
+Add uzcode to `~/.omp/agent/mcp.json` (for every project) or `.omp/mcp.json`
 in a project:
 
 ```json
 {
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "command": "uz-agent-mcp",
       "env": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
@@ -313,14 +313,14 @@ in a project:
 ```
 
 Or run `/mcp add` in a session and follow the prompts. Check it with
-`/mcp test usecode`.
+`/mcp test uzcode`.
 
 ## OpenClaw
 
 One line:
 
 ```bash
-openclaw mcp add usecode --command uz-agent-mcp --env USECODE_MCP_API_KEY=<your API key>
+openclaw mcp add uzcode --command uz-agent-mcp --env UZCODE_MCP_API_KEY=<your API key>
 ```
 
 This saves it under `mcp.servers` in your OpenClaw config.
@@ -328,7 +328,7 @@ This saves it under `mcp.servers` in your OpenClaw config.
 ## Ori
 
 Ori (from OpenRouter) doesn't run MCP servers itself. It launches another agent,
-such as Claude Code, Codex or Cline. Set up usecode in that agent as shown
+such as Claude Code, Codex or Cline. Set up uzcode in that agent as shown
 above and it's there whenever Ori starts it.
 
 ## Any other MCP client
@@ -339,10 +339,10 @@ it. Most clients take something close to this:
 ```json
 {
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "command": "uz-agent-mcp",
       "env": {
-        "USECODE_MCP_API_KEY": "<your API key>"
+        "UZCODE_MCP_API_KEY": "<your API key>"
       }
     }
   }
@@ -353,7 +353,7 @@ it. Most clients take something close to this:
 
 Once it's connected, try asking your agent:
 
-- "Check that usecode is healthy."
+- "Check that uzcode is healthy."
 - "What server types can I create?"
 - "Create a small Ubuntu server called `sandbox`, then tell me when it's up."
 - "Start the AI model container."
@@ -361,11 +361,11 @@ Once it's connected, try asking your agent:
 ## A few handy tips
 
 - **Running your own stack?** Point the agent at it instead of uzcode.ai by
-  adding `USECODE_MCP_API_BASE_URLS=http://localhost:8430/api,http://localhost:8431/api`
+  adding `UZCODE_MCP_API_BASE_URLS=http://localhost:8430/api,http://localhost:8431/api`
   next to the API key.
 - **"Command not found"?** Some desktop apps don't see your shell's `PATH`. Use
   the full path, `/usr/local/bin/uz-agent-mcp`, as the command.
 - **Getting 401 errors?** Your key has probably expired or been revoked. Grab a
   fresh one from uzcode.ai and update the config.
-- **Want every setting?** The full list of `USECODE_MCP_*` options and tools is
+- **Want every setting?** The full list of `UZCODE_MCP_*` options and tools is
   in [lib/bot/README.md](../lib/bot/README.md).

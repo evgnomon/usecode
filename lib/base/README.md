@@ -28,12 +28,12 @@ The SSH host keys live there too, so ssh never asks you to trust it twice.
 ## Build and push
 
 ```sh
-make image                        # localhost/usecode-base:<commit>
+make image                        # localhost/uzcode-base:<commit>
 make push                         # to registry_host (uz ws registry), as <commit> and latest
 make push REGISTRY=registry.example.com
 ```
 
-`uz ws up` uses `<registry_host>/usecode-base:latest` when your config has a
+`uz ws up` uses `<registry_host>/uzcode-base:latest` when your config has a
 `registry_host`, so after a push `uz ws up` again picks up the new image.
 Another image of your own? `uz ws up --image ...` or `workspace_image` in
 your config; anything with sshd on port 22 that starts the way
@@ -47,9 +47,9 @@ your config; anything with sshd on port 22 that starts the way
   `uz-ARCH-linux.tar.gz`. `make image` takes the newest `v*` tag;
   `UZ_VERSION=0.4.3` picks another.
 * `mise.sh`: puts mise's shims on `PATH` for login shells.
-* `entrypoint.sh`: makes the user from `USECODE_USER` and `USECODE_UID`
+* `entrypoint.sh`: makes the user from `UZCODE_USER` and `UZCODE_UID`
   (`uz ws up` sets them to you, `--user` to someone else) with sudo, fills
   its home from `/etc/skel` on a new volume, makes
-  the host keys once, puts the keys from `/etc/usecode/authorized_keys`
+  the host keys once, puts the keys from `/etc/uzcode/authorized_keys`
   where sshd reads them, and runs sshd.
 * `sshd_config`: keys only, no root; the entrypoint lets in only that user.

@@ -233,9 +233,9 @@ from the ingress proxies, the same as HTTP today.
 - DNS clients' addresses are not passed on to the DNS server (see Open
   questions).
 
-## In usecode
+## In uzcode
 
-Here's how far `uz kube` and the usecode daemon take this today, so you can
+Here's how far `uz kube` and the uzcode daemon take this today, so you can
 build the `core` cluster from it without doing the k3s part by hand.
 
 Found the cluster (hardened by default) and add the zones:
@@ -265,10 +265,10 @@ What that sets up:
 - The API server writes an audit log (metadata only, no request bodies) to
   `/var/lib/rancher/k3s/server/logs/audit.log`.
 - Network policies for `kube-system`, `default` and `kube-public`, and the
-  `ValidatingAdmissionPolicy` `usecode-zones`, go in as a k3s manifest
-  (`/var/lib/rancher/k3s/server/manifests/usecode-hardening.yaml`). The
+  `ValidatingAdmissionPolicy` `uzcode-zones`, go in as a k3s manifest
+  (`/var/lib/rancher/k3s/server/manifests/uzcode-hardening.yaml`). The
   policy lets a pod tolerate a zone's taint only in a namespace labelled
-  `usecode.dev/zone=<zone>`, by value, and refuses any pod outside
+  `uzcode.ai/zone=<zone>`, by value, and refuses any pod outside
   `kube-system` that tolerates every `NoExecute` taint. `uz kube` applies
   the same policy when it puts a node in a zone, so a cluster founded
   without hardening has it as soon as it has zones.
@@ -276,7 +276,7 @@ What that sets up:
   set by `uz kube` as the admin once the node is up (a kubelet can't set it
   on itself). The zones are `ingress`, `worker`, `workspace` (`uz ws`) and
   `ci` (CI jobs). An `ingress`, `workspace` or `ci` node registers tainted
-  `usecode.dev/zone=<zone>:NoExecute`. An `ingress` node gets
+  `uzcode.ai/zone=<zone>:NoExecute`. An `ingress` node gets
   `svccontroller.k3s.cattle.io/enablelb=true`, so ServiceLB (kept, where the
   ADR says `--disable=servicelb`: it publishes Envoy's `LoadBalancer`)
   answers on the ingress nodes only.
@@ -319,10 +319,10 @@ What that sets up:
   bastion. `uz ws check` runs the workspace half on its own.
 - `uz kube sync` runs the edge first (`envoy_gateway`): Envoy Gateway's
   controller on the controllers, with a toleration for `CriticalAddonsOnly`;
-  one `GatewayClass` (`usecode`) whose `EnvoyProxy` merges every Gateway onto
+  one `GatewayClass` (`uzcode`) whose `EnvoyProxy` merges every Gateway onto
   one fleet of Envoys, a DaemonSet on the ingress nodes (on the workers when
   there are none) in `envoy-gateway-system`, labelled
-  `usecode.dev/zone=ingress`, behind one `LoadBalancer` with
+  `uzcode.ai/zone=ingress`, behind one `LoadBalancer` with
   `externalTrafficPolicy: Local`. The Envoys mount no service account token;
   the one they fetch xDS with is for the controller's audience, which the
   API server refuses, and `envoy_gateway/verify` checks both. The roles'
@@ -350,7 +350,7 @@ What that sets up:
   group the first time it starts so (`fsGroupChangePolicy: OnRootMismatch`).
   obs's two collectors read the host (`/proc`, `/sys`, `/var/log`), which
   no standard but `privileged` allows, so they run in a namespace of their
-  own, `obs-agents`, labelled `privileged` and `usecode.dev/zone=ingress`
+  own, `obs-agents`, labelled `privileged` and `uzcode.ai/zone=ingress`
   (agents on every VM, the ingress nodes too). The roles that keep data
   on a volume (and Stalwart's sending address) stay off the ingress nodes.
 - Each backend's namespace (console, forgejo, registry, rustfs, mail, dns)
@@ -364,7 +364,7 @@ What that sets up:
 - Workers join with a one-hour bootstrap token (`k3s token create --ttl 1h`),
   never the server token; one that has it from before gets a bootstrap token
   the next time it's enabled.
-- `bastion` is a mesh host with a gateway (`usecode_gateway`, e.g.
+- `bastion` is a mesh host with a gateway (`uzcode_gateway`, e.g.
   `tcp:6443:kube-controllers` and `tcp:22:kube-nodes`) and the daemon's
   keys-only ssh module. Mesh members steer just those ports into the
   tunnel, and the bastion passes them on with its own address, so
@@ -408,25 +408,25 @@ What that sets up:
   lock anyone out. After a reboot the rules are back on the daemon's
   first pass; in the seconds before, nothing listens on 51820 and SSH
   takes keys only.
-- The console and the usecode API mount no Kubernetes token, and reach
+- The console and the uzcode API mount no Kubernetes token, and reach
   the hosts only through the daemons' outbound relay (each controller
   dials the API; nothing listens on the hosts for it).
 - `uz kube sync -C` proves it (`-t control_plane`): each controller's
   daemon notes on its node whether its API is locked
-  (`usecode.dev/api-from: locked|open`; locked takes `api_from` and the
+  (`uzcode.ai/api-from: locked|open`; locked takes `api_from` and the
   host firewall on), and the check probes every node's public addresses
   (its own, or its Hetzner server's) on 10250 and 2379-2380 from the
   machine it runs on. It fails on an open or unknown API, or a port that
   answers. 6443 isn't probed: from a mesh member it goes through the
   bastion, which is let in.
 - SSH the same way (`-t isolation`): every node's daemon, a worker's too,
-  notes whether its SSH takes the internet (`usecode.dev/ssh-from:
+  notes whether its SSH takes the internet (`uzcode.ai/ssh-from:
   locked|open`; locked takes the host firewall on and SSH from the bastion
   or an `ssh-from` list), with the kubelet's own credentials, which change
   its own Node only. `isolation/internet` fails on a node that says open
   or nothing.
 
-Not done by usecode (yet), and left to the managed services or to you:
+Not done by uzcode (yet), and left to the managed services or to you:
 
 - The WAF, load balancer, managed IdP, database, Cloud NAT, observability
   and the object-locked audit bucket (nothing ships the audit log there yet).

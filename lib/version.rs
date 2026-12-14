@@ -4,7 +4,7 @@
 //! The release version for `--version`, shared by the crates' build
 //! scripts (`#[path = "../version.rs"] mod version;`). The .deb takes its
 //! version from the git tag (see lib/uz/Makefile), so the binaries do too:
-//! `version::emit()` sets `USECODE_VERSION` to `git describe --tags --match
+//! `version::emit()` sets `UZCODE_VERSION` to `git describe --tags --match
 //! 'v*'` without the `v` (`0.4.3` on the tag, `0.4.3-21-g9ada515` after
 //! it), or to the crate's version outside a git checkout.
 
@@ -15,7 +15,7 @@ pub fn emit() {
     let version = git(&["describe", "--tags", "--match", "v*"])
         .map(|v| v.strip_prefix('v').unwrap_or(&v).to_string())
         .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap());
-    println!("cargo:rustc-env=USECODE_VERSION={version}");
+    println!("cargo:rustc-env=UZCODE_VERSION={version}");
     for path in watched() {
         println!("cargo:rerun-if-changed={}", path.display());
     }

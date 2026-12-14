@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-IMAGE=${USECODE_IMAGE:-usecode:dev}
+IMAGE=${UZCODE_IMAGE:-uzcode:dev}
 RUNTIME=${CONTAINER_RUNTIME:-}
 CONTAINERFILE=${2:-.devcontainer/Containerfile}
 RUNTIME_OPTIONS=()
@@ -17,11 +17,11 @@ usage() {
 	cat <<'EOF'
 Usage: scripts/containerize.sh [build|run] [container-file]
 
-Build or start a usecode container. The optional container-file argument applies to build.
+Build or start a uzcode container. The optional container-file argument applies to build.
 
 Environment variables:
   CONTAINER_RUNTIME  Container CLI to use: podman or docker
-  USECODE_IMAGE      Image tag (default: usecode:dev)
+  UZCODE_IMAGE      Image tag (default: uzcode:dev)
 	container-file     Containerfile or Dockerfile, relative to the repository root
 	PODMAN_ROOTFUL     Podman mode: auto, 1, or 0 (default: auto)
 EOF
@@ -128,8 +128,8 @@ build() {
 
 run() {
 	invoke_runtime "${RUNTIME_COMMAND[@]}" "${RUNTIME_OPTIONS[@]}" run --rm --interactive --tty \
-		--volume "$ROOT_DIR:/workspaces/usecode" \
-		--workdir /workspaces/usecode \
+		--volume "$ROOT_DIR:/workspaces/uzcode" \
+		--workdir /workspaces/uzcode \
 		"$IMAGE"
 }
 

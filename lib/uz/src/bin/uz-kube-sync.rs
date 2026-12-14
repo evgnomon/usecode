@@ -22,7 +22,7 @@ use uz::kube::{self, Cluster};
 /// current context (or --context) with kubectl and helm. Nothing is
 /// changed before you confirm which cluster that is.
 #[derive(Parser)]
-#[command(name = "uz kube sync", bin_name = "uz kube sync", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
+#[command(name = "uz kube sync", bin_name = "uz kube sync", version = env!("UZCODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// The kubeconfig context to configure [default: the current one].
     #[arg(long, value_name = "NAME", env = "UZ_KUBE_CONTEXT")]

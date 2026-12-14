@@ -20,7 +20,7 @@ use uz::mail::configure::{self, Options};
 /// DNS changes on Cloudflare when a zone's NS records point there; any
 /// other zone gets the records to add. Shows the plan and asks first.
 #[derive(Parser)]
-#[command(name = "uz mail configure", bin_name = "uz mail configure", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
+#[command(name = "uz mail configure", bin_name = "uz mail configure", version = env!("UZCODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// Only these domains [default: every domain Stalwart has].
     #[arg(value_name = "DOMAIN")]

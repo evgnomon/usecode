@@ -352,13 +352,13 @@ mod tests {
             roles(&none),
             ["dotfiles", "local_bin"].map(String::from).into()
         );
-        assert!(none.contains("dotfiles/usecode-config") && !none.contains("dot/bash"));
+        assert!(none.contains("dotfiles/uzcode-config") && !none.contains("dot/bash"));
 
-        let usecode = selected(&["usecode"], &[]);
-        for id in ["usecode/build", "apt/build-deps", "rust/musl", "mise/tools"] {
-            assert!(usecode.contains(id), "missing {id}");
+        let uzcode = selected(&["uzcode"], &[]);
+        for id in ["uzcode/build", "apt/build-deps", "rust/musl", "mise/tools"] {
+            assert!(uzcode.contains(id), "missing {id}");
         }
-        assert!(!usecode.contains("apt/packages"));
+        assert!(!uzcode.contains("apt/packages"));
 
         let alacritty = selected(&["alacritty"], &[]);
         assert!(alacritty.contains("fonts/install") && alacritty.contains("pkg/cascadia-mono"));

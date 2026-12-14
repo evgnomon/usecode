@@ -68,7 +68,7 @@ pub const DRIVER: &str = "csi.hetzner.cloud";
 
 const TEST_NAMESPACE: &str = "csi-test";
 const TEST_NAME: &str = "csi-test";
-const TEST_FILE: &str = "/data/usecode-csi-test";
+const TEST_FILE: &str = "/data/uzcode-csi-test";
 
 /// What the user decided, from the variables.
 #[derive(Debug, Clone, Default)]
@@ -446,7 +446,7 @@ impl Layout {
                     "metadata": {
                         "name": self.class(loc),
                         "annotations": {DEFAULT_CLASS: "false"},
-                        "labels": {"app.kubernetes.io/managed-by": "usecode"},
+                        "labels": {"app.kubernetes.io/managed-by": "uzcode"},
                     },
                     "provisioner": DRIVER,
                     "reclaimPolicy": "Delete",
@@ -1240,7 +1240,7 @@ async fn smoke(ctx: &Ctx, cluster: &Cluster, layout: &Layout) -> Result<Outcome>
     if at != primary {
         bail!("the test pod runs on {node} in {at}, not in {primary}");
     }
-    let stamp = format!("usecode {}", std::process::id());
+    let stamp = format!("uzcode {}", std::process::id());
     let read = exec(
         ctx,
         cluster,
@@ -1494,7 +1494,7 @@ mod tests {
         let mut edge = bare("ingress-1", "5.6.7.8");
         edge.labels.insert(ZONE_LABEL.into(), ZONE_INGRESS.into());
         edge.taints.push(Taint {
-            key: "usecode.dev/zone".into(),
+            key: "uzcode.ai/zone".into(),
             value: Some(ZONE_INGRESS.into()),
             effect: "NoExecute".into(),
         });

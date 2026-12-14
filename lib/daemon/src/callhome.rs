@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! Calling home: the host registering itself with uzcode.ai (or your
-//! own usecode API) and saying it's alive every few minutes, so it shows
+//! own uzcode API) and saying it's alive every few minutes, so it shows
 //! up in the console with its version and how each module is doing.
 //!
 //! It is opt-in. `uz daemon install`, given a uzcode.ai API key, asks
@@ -31,10 +31,10 @@ use crate::error::{Context, Result};
 /// Where the enrollment token waits for the daemon to register with it.
 pub const SETTINGS_PATH: &str = "/etc/uz/callhome.toml";
 /// Where the daemon keeps the host's id and secret once registered.
-pub const STATE_DIR: &str = "/var/lib/usecode";
-pub const STATE_PATH: &str = "/var/lib/usecode/callhome.toml";
+pub const STATE_DIR: &str = "/var/lib/uzcode";
+pub const STATE_PATH: &str = "/var/lib/uzcode/callhome.toml";
 
-/// The usecode API hosts call home to unless told otherwise.
+/// The uzcode API hosts call home to unless told otherwise.
 pub const DEFAULT_ENDPOINT: &str = "https://api.uzcode.ai";
 
 /// What `uz daemon install` delivers: where to call and the token to
@@ -61,7 +61,7 @@ impl Settings {
     pub fn encode(&self) -> Result<String> {
         let body = toml::to_string(self).ctx("encode callhome settings")?;
         Ok(format!(
-            "# Written by `uz daemon install`: a one-time token for the usecode daemon\n\
+            "# Written by `uz daemon install`: a one-time token for the uzcode daemon\n\
              # to register this host with. The daemon removes it once it has.\n\n{body}"
         ))
     }
@@ -94,7 +94,7 @@ impl State {
     pub fn encode(&self) -> Result<String> {
         let body = toml::to_string(self).ctx("encode callhome state")?;
         Ok(format!(
-            "# The usecode daemon's registration with {}. Remove the host in the\n\
+            "# The uzcode daemon's registration with {}. Remove the host in the\n\
              # console (or this file) to stop it calling home.\n\n{body}",
             self.endpoint
         ))
@@ -145,7 +145,7 @@ impl Facts {
         Ok(Facts {
             name,
             machine_id: hashed_machine_id(&machine_id),
-            version: env!("USECODE_VERSION").to_string(),
+            version: env!("UZCODE_VERSION").to_string(),
             arch: std::env::consts::ARCH.to_string(),
             os: fs::read_to_string("/etc/os-release")
                 .map(|body| os_name(&body))
@@ -183,14 +183,14 @@ pub fn uptime() -> Option<i64> {
     Some(secs as i64)
 }
 
-/// An HTTP client for the usecode API, on the TLS provider this CPU can
+/// An HTTP client for the uzcode API, on the TLS provider this CPU can
 /// run (see [`crate::tls`]).
 pub fn client() -> Result<reqwest::blocking::Client> {
     crate::tls::install();
     reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
-        .user_agent(concat!("usecoded/", env!("USECODE_VERSION")))
+        .user_agent(concat!("uzcoded/", env!("UZCODE_VERSION")))
         .build()
         .ctx("make an HTTP client")
 }
@@ -300,7 +300,7 @@ pub fn heartbeat(
 ) -> Result<Answer<u64>> {
     let client = client()?;
     let mut body = json!({
-        "version": env!("USECODE_VERSION"),
+        "version": env!("UZCODE_VERSION"),
         "uptime_seconds": uptime(),
         "modules": modules,
     });
@@ -367,7 +367,7 @@ mod tests {
         assert_eq!(back.interval(), Duration::from_secs(60));
     }
 
-    /// Against a running usecode API, when UZ_CALLHOME_TEST_API and
+    /// Against a running uzcode API, when UZ_CALLHOME_TEST_API and
     /// UZ_CALLHOME_TEST_KEY (an API key there) are set; skipped otherwise.
     #[test]
     fn against_a_live_api() {
@@ -385,7 +385,7 @@ mod tests {
         let facts = Facts {
             name: "e2e".into(),
             machine_id: hashed_machine_id("e2e"),
-            version: env!("USECODE_VERSION").into(),
+            version: env!("UZCODE_VERSION").into(),
             arch: std::env::consts::ARCH.into(),
             os: "test".into(),
         };

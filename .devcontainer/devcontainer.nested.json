@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 {
-	"name": "usecode (nested Podman)",
+	"name": "uzcode (nested Podman)",
 	"build": {
 		"dockerfile": "Containerfile",
 		"context": ".."
@@ -17,7 +17,7 @@
 		"PROMPT_COMMAND": "history -a"
 	},
 	"mounts": [
-		"source=usecode-bash-history,target=/commandhistory,type=volume"
+		"source=uzcode-bash-history,target=/commandhistory,type=volume"
 	],
 	"postStartCommand": "sudo chown -R vscode:vscode /commandhistory",
 	"runArgs": [

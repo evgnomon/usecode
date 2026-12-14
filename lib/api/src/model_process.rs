@@ -13,14 +13,14 @@ use tokio::process::Command;
 use crate::config::Settings;
 use crate::model_config::resolve;
 
-const CONTAINER_NAME: &str = "usecode-agent-model";
+const CONTAINER_NAME: &str = "uzcode-agent-model";
 const INTERNAL_PORT: u16 = 8080;
 
 // Local image built from MODEL_CONTAINERFILE, layering extra tooling (curl,
 // bash, procps, ...) on top of whichever upstream llama.cpp image is
 // selected. Rebuilt every time the model is started so it always tracks the
 // chosen base image.
-const MODEL_IMAGE: &str = "usecode-agent-model:local";
+const MODEL_IMAGE: &str = "uzcode-agent-model:local";
 const MODEL_CONTAINERFILE: &str = include_str!("../model_image/Containerfile");
 
 #[derive(Debug, thiserror::Error)]
@@ -72,7 +72,7 @@ fn check(settings: &Settings, args: &[String], output: Output) -> Result<Output,
 /// The build context: the Containerfile is compiled into the binary and
 /// written out next to nothing else, since it copies no files in.
 async fn build_context() -> Result<PathBuf, ModelError> {
-    let dir = std::env::temp_dir().join("usecode-agent-model");
+    let dir = std::env::temp_dir().join("uzcode-agent-model");
     let write = async {
         tokio::fs::create_dir_all(&dir).await?;
         tokio::fs::write(dir.join("Containerfile"), MODEL_CONTAINERFILE).await
@@ -203,8 +203,8 @@ mod tests {
         let config = resolve(&Map::new()).unwrap();
         assert_eq!(
             run_args(&config).join(" "),
-            "run -d --replace --name usecode-agent-model -p 127.0.0.1:8080:8080 \
-             --device /dev/dri usecode-agent-model:local -hf ggml-org/Qwen3-0.6B-GGUF:Q4_0 \
+            "run -d --replace --name uzcode-agent-model -p 127.0.0.1:8080:8080 \
+             --device /dev/dri uzcode-agent-model:local -hf ggml-org/Qwen3-0.6B-GGUF:Q4_0 \
              --device Vulkan0 -ngl 99 --alias local-model -c 32768 --host 0.0.0.0 --port 8080"
         );
     }

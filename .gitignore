@@ -92,7 +92,7 @@ zig-out
 
 *.tmp
 
-# usecode agent
+# uzcode agent
 *.local
 dist-ssr
 

@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! MCP server that operates usecode agent over stdio.
+//! MCP server that operates uzcode agent over stdio.
 
 mod client;
 mod compose;
@@ -16,24 +16,24 @@ use rmcp::ServiceExt;
 use rmcp::transport::stdio;
 
 use crate::config::Settings;
-use crate::server::UsecodeServer;
+use crate::server::UzcodeServer;
 
 const USAGE: &str = "usage: uz agent mcp
 
-The MCP server for operating the usecode agent, over stdin and stdout: an
+The MCP server for operating the uzcode agent, over stdin and stdout: an
 MCP client starts it and talks to it, it is not for typing at. It takes no
 arguments.
 
-Settings come from USECODE_MCP_* variables (and .env):
-  USECODE_MCP_API_BASE_URLS        the API instances, comma separated
-  USECODE_MCP_API_BASE_URL         one instance, instead of those
-  USECODE_MCP_API_KEY              your uzcode.ai API key
-  USECODE_MCP_REQUEST_TIMEOUT_SECONDS
-  USECODE_MCP_API_VERIFY_SSL       0 to skip TLS verification
-  USECODE_MCP_COMPOSE_FILE
-  USECODE_MCP_CONTAINER_CLI
-  USECODE_MCP_SSH_CONFIG_DIR       where ssh_config entries of new servers go
-  USECODE_MCP_SSH_PUBLIC_KEY       the key new servers let in";
+Settings come from UZCODE_MCP_* variables (and .env):
+  UZCODE_MCP_API_BASE_URLS        the API instances, comma separated
+  UZCODE_MCP_API_BASE_URL         one instance, instead of those
+  UZCODE_MCP_API_KEY              your uzcode.ai API key
+  UZCODE_MCP_REQUEST_TIMEOUT_SECONDS
+  UZCODE_MCP_API_VERIFY_SSL       0 to skip TLS verification
+  UZCODE_MCP_COMPOSE_FILE
+  UZCODE_MCP_CONTAINER_CLI
+  UZCODE_MCP_SSH_CONFIG_DIR       where ssh_config entries of new servers go
+  UZCODE_MCP_SSH_PUBLIC_KEY       the key new servers let in";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -47,7 +47,7 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(2);
     }
     let settings = Arc::new(Settings::from_env());
-    let service = UsecodeServer::new(settings)?.serve(stdio()).await?;
+    let service = UzcodeServer::new(settings)?.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
 }

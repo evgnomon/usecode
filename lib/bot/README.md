@@ -5,8 +5,8 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 
 # uz-agent-mcp
 
-MCP server that operates usecode agent: it wraps the `uz-agent-api` HTTP endpoints as MCP tools so an
-AI agent can log in and act as a usecode agent client (OTP login, session lookup, logout).
+MCP server that operates uzcode agent: it wraps the `uz-agent-api` HTTP endpoints as MCP tools so an
+AI agent can log in and act as a uzcode agent client (OTP login, session lookup, logout).
 
 Written in Rust on top of [`rmcp`](https://crates.io/crates/rmcp), the official MCP Rust SDK, and
 served over stdio.
@@ -27,7 +27,7 @@ Out of the box, `uz-agent-mcp` talks to the hosted service at `https://uzcode.ai
 you need is an API key:
 
 ```sh
-USECODE_MCP_API_KEY=<your API key> uz-agent-mcp   # starts an MCP server over stdio
+UZCODE_MCP_API_KEY=<your API key> uz-agent-mcp   # starts an MCP server over stdio
 ```
 
 Running your own stack instead? Start it with `make up` from the repo root and point the bot at
@@ -35,10 +35,10 @@ both Caddy load balancers from `deploy/compose.yml`. Requests are spread round-r
 failing over to the other if one can't be reached:
 
 ```sh
-USECODE_MCP_API_BASE_URLS=http://localhost:8430/api,http://localhost:8431/api uz-agent-mcp
+UZCODE_MCP_API_BASE_URLS=http://localhost:8430/api,http://localhost:8431/api uz-agent-mcp
 ```
 
-Or set `USECODE_MCP_API_BASE_URL` to pin it to a single address, such as a bare `uz-agent-api`
+Or set `UZCODE_MCP_API_BASE_URL` to pin it to a single address, such as a bare `uz-agent-api`
 with no Caddy in front (see Configuration below).
 
 ## Configuration
@@ -46,26 +46,26 @@ with no Caddy in front (see Configuration below).
 Copy `.env.example` to `.env` and adjust as needed. The `.env` file is read from the working
 directory, and anything already set in the environment wins over it.
 
-- `USECODE_MCP_API_BASE_URLS` — the Caddy load balancers to spread requests over, as a JSON
+- `UZCODE_MCP_API_BASE_URLS` — the Caddy load balancers to spread requests over, as a JSON
   array or a comma-separated list (default `["https://uzcode.ai/api"]`; for the local stack use
   `http://localhost:8430/api,http://localhost:8431/api`, matching `deploy/compose.yml`). Requests
   rotate over them, and one that can't reach an endpoint is retried against the next. This is the tier *above* Caddy's own load balancing: Caddy already
   spreads requests over `api-1`/`api-2`, but a client pinned to one Caddy goes down with it.
-- `USECODE_MCP_API_BASE_URL` — single-endpoint override. When set it *replaces* the list above,
+- `UZCODE_MCP_API_BASE_URL` — single-endpoint override. When set it *replaces* the list above,
   so the bot talks to exactly that one address.
-- `USECODE_MCP_API_KEY` — optional api_key (from `verify_otp`) used as the default
+- `UZCODE_MCP_API_KEY` — optional api_key (from `verify_otp`) used as the default
   `X-API-Key` for tools that accept an `api_key` argument, so an agent already tied to one
-  usecode agent account doesn't have to pass it on every call.
-- `USECODE_MCP_REQUEST_TIMEOUT_SECONDS` — HTTP timeout for calls to `uz-agent-api` (default `10`).
-- `USECODE_MCP_API_VERIFY_SSL` — set to `false` to skip TLS verification for an `https://`
+  uzcode agent account doesn't have to pass it on every call.
+- `UZCODE_MCP_REQUEST_TIMEOUT_SECONDS` — HTTP timeout for calls to `uz-agent-api` (default `10`).
+- `UZCODE_MCP_API_VERIFY_SSL` — set to `false` to skip TLS verification for an `https://`
   endpoint behind a self-signed certificate (default `true`).
-- `USECODE_MCP_COMPOSE_FILE` — path to the compose file used by `ensure_running` /
+- `UZCODE_MCP_COMPOSE_FILE` — path to the compose file used by `ensure_running` /
   `logs_commands` (default `deploy/compose.yml` at the root of this checkout).
-- `USECODE_MCP_SSH_CONFIG_DIR` — where new servers' ssh config entries go (default
+- `UZCODE_MCP_SSH_CONFIG_DIR` — where new servers' ssh config entries go (default
   `~/.ssh/config.d`).
-- `USECODE_MCP_SSH_PUBLIC_KEY` — the public key new servers get (default
+- `UZCODE_MCP_SSH_PUBLIC_KEY` — the public key new servers get (default
   `~/.ssh/id_ed25519.pub`); its private half goes in their ssh config entries.
-- `USECODE_MCP_CONTAINER_CLI` — `podman` (default, uses `podman-compose`, matching
+- `UZCODE_MCP_CONTAINER_CLI` — `podman` (default, uses `podman-compose`, matching
   `uz image push`/`uz image pull`) or `docker` (uses `docker compose`).
 
 ## Tools
@@ -76,13 +76,13 @@ directory, and anything already set in the environment wins over it.
 - `logout(api_key=None)` — revoke an `api_key`.
 - `create_api_key(label="", api_key=None)` / `list_api_keys(api_key=None)` /
   `revoke_api_key(key_id, api_key=None)` — manage the caller's API keys.
-- `health()` — check that usecode agent is reachable, reporting every configured endpoint
+- `health()` — check that uzcode agent is reachable, reporting every configured endpoint
   rather than just the next one in the rotation (so a single dead load balancer is visible
   instead of being silently failed over). Each reachable entry names the API node that
   answered it.
-- `ensure_running()` — start usecode agent locally via `deploy/compose.yml` (building images
+- `ensure_running()` — start uzcode agent locally via `deploy/compose.yml` (building images
   first) if it isn't already running (no-op otherwise).
-- `stop()` — stop usecode agent locally by tearing down the `deploy/compose.yml` stack.
+- `stop()` — stop uzcode agent locally by tearing down the `deploy/compose.yml` stack.
 - `reload()` — rebuild and recreate the stack to pick up code changes.
 - `logs_commands()` — print the `podman-compose`/`docker compose` commands (with an
   absolute `-f` path, so they work from any directory) to follow logs for each service (and all
@@ -109,13 +109,13 @@ directory, and anything already set in the environment wins over it.
 New servers come with your ssh key already set up. `create_server` looks for
 a key named `id_ed25519` in your provider account and uses it. If you don't
 have one yet, it adds your local `~/.ssh/id_ed25519.pub` under that name for
-you. Use a different key? Point `USECODE_MCP_SSH_PUBLIC_KEY` at its `.pub`
+you. Use a different key? Point `UZCODE_MCP_SSH_PUBLIC_KEY` at its `.pub`
 file, e.g. `~/.ssh/work.pub`, and it goes by `work` in the provider account.
 
 You don't even need the IP. Once the server is up, the bot drops an entry in
 `~/.ssh/config.d/<name>` with the address, user (`root` unless you pass
 `ssh_user`) and your `~/.ssh/id_ed25519` key (the private half of whatever
-`USECODE_MCP_SSH_PUBLIC_KEY` points at), so it's just:
+`UZCODE_MCP_SSH_PUBLIC_KEY` points at), so it's just:
 
 ```sh
 ssh web-1
@@ -128,31 +128,31 @@ config works. Changed your mind later, or the entry didn't show up because
 the session ended before the server was ready? `write_ssh_config` (re)writes
 it, and `delete_server` cleans it up. The bot only touches files it wrote
 itself, so your hand-made entries are safe. This needs
-`Include config.d/*` in `~/.ssh/config`; set `USECODE_MCP_SSH_CONFIG_DIR` to
+`Include config.d/*` in `~/.ssh/config`; set `UZCODE_MCP_SSH_CONFIG_DIR` to
 write somewhere else.
 
 New servers run Debian 13 unless you ask for something else.
 
 Every tool that talks to the API accepts an optional `api_key` and falls back to
-`USECODE_MCP_API_KEY`. API failures come back as `{"error": ..., "status_code": ...}` rather
+`UZCODE_MCP_API_KEY`. API failures come back as `{"error": ..., "status_code": ...}` rather
 than failing the tool call.
 
 ## Add to Claude Code
 
 ```sh
-claude mcp add usecode -- uz-agent-mcp
+claude mcp add uzcode -- uz-agent-mcp
 ```
 
 Pass config as env vars with `-e` if not using `.env`, e.g. to point at a non-default API:
 
 ```sh
-claude mcp add usecode \
-  -e USECODE_MCP_API_BASE_URL=http://localhost:8000 \
+claude mcp add uzcode \
+  -e UZCODE_MCP_API_BASE_URL=http://localhost:8000 \
   -- uz-agent-mcp
 ```
 
 Verify it's registered and reachable with `claude mcp list`, then check `health` from
-within a session. To remove it: `claude mcp remove usecode`.
+within a session. To remove it: `claude mcp remove uzcode`.
 
 ## Add to GitHub Copilot
 
@@ -166,7 +166,7 @@ In VS Code, Copilot Chat's agent mode picks up MCP servers from a workspace `.vs
       "type": "stdio",
       "command": "uz-agent-mcp",
       "env": {
-        "USECODE_MCP_API_BASE_URL": "http://localhost:8000"
+        "UZCODE_MCP_API_BASE_URL": "http://localhost:8000"
       }
     }
   }
@@ -174,26 +174,26 @@ In VS Code, Copilot Chat's agent mode picks up MCP servers from a workspace `.vs
 ```
 
 (`env` is optional — omit it and use `.env` instead if you prefer.) VS Code shows a `Start`
-codelens above the `usecode` entry; click it, or run **MCP: List Servers** from the Command
+codelens above the `uzcode` entry; click it, or run **MCP: List Servers** from the Command
 Palette and start it from there. Restart/reload the server the same way after rebuilding, same as
 the Claude Code workflow below.
 
 For the [Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli) (`copilot`):
 
 ```sh
-copilot mcp add usecode -- uz-agent-mcp
+copilot mcp add uzcode -- uz-agent-mcp
 ```
 
 Add env vars with `--env` if not using `.env`:
 
 ```sh
-copilot mcp add usecode \
-  --env USECODE_MCP_API_BASE_URL=http://localhost:8000 \
+copilot mcp add uzcode \
+  --env UZCODE_MCP_API_BASE_URL=http://localhost:8000 \
   -- uz-agent-mcp
 ```
 
 This writes to `~/.copilot/mcp-config.json` (user scope, available in every session). Verify with
-`copilot mcp list` / `copilot mcp get usecode`. To remove it: `copilot mcp remove usecode`.
+`copilot mcp list` / `copilot mcp get uzcode`. To remove it: `copilot mcp remove uzcode`.
 
 ### Other MCP clients
 
@@ -202,7 +202,7 @@ For clients that read raw JSON config (e.g. `mcpServers` in a config file):
 ```json
 {
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "command": "uz-agent-mcp"
     }
   }
@@ -217,11 +217,11 @@ For clients that read raw JSON config (e.g. `mcpServers` in a config file):
   every call goes through (`Client::request`).
 - `src/compose.rs` — the local `deploy/compose.yml` lifecycle behind `ensure_running`/`stop`/
   `reload`/`logs_commands`.
-- `src/config.rs` — the `USECODE_MCP_*` settings.
+- `src/config.rs` — the `UZCODE_MCP_*` settings.
 - `src/ssh.rs` — the `~/.ssh/config.d/<name>` entries written for new servers.
 
 To add a new tool: add a method to `Client` for the endpoint, then add a `#[tool]` method to
-`UsecodeServer` that calls it and hands the result to `answer` (or `acknowledge` for endpoints
+`UzcodeServer` that calls it and hands the result to `answer` (or `acknowledge` for endpoints
 with no body).
 
 Make sure `uz-agent-api` is running locally (see Run above) so there's something to talk to.
@@ -244,8 +244,8 @@ printf '%s\n' \
 Clients spawn the installed `uz-agent-mcp` binary, so a change takes effect once it's rebuilt and
 reinstalled (`make install`) and the server process is restarted:
 
-- Run `/mcp` in Claude Code and reconnect `usecode`, or restart the session.
-- In VS Code Copilot Chat, use the `Restart` codelens above the `usecode` entry in
+- Run `/mcp` in Claude Code and reconnect `uzcode`, or restart the session.
+- In VS Code Copilot Chat, use the `Restart` codelens above the `uzcode` entry in
   `.vscode/mcp.json` (or **MCP: List Servers** → restart from the Command Palette).
 - In the Copilot CLI, start a new session (`copilot`); it spawns the server process fresh each
   session, so there's no separate restart step.

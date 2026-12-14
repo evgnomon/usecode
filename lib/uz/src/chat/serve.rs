@@ -23,7 +23,7 @@
 //! as this user, so on any address but loopback it wants a token,
 //! `UZ_SERVE_TOKEN`, sent as `Authorization: Bearer <token>` or `?token=`.
 //! `/health` says ok; `/fonts/` has the page's font, Cascadia Mono Nerd Font;
-//! `/icon.svg` is usecode's icon, the console's.
+//! `/icon.svg` is uzcode's icon, the console's.
 
 use anyhow::{Context, Result, bail};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -48,7 +48,7 @@ use tokio::sync::mpsc;
 
 const DEFAULT_LISTEN: &str = "127.0.0.1:4777";
 const PAGE: &str = include_str!("serve.html");
-/// usecode's icon, the page's favicon.
+/// uzcode's icon, the page's favicon.
 const ICON: &str = include_str!("../../../console/public/icon.svg");
 /// Cascadia Mono Nerd Font (CaskaydiaMono NF Mono, SIL OFL), the console's
 /// own copy: the letters in three weights and the Nerd Font icons. They are

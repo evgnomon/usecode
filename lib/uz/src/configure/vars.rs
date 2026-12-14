@@ -15,7 +15,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// The usecode checkout the opt-in `usecode` role builds, relative to the
+/// The uzcode checkout the opt-in `uzcode` role builds, relative to the
 /// home directory.
 const CHECKOUT: &str = "src/github.com/evgnomon/usecode";
 
@@ -244,16 +244,16 @@ pub struct Vars {
     pub cache_dir: PathBuf,
     /// `blueprint_config_dir`: the user's private config repository.
     pub config_dir: PathBuf,
-    /// The user config file: `~/.config/usecode/config.yaml`, or the one in
-    /// `config_dir` while `~/.config/usecode` is not there yet.
+    /// The user config file: `~/.config/uzcode/config.yaml`, or the one in
+    /// `config_dir` while `~/.config/uzcode` is not there yet.
     pub config_file: PathBuf,
     /// Whether the user config file exists.
     pub has_config: bool,
     pub config: UserConfig,
     /// The roles' files and templates.
     pub assets: Assets,
-    /// The usecode checkout, for the `usecode` role.
-    pub usecode_dir: PathBuf,
+    /// The uzcode checkout, for the `uzcode` role.
+    pub uzcode_dir: PathBuf,
     /// `PATH` for every command: the tool directories first.
     pub path: String,
     /// The caller's proxy settings, re-exported through sudo.
@@ -275,11 +275,11 @@ pub struct LoadOptions {
     pub overlay: Vec<String>,
 }
 
-/// The user config file: `~/.config/usecode/config.yaml`, which is the
+/// The user config file: `~/.config/uzcode/config.yaml`, which is the
 /// config repository once it is linked there, or else the one in the config
 /// repository `config_dir`, before the first sync links it.
 pub fn user_config_file(home: &Path, config_dir: &Path) -> PathBuf {
-    let file = home.join(".config/usecode/config.yaml");
+    let file = home.join(".config/uzcode/config.yaml");
     if file.is_file() {
         file
     } else {
@@ -315,7 +315,7 @@ impl Vars {
             Some(dir) => bail!("roles directory {} does not exist", dir.display()),
             None => Assets::Embedded,
         };
-        let usecode_dir = home.join(CHECKOUT);
+        let uzcode_dir = home.join(CHECKOUT);
 
         let local_bin = home.join(".local/bin");
         let cache_dir = home.join(".cache/blueprint");
@@ -359,7 +359,7 @@ impl Vars {
             has_config,
             config: UserConfig::default(),
             assets,
-            usecode_dir,
+            uzcode_dir,
             path,
             proxy,
             template: Value::UNDEFINED,
@@ -510,14 +510,14 @@ impl Vars {
             local_bin: home.join(".local/bin"),
             cache_dir: home.join(".cache/blueprint"),
             config_dir: home.join("config"),
-            config_file: home.join(".config/usecode/config.yaml"),
+            config_file: home.join(".config/uzcode/config.yaml"),
             home,
             user: "tester".into(),
             has_config: false,
             config: UserConfig::default(),
             // Tests read the files they write by their absolute paths.
             assets: Assets::Dir(PathBuf::from("/")),
-            usecode_dir: PathBuf::from("/nonexistent"),
+            uzcode_dir: PathBuf::from("/nonexistent"),
             path: std::env::var("PATH").unwrap_or_default(),
             proxy: Vec::new(),
             template: Value::UNDEFINED,

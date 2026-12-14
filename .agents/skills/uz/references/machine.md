@@ -4,7 +4,7 @@
 
 Configures this machine: packages, repositories, dotfiles, toolchains, run as
 a graph of tasks in parallel. What it does comes from the user config
-(`~/.config/usecode/config.yaml`) and the built-in roles. The profile
+(`~/.config/uzcode/config.yaml`) and the built-in roles. The profile
 (`workstation`, `vm`, `wsl`, `dev_container`) is detected; `-p` picks one.
 
 ```bash

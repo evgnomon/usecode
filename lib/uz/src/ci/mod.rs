@@ -24,7 +24,7 @@
 //! the controller's image first, so any image with a shell will do.
 //!
 //! The pools live in the user config first,
-//! `~/.config/usecode/kube/<context>/ci.yaml`; `uz ci apply` delivers them
+//! `~/.config/uzcode/kube/<context>/ci.yaml`; `uz ci apply` delivers them
 //! to the `ci-pools` ConfigMap the controller reads each round, and
 //! `uz ci save` takes in what the cluster has.
 
@@ -60,22 +60,22 @@ pub const POOLS_CONFIG: &str = "ci-pools";
 pub const PULL_SECRET: &str = "registry";
 /// The image the controller and the job pods' runner come from, on
 /// `registry_host`.
-pub const IMAGE_NAME: &str = "usecode-ci";
+pub const IMAGE_NAME: &str = "uzcode-ci";
 /// The uid the controller runs as.
 pub const UID: u32 = 65532;
 
 /// What every object the controller makes carries.
 pub const MANAGED_BY: &str = "app.kubernetes.io/managed-by";
 /// The pool a job pod is from.
-pub const POOL_LABEL: &str = "usecode.dev/ci-pool";
+pub const POOL_LABEL: &str = "uzcode.ai/ci-pool";
 /// The Forgejo job a pod runs, by id.
-pub const JOB_LABEL: &str = "usecode.dev/ci-job";
+pub const JOB_LABEL: &str = "uzcode.ai/ci-job";
 /// The job attempt's handle.
-pub const HANDLE: &str = "usecode.dev/ci-handle";
+pub const HANDLE: &str = "uzcode.ai/ci-handle";
 /// The id of the ephemeral runner registered for the pod.
-pub const RUNNER: &str = "usecode.dev/ci-runner";
+pub const RUNNER: &str = "uzcode.ai/ci-runner";
 /// When the controller started the pod, in seconds since the epoch.
-pub const STARTED: &str = "usecode.dev/ci-started";
+pub const STARTED: &str = "uzcode.ai/ci-started";
 
 /// Where the runner binary is in the controller's image.
 pub const RUNNER_BINARY: &str = "/forgejo-runner";
@@ -200,7 +200,7 @@ pub fn check_pool(name: &str, pool: &Pool) -> Result<()> {
 
 /// The pools' file in the user config for `context`.
 pub fn pools_path(home: &Path, context: &str) -> PathBuf {
-    home.join(".config/usecode/kube")
+    home.join(".config/uzcode/kube")
         .join(context.replace('/', "_"))
         .join("ci.yaml")
 }
@@ -603,7 +603,7 @@ pub fn job_objects(
                 HANDLE: job.handle,
                 RUNNER: runner.id.to_string(),
                 STARTED: now.to_string(),
-                "usecode.dev/ci-job-name": job.name,
+                "uzcode.ai/ci-job-name": job.name,
             },
         },
         "spec": spec,
@@ -805,7 +805,7 @@ pub fn job_rows(list: &Value) -> Vec<JobRow> {
             Some(JobRow {
                 pool: meta["labels"][POOL_LABEL].as_str()?.to_string(),
                 job: text(&meta["labels"][JOB_LABEL]),
-                name: text(&meta["annotations"]["usecode.dev/ci-job-name"]),
+                name: text(&meta["annotations"]["uzcode.ai/ci-job-name"]),
                 pod: text(&meta["name"]),
                 phase: text(&p["status"]["phase"]),
                 node: text(&p["spec"]["nodeName"]),
@@ -822,11 +822,11 @@ mod tests {
 
     fn pool() -> Pool {
         Pool {
-            scope: "usecode".into(),
+            scope: "uzcode".into(),
             labels: BTreeMap::from([
                 (
                     "debian".into(),
-                    "registry.example.com/usecode-base:latest".into(),
+                    "registry.example.com/uzcode-base:latest".into(),
                 ),
                 ("node".into(), "node:22-bookworm".into()),
             ]),
@@ -839,7 +839,7 @@ mod tests {
 
     fn setup() -> Setup {
         Setup {
-            image: "registry.example.com/usecode-ci:latest".into(),
+            image: "registry.example.com/uzcode-ci:latest".into(),
             forgejo_url: "https://git.example.com".into(),
             pull_secret: true,
             zoned: true,
@@ -861,7 +861,7 @@ mod tests {
     fn pod(name: &str, handle: &str, phase: &str, started: u64) -> PodState {
         PodState {
             name: name.into(),
-            pool: "usecode".into(),
+            pool: "uzcode".into(),
             job: "1".into(),
             handle: handle.into(),
             runner: Some(5),
@@ -872,10 +872,10 @@ mod tests {
 
     #[test]
     fn reads_scopes_durations_and_labels() {
-        assert_eq!(scope_path("usecode").unwrap(), "/orgs/usecode");
+        assert_eq!(scope_path("uzcode").unwrap(), "/orgs/uzcode");
         assert_eq!(
-            scope_path("usecode/ci-test").unwrap(),
-            "/repos/usecode/ci-test"
+            scope_path("uzcode/ci-test").unwrap(),
+            "/repos/uzcode/ci-test"
         );
         for bad in ["", "a/b/c", "a b", "/x", "x/"] {
             assert!(scope_path(bad).is_err(), "{bad}");
@@ -891,7 +891,7 @@ mod tests {
         );
         assert!(parse_label("debian").is_err());
         assert!(parse_label("a b=x").is_err());
-        assert!(check_pool_name("usecode").is_ok());
+        assert!(check_pool_name("uzcode").is_ok());
         assert!(check_pool_name(&"a".repeat(31)).is_err());
         assert!(check_pool("p", &pool()).is_ok());
         assert!(check_pool("p", &Pool { max: 0, ..pool() }).is_err());
@@ -902,10 +902,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("uz-ci-pools-{}", std::process::id()));
         let path = pools_path(&dir, "core");
         assert!(read_pools(&path).unwrap().is_empty());
-        let pools = Pools::from([("usecode".to_string(), pool())]);
+        let pools = Pools::from([("uzcode".to_string(), pool())]);
         write_pools(&path, &pools).unwrap();
         assert_eq!(read_pools(&path).unwrap(), pools);
-        assert!(path.ends_with(".config/usecode/kube/core/ci.yaml"));
+        assert!(path.ends_with(".config/uzcode/kube/core/ci.yaml"));
         let config = pools_config(&pools);
         assert_eq!(pools_from_config(&config).unwrap(), pools);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -922,9 +922,9 @@ mod tests {
             token: "secret-token".into(),
         };
         let j = job(301, "h-301", "waiting", &["node"]);
-        let (secret, pod) = job_objects(&setup(), "usecode", &pool(), &j, &runner, 1000);
-        assert_eq!(pod["metadata"]["name"], "ci-usecode-301-1");
-        assert_eq!(secret["metadata"]["name"], "ci-usecode-301-1");
+        let (secret, pod) = job_objects(&setup(), "uzcode", &pool(), &j, &runner, 1000);
+        assert_eq!(pod["metadata"]["name"], "ci-uzcode-301-1");
+        assert_eq!(secret["metadata"]["name"], "ci-uzcode-301-1");
         assert_eq!(secret["stringData"]["token"], "secret-token");
         let spec = &pod["spec"];
         assert_eq!(spec["hostUsers"], false);
@@ -967,7 +967,7 @@ mod tests {
             pull_secret: false,
             ..setup()
         };
-        let (_, pod) = job_objects(&open, "usecode", &pool(), &j, &runner, 0);
+        let (_, pod) = job_objects(&open, "uzcode", &pool(), &j, &runner, 0);
         assert!(pod["spec"].get("nodeSelector").is_none());
         assert!(pod["spec"].get("imagePullSecrets").is_none());
     }
@@ -1001,7 +1001,7 @@ mod tests {
             job(5, "", "waiting", &["debian"]),
             job(6, "f", "waiting", &["windows"]),
         ];
-        let actions = reconcile("usecode", &pool(), &jobs, &[], 100);
+        let actions = reconcile("uzcode", &pool(), &jobs, &[], 100);
         assert_eq!(
             actions,
             vec![
@@ -1011,14 +1011,14 @@ mod tests {
         );
         // A job with a pod already gets no other, and counts against max.
         let pods = [pod("p-a", "a", "Running", 90)];
-        let actions = reconcile("usecode", &pool(), &jobs, &pods, 100);
+        let actions = reconcile("uzcode", &pool(), &jobs, &pods, 100);
         assert_eq!(actions, vec![Action::Start(jobs[1].clone())]);
         // Another pool's pods don't count.
         let other = PodState {
             pool: "other".into(),
             ..pod("p-x", "x", "Running", 90)
         };
-        assert_eq!(reconcile("usecode", &pool(), &jobs, &[other], 100).len(), 2);
+        assert_eq!(reconcile("uzcode", &pool(), &jobs, &[other], 100).len(), 2);
     }
 
     #[test]
@@ -1032,7 +1032,7 @@ mod tests {
             pod("young", "w", "Pending", 10_000 - 10),
             pod("fine", "a", "Running", 9_000),
         ];
-        let removed: Vec<String> = reconcile("usecode", &pool(), &jobs, &pods, 10_000)
+        let removed: Vec<String> = reconcile("uzcode", &pool(), &jobs, &pods, 10_000)
             .into_iter()
             .filter_map(|a| match a {
                 Action::Remove { pod, .. } => Some(pod),
@@ -1042,7 +1042,7 @@ mod tests {
         assert_eq!(removed, ["done", "failed", "stuck", "gone"]);
         // A runner that failed with its job still there: tried again later.
         let pods = [pod("p", "a", "Failed", 0)];
-        let failed: Vec<_> = reconcile("usecode", &pool(), &jobs, &pods, 10)
+        let failed: Vec<_> = reconcile("uzcode", &pool(), &jobs, &pods, 10)
             .into_iter()
             .filter_map(|a| match a {
                 Action::Remove { failed, .. } => failed,
@@ -1055,25 +1055,25 @@ mod tests {
     #[test]
     fn knows_its_runners() {
         let j = job(301, "h", "waiting", &[]);
-        assert_eq!(runner_name("usecode", &j), "uz-ci-usecode-301-1");
-        assert!(is_pools_runner("usecode", "uz-ci-usecode-301-1"));
-        assert!(!is_pools_runner("use", "uz-ci-usecode-301-1"));
-        assert!(!is_pools_runner("usecode", "my-runner"));
+        assert_eq!(runner_name("uzcode", &j), "uz-ci-uzcode-301-1");
+        assert!(is_pools_runner("uzcode", "uz-ci-uzcode-301-1"));
+        assert!(!is_pools_runner("uz", "uz-ci-uzcode-301-1"));
+        assert!(!is_pools_runner("uzcode", "my-runner"));
         let j = job(1, "h", "waiting", &["nope", "node"]);
         assert_eq!(image_for(&pool(), &j), "node:22-bookworm");
         let j = job(1, "h", "waiting", &[]);
         assert_eq!(
             image_for(&pool(), &j),
-            "registry.example.com/usecode-base:latest"
+            "registry.example.com/uzcode-base:latest"
         );
     }
 
     #[test]
     fn reads_the_pods() {
         let list = json!({"items": [{
-            "metadata": {"name": "ci-usecode-1-1",
-                "labels": {POOL_LABEL: "usecode", JOB_LABEL: "1"},
-                "annotations": {HANDLE: "h", RUNNER: "5", STARTED: "100", "usecode.dev/ci-job-name": "build"}},
+            "metadata": {"name": "ci-uzcode-1-1",
+                "labels": {POOL_LABEL: "uzcode", JOB_LABEL: "1"},
+                "annotations": {HANDLE: "h", RUNNER: "5", STARTED: "100", "uzcode.ai/ci-job-name": "build"}},
             "spec": {"nodeName": "ci-1"},
             "status": {"phase": "Running"},
         }, {"metadata": {"name": "probe", "labels": {}}}]});

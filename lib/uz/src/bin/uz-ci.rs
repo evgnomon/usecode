@@ -30,7 +30,7 @@ use uz::workspace::edge_ports;
 /// on the ci zone's nodes, with no token, no way to the nodes and nothing
 /// of the cluster in reach. The pod and its runner go when the job is done.
 #[derive(Parser)]
-#[command(name = "uz ci", bin_name = "uz ci", version = env!("USECODE_VERSION"), after_help = EXAMPLES)]
+#[command(name = "uz ci", bin_name = "uz ci", version = env!("UZCODE_VERSION"), after_help = EXAMPLES)]
 struct Cli {
     /// The kubeconfig context [default: the current one].
     #[arg(long, value_name = "NAME", env = "UZ_KUBE_CONTEXT", global = true)]
@@ -58,7 +58,7 @@ enum Command {
     /// The controller acts as a Forgejo account of its own, uz-ci, a site
     /// admin, made the first time with a token only the controller holds.
     Enable {
-        /// The controller's image [default: ci_image, else usecode-ci:latest
+        /// The controller's image [default: ci_image, else uzcode-ci:latest
         /// on registry_host; `make -C lib/uz ci-push` puts it there].
         #[arg(long)]
         image: Option<String>,
@@ -74,7 +74,7 @@ enum Command {
         #[arg(long)]
         scope: Option<String>,
         /// A runs-on label and the image its jobs run in, NAME=IMAGE
-        /// (repeatable) [default: debian=usecode-base:latest on
+        /// (repeatable) [default: debian=uzcode-base:latest on
         /// registry_host].
         #[arg(long, value_name = "NAME=IMAGE")]
         label: Vec<String>,
@@ -159,7 +159,7 @@ Examples:
   uz ci save                        take in the pools the cluster has
   uz ci disable --purge             remove it all, the uz-ci account too
 
-The pools live in ~/.config/usecode/kube/<context>/ci.yaml. A workflow
+The pools live in ~/.config/uzcode/kube/<context>/ci.yaml. A workflow
 picks a pool's image with `runs-on: <label>`; its steps run in that image,
 as root in a user namespace of its own. Every flag can also be UZ_<FLAG>
 (UZ_MAX=4) or <flag>: under uz: in config.yaml.";
@@ -268,7 +268,7 @@ fn forgejo_url(context: &str, vars: &Vars) -> Result<String> {
         Some(host) if !host.trim().is_empty() => Ok(format!("https://{}", host.trim())),
         _ => bail!(
             "no forgejo_host for {context}: set it under kube: {context}: in \
-             ~/.config/usecode/kube.yaml, or pass -e forgejo_host=HOST"
+             ~/.config/uzcode/kube.yaml, or pass -e forgejo_host=HOST"
         ),
     }
 }
@@ -570,7 +570,7 @@ fn pool_from(
                     .context("no registry_host for the default image: pass --label debian=IMAGE")?;
                 [(
                     "debian".to_string(),
-                    format!("{registry}/usecode-base:latest"),
+                    format!("{registry}/uzcode-base:latest"),
                 )]
                 .into()
             }
@@ -997,16 +997,16 @@ mod tests {
 
     #[test]
     fn a_new_pool_has_defaults_and_an_old_one_keeps_what_it_had() {
-        let p = pool_from("usecode", None, flags(), Some("registry.example.com")).unwrap();
-        assert_eq!(p.scope, "usecode");
+        let p = pool_from("uzcode", None, flags(), Some("registry.example.com")).unwrap();
+        assert_eq!(p.scope, "uzcode");
         assert_eq!(p.max, 2);
         assert_eq!(
             p.labels["debian"],
-            "registry.example.com/usecode-base:latest"
+            "registry.example.com/uzcode-base:latest"
         );
-        assert!(pool_from("usecode", None, flags(), None).is_err());
+        assert!(pool_from("uzcode", None, flags(), None).is_err());
         let changed = pool_from(
-            "usecode",
+            "uzcode",
             Some(&p),
             PoolFlags {
                 max: Some(4),

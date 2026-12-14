@@ -18,7 +18,7 @@ against, and the two mechanisms below are what make it hold.
 ### Named API instances and task assignees
 
 **Every API instance has a name and refuses to start without one.**
-`USECODE_AGENT_NODE_NAME` (e.g. `api-1`, or `worker-1`) is a required setting;
+`UZCODE_AGENT_NODE_NAME` (e.g. `api-1`, or `worker-1`) is a required setting;
 `Settings` has no default for it, so an unnamed process fails validation at
 import. That is deliberate rather than fussy:
 
@@ -57,7 +57,7 @@ which rows are on which.** Placement is **computed, never stored**:
   topology.
 - The instance a bucket resolves to is its **partition key**. A **null**
   partition key means the **main/first** database — the one
-  `USECODE_AGENT_DATABASE_URL` points at.
+  `UZCODE_AGENT_DATABASE_URL` points at.
 
 So the entire address of a user-owned row is its owner's user id: hash it
 against the `users` map, find the range, and that is the instance. **No
@@ -162,7 +162,7 @@ Three lookups don't start from a user id, and each has an answer:
 
 Ranges are seeded **once per table**, on the first boot after that table
 exists: its bucket space is split evenly over the main instance plus every
-`USECODE_AGENT_SHARDS` entry. Per-table rather than all-or-nothing is what lets a
+`UZCODE_AGENT_SHARDS` entry. Per-table rather than all-or-nothing is what lets a
 table added later get its map on the next boot without disturbing the
 tables that already have one. After that they are never re-pointed
 automatically, and a table that *already holds rows* on the main database

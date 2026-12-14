@@ -22,7 +22,7 @@ use flags::FlagSet;
 use inventory::{Inventory, NewHost, Vault};
 use net::{join_host_port, parse_cidr};
 
-const VERSION: &str = env!("USECODE_VERSION");
+const VERSION: &str = env!("UZCODE_VERSION");
 const SUMMARY: &str = "apply WireGuard mesh and port-forwarding config on this host";
 
 fn main() -> ExitCode {
@@ -124,10 +124,10 @@ Fleet (run on the control node, in a checkout of this repo):
                                        Ansible inventory (private key into the
                                        vault)
   uz net mesh apply [NAME...]          hand every member (or those named) its
-                                       key and config; the usecode daemon
+                                       key and config; the uzcode daemon
                                        there sets the mesh up. A host a
                                        bastion passes SSH on to (its
-                                       usecode_gateway) lets SSH in from
+                                       uzcode_gateway) lets SSH in from
                                        the bastion only
 
 Setup (run on the host itself, for a mesh you drive by hand instead):

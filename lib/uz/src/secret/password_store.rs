@@ -9,9 +9,9 @@
 //! - `keyring`: the desktop's keyring through the Secret Service API (GNOME
 //!   Keyring, KWallet), unlocked when you log in; no prompts after that.
 //! - `command`: any program that prints the password, e.g.
-//!   `pass show usecode/{name}` or `op read op://vault/{name}/password`,
+//!   `pass show uzcode/{name}` or `op read op://vault/{name}/password`,
 //!   with `password_save_command` to keep new ones (fed the password on
-//!   stdin, e.g. `pass insert -m usecode/{name}`).
+//!   stdin, e.g. `pass insert -m uzcode/{name}`).
 //!
 //! Which one is used is a flag, `--password-store`, `UZ_PASSWORD_STORE`, or
 //! `password_store:` under `uz:` in the config (and so in a profile). A
@@ -26,7 +26,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use zeroize::Zeroizing;
 
-/// The application attribute every keyring item of ours carries.
+/// The application attribute every keyring item of ours carries. It stays
+/// `usecode` after the rename to uzcode: it names the items already stored.
 const KEYRING_APP: &str = "usecode";
 
 /// One place vault passwords are kept.
@@ -63,7 +64,7 @@ impl PasswordStore {
                     bail!(
                         "password store 'command' needs the command that prints a password: \
                          UZ_PASSWORD_COMMAND or `password_command:` under `uz:` in config.yaml, \
-                         e.g. 'pass show usecode/{{name}}'"
+                         e.g. 'pass show uzcode/{{name}}'"
                     );
                 };
                 PasswordStore::Command {
@@ -139,7 +140,7 @@ impl PasswordStore {
                     bail!(
                         "the password store 'command' can't keep a new password without \
                          `password_save_command` (UZ_PASSWORD_SAVE_COMMAND), e.g. \
-                         'pass insert -m usecode/{{name}}'; or put it in your tool as '{name}' \
+                         'pass insert -m uzcode/{{name}}'; or put it in your tool as '{name}' \
                          yourself"
                     );
                 };
@@ -202,7 +203,7 @@ mod keyring {
     use secret_service::blocking::SecretService;
 
     pub(super) fn label(name: &str) -> String {
-        format!("usecode vault password {name}")
+        format!("uzcode vault password {name}")
     }
 
     fn attributes(name: &str) -> HashMap<&str, &str> {
@@ -277,8 +278,8 @@ mod tests {
         let gpg = PasswordStore::named("gpg", dir, Some("K".into())).unwrap();
         assert_eq!(gpg.kind(), "gpg");
         assert_eq!(
-            gpg.describe("usecode.vault"),
-            "/tmp/secrets/usecode.vault.asc"
+            gpg.describe("uzcode.vault"),
+            "/tmp/secrets/uzcode.vault.asc"
         );
         assert_eq!(
             PasswordStore::named("keyring", dir, None).unwrap(),

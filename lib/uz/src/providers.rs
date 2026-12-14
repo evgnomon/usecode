@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! The coding agent's model providers and their keys, read from `agent.yaml`
-//! in the user config (`~/.config/usecode/agent.yaml`), not from the
+//! in the user config (`~/.config/uzcode/agent.yaml`), not from the
 //! environment:
 //!
 //! ```yaml
@@ -72,7 +72,7 @@
 //! voice:                          # Space-to-talk, through OpenRouter
 //!   model: microsoft/mai-transcribe-2
 //!   language: en                  # else the locale's
-//!   terms: [usecode, kubectl]     # words to expect; false for none
+//!   terms: [uzcode, kubectl]     # words to expect; false for none
 //! ```
 //!
 //! `UZ_PROVIDER`, `UZ_MODEL` and `UZ_EFFORT` still override the first three
@@ -176,7 +176,7 @@ impl Provider {
             _ => "",
         };
         let headers = match kind {
-            Kind::OpenRouter => vec![("X-Title".to_string(), "usecode".to_string())],
+            Kind::OpenRouter => vec![("X-Title".to_string(), "uzcode".to_string())],
             _ => Vec::new(),
         };
         Provider {
@@ -439,7 +439,7 @@ struct Entry {
     headers: BTreeMap<String, String>,
 }
 
-/// The file: `~/.config/usecode/agent.yaml`, or the config repository's
+/// The file: `~/.config/uzcode/agent.yaml`, or the config repository's
 /// while that isn't linked there yet (see [`crate::secret::user_config`]).
 /// With neither there yet it is the first, where a login creates it.
 pub fn path() -> PathBuf {
@@ -450,7 +450,7 @@ pub fn path() -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
-    let config = home.join(".config/usecode");
+    let config = home.join(".config/uzcode");
     if !config.exists() && found.parent().is_some_and(Path::exists) {
         return found;
     }
@@ -818,7 +818,7 @@ mod tests {
             "provider: claude\nmodel: opus\neffort: low\n\
              search:\n  parallel: {api_key: p}\n  exa: {key: e}\n\
              fetch:\n  cloudflare: {account_id: a, api_token: t}\n\
-             voice:\n  model: m\n  language: nl\n  terms: [usecode, uz]\n\
+             voice:\n  model: m\n  language: nl\n  terms: [uzcode, uz]\n\
              providers:\n  openrouter: {api_key: x}\n",
         )
         .unwrap();
@@ -833,7 +833,7 @@ mod tests {
         assert_eq!(settings.voice_language.as_deref(), Some("nl"));
         assert_eq!(
             settings.voice_terms,
-            Some(vec!["usecode".into(), "uz".into()])
+            Some(vec!["uzcode".into(), "uz".into()])
         );
         let off = parse_settings("voice: {terms: false}\n").unwrap();
         assert_eq!(off.voice_terms, None);

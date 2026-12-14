@@ -275,7 +275,7 @@ function HostRow({ host: h, onRemoved }: { host: Host; onRemoved: () => void }) 
               <dt className="text-muted-foreground">Calls from</dt>
               <dd className="font-mono">{h.last_ip ?? "—"}</dd>
               <dt className="text-muted-foreground">Daemon</dt>
-              <dd className="font-mono">{h.version ? `usecoded ${h.version}` : "—"}</dd>
+              <dd className="font-mono">{h.version ? `uzcoded ${h.version}` : "—"}</dd>
               <dt className="text-muted-foreground">Registered</dt>
               <dd>{new Date(h.created_at * 1000).toLocaleDateString()}</dd>
             </dl>
@@ -295,7 +295,7 @@ function HostRow({ host: h, onRemoved }: { host: Host; onRemoved: () => void }) 
             )}
             {!h.online ? (
               <p className="mt-3 text-muted-foreground">
-                Gone quiet? Check the daemon there: <code className="font-mono">journalctl -u usecode</code>
+                Gone quiet? Check the daemon there: <code className="font-mono">journalctl -u uzcode</code>
               </p>
             ) : null}
           </div>
@@ -317,7 +317,7 @@ function Connect({ first = false }: { first?: boolean }) {
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const command = `export UZ_USECODE_API_KEY=${key || "<your API key>"}\nuz daemon register --all`;
+  const command = `export UZ_UZCODE_API_KEY=${key || "<your API key>"}\nuz daemon register --all`;
 
   const makeKey = async () => {
     try {

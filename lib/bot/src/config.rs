@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! Settings read from the environment, prefixed `USECODE_MCP_`, with a `.env`
+//! Settings read from the environment, prefixed `UZCODE_MCP_`, with a `.env`
 //! file in the working directory filling in anything not already set.
 
 use std::env;
@@ -9,11 +9,11 @@ use std::env;
 use crate::error::Result;
 
 /// Default endpoint: the hosted service at uzcode.ai. For the local stack
-/// from `deploy/compose.yml`, set USECODE_MCP_API_BASE_URLS to its two Caddy
+/// from `deploy/compose.yml`, set UZCODE_MCP_API_BASE_URLS to its two Caddy
 /// load balancers (http://localhost:8430/api and http://localhost:8431/api).
 const DEFAULT_API_BASE_URLS: [&str; 1] = ["https://uzcode.ai/api"];
 
-/// The public key new servers get when USECODE_MCP_SSH_PUBLIC_KEY isn't set.
+/// The public key new servers get when UZCODE_MCP_SSH_PUBLIC_KEY isn't set.
 const DEFAULT_SSH_PUBLIC_KEY: &str = "~/.ssh/id_ed25519.pub";
 
 #[derive(Debug, Clone)]
@@ -28,14 +28,14 @@ pub struct Settings {
     // Caddy goes down with it. See deploy/compose.yml.
     pub api_base_urls: Vec<String>,
 
-    // Single-endpoint override. Set USECODE_MCP_API_BASE_URL to talk to one
+    // Single-endpoint override. Set UZCODE_MCP_API_BASE_URL to talk to one
     // specific address (a remote deployment, or a bare uz-agent-api with no
     // Caddy in front) — it replaces the list above rather than adding to it,
     // so the bot then has exactly the one endpoint asked for.
     pub api_base_url: Option<String>,
 
     // API key issued by POST /auth/otp/verify. Lets the bot act as an already
-    // logged-in usecode agent client instead of running the OTP flow on every call.
+    // logged-in uzcode agent client instead of running the OTP flow on every call.
     pub api_key: Option<String>,
 
     pub request_timeout_seconds: f64,
@@ -44,7 +44,7 @@ pub struct Settings {
     // endpoint; set it to false for one behind a self-signed certificate.
     pub api_verify_ssl: bool,
 
-    // Path to the compose file used to run usecode agent locally. Defaults to
+    // Path to the compose file used to run uzcode agent locally. Defaults to
     // deploy/compose.yml at the root of this repo checkout.
     pub compose_file: Option<String>,
 
@@ -83,7 +83,7 @@ impl Default for Settings {
 }
 
 fn var(name: &str) -> Option<String> {
-    match env::var(format!("USECODE_MCP_{name}")) {
+    match env::var(format!("UZCODE_MCP_{name}")) {
         Ok(value) if !value.trim().is_empty() => Some(value),
         _ => None,
     }

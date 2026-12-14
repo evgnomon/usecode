@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! Shells into workspaces, relayed: the browser can't reach a cluster, but
-//! the usecode daemon on its controller can reach us.
+//! the uzcode daemon on its controller can reach us.
 //!
 //! The daemon keeps one WebSocket open to an API instance
 //! (`GET /hosts/connect`, with the host's secret) and every shell into a
@@ -251,7 +251,7 @@ impl Ticket {
     }
 }
 
-/// Where the other instances reach this one: `USECODE_AGENT_INTERNAL_URL`,
+/// Where the other instances reach this one: `UZCODE_AGENT_INTERNAL_URL`,
 /// else this pod's address (what its own hostname resolves to, as
 /// Kubernetes writes it in /etc/hosts) with `bind`'s port.
 pub async fn internal_url(settings: &Settings) -> String {

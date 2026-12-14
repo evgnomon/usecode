@@ -2,10 +2,10 @@
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
 [package]
-name = "usecode-agent-api"
+name = "uzcode-agent-api"
 version = "0.1.0"
 edition.workspace = true
-description = "HTTP backend for usecode agent: OTP auth, API keys, cloud servers, tasks and the chat UI"
+description = "HTTP backend for uzcode agent: OTP auth, API keys, cloud servers, tasks and the chat UI"
 license.workspace = true
 authors.workspace = true
 publish = false

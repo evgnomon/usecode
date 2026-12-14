@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! /hosts: usecoded calling home.
+//! /hosts: uzcoded calling home.
 //!
 //! `uz daemon install` asks for a one-time enrollment token with the
 //! user's API key and hands it to the host. The daemon there registers

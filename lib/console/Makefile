@@ -1,7 +1,7 @@
 # License-Identifier: HGL
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
-IMAGE ?= localhost/usecode-console
+IMAGE ?= localhost/uzcode-console
 # The cluster's registry, else the one its `registry` Ingress answers on.
 # CONTAINER_REGISTRY: where `make push` sends the image. Falls back to the
 # registry Ingress's host, or the legacy REGISTRY variable.

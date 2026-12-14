@@ -4,7 +4,7 @@
 // For format details, see https://aka.ms/devcontainer.json. For config options, see the
 // README at: https://github.com/devcontainers/templates/tree/main/src/ubuntu
 {
-	"name": "usecode",
+	"name": "uzcode",
 	"build": {
 		"dockerfile": "Containerfile",
 		"context": ".."
@@ -19,7 +19,7 @@
 		"INSTALL_PROFILE": "dev_container"
 	},
 	"mounts": [
-		"source=usecode-bash-history,target=/commandhistory,type=volume"
+		"source=uzcode-bash-history,target=/commandhistory,type=volume"
 	],
 	"postStartCommand": "sudo chown -R vscode:vscode /commandhistory",
 	// Features to add to the dev container. More info: https://containers.dev/features.

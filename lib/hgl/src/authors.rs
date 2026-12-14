@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const HEADER: &str = "\
-# Contributors to usecode, generated from git history by make authors.
+# Contributors to uzcode, generated from git history by make authors.
 # To be credited under a different name or email, edit your entry.";
 
 fn git(args: &[&str]) -> Result<String> {

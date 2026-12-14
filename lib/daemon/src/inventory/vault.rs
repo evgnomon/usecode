@@ -18,7 +18,7 @@ use crate::inventory::Inventory;
 /// vault file holds. Keeping every host in one file (rather than one
 /// vaulted file per host) is what lets `uz daemon install` resolve any
 /// host's key by name.
-pub const PRIVATE_KEYS_VAR: &str = "usecode_private_keys";
+pub const PRIVATE_KEYS_VAR: &str = "uzcode_private_keys";
 
 /// uz net mesh reads and writes the ansible-vault format itself, so
 /// ansible doesn't have to be installed, but the file is still exactly
@@ -143,7 +143,7 @@ impl Vault {
         };
         // deploy/vault-pass.sh hands out a placeholder while there is no
         // secrets file; this makes it produce the real password.
-        let env = [("USECODE_VAULT_WRITE", "1")];
+        let env = [("UZCODE_VAULT_WRITE", "1")];
         let pw = if self.password_file.is_empty() {
             password::resolve(dir, &env, new)
         } else {

@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-//! `uz` — the top level usecode command.
+//! `uz` — the top level uzcode command.
 //!
 //! Like `git`, it holds no subcommand logic of its own: `uz secret ...` runs
 //! the `uz-secret` executable, so new subcommands are added by dropping a
@@ -131,7 +131,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         "--version" | "-v" => {
-            println!("uz {}", env!("USECODE_VERSION"));
+            println!("uz {}", env!("UZCODE_VERSION"));
             return ExitCode::SUCCESS;
         }
         arg if arg.starts_with('-') => {
@@ -159,7 +159,7 @@ fn print_usage() {
         "Usage: uz --remote [--listen ADDR] [--new-url] [agent flags] | uz --tui [URL]\n       uz [--ask] [--output] [--commands] [--no-shell] [--long-cache] [--no-subagents] [--subagent-model MODEL] [--subagent-effort LEVEL] [--provider-order P1,P2] [--parallel|--exa|--duckduckgo] | <command> [<args>]\n"
     );
     println!("With no command, uz is a coding agent: talk to it and it runs commands and");
-    println!("edits files for you, through the providers in ~/.config/usecode/agent.yaml:");
+    println!("edits files for you, through the providers in ~/.config/uzcode/agent.yaml:");
     println!("OpenRouter, any OpenAI-compatible API, a Claude subscription (`uz agent login");
     println!("claude`) or GitHub Copilot (`uz agent login copilot`). `uz agent model` lists");
     println!("the models of each one with a key; provider:, model: and effort: in the same");

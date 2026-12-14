@@ -71,7 +71,7 @@ certificates as PKCS#12; `fetch` ssh-es to `controller.zygote`.
 
 ## uz profile
 
-Switches this machine's profile: `~/.config/usecode/profiles/NAME.yaml` (or a
+Switches this machine's profile: `~/.config/uzcode/profiles/NAME.yaml` (or a
 directory of that name), laid over `config.yaml`. Profiles nest
 (`main/contract/client-1`).
 

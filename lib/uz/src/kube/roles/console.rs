@@ -2,7 +2,7 @@
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
 //! `console`: uzcode.ai itself, the landing page, pricing, sign up and log
-//! in (`lib/console`), and the usecode API behind it (`lib/api`), with their
+//! in (`lib/console`), and the uzcode API behind it (`lib/api`), with their
 //! Postgres.
 //!
 //! The API holds everything with state: accounts, sessions, billing and
@@ -35,16 +35,16 @@
 //!   serving the API as it was (hosts out there call it, and a redirect
 //!   can't carry their POSTs and websockets).
 //! * `console_image`: the image `make -C lib/console push` pushed (default:
-//!   `<registry_host>/usecode-console:latest` when the cluster has
+//!   `<registry_host>/uzcode-console:latest` when the cluster has
 //!   [`registry`](super::registry), else
-//!   `ghcr.io/evgnomon/usecode-console:latest`). Pin a tag to roll out a
+//!   `ghcr.io/evgnomon/uzcode-console:latest`). Pin a tag to roll out a
 //!   given build; `:latest` is pulled again on every restart. An image on
 //!   `registry_host` is pulled with the registry's login, which the role
 //!   copies into console/registry.
 //! * `console_replicas`: (default: 2).
 //! * `console_api_image`: the image `make -C lib/api push` pushed (default:
-//!   `<registry_host>/usecode-api:latest`, else
-//!   `ghcr.io/evgnomon/usecode-api:latest`).
+//!   `<registry_host>/uzcode-api:latest`, else
+//!   `ghcr.io/evgnomon/uzcode-api:latest`).
 //! * `console_api_replicas`: (default: 2).
 //! * `console_db_size`: the database volume size (default: 10Gi, Hetzner's
 //!   smallest). It can grow later, never shrink.
@@ -94,7 +94,7 @@ use std::time::{Duration, Instant};
 pub(super) const NAMESPACE: &str = "console";
 /// What the edge's WAF (Coraza, see [`envoy_gateway`](super::envoy_gateway))
 /// skips on the console's sites, before the Core Rule Set. A heartbeat's
-/// body is usecoded's own status JSON, sent with the host's token: its
+/// body is uzcoded's own status JSON, sent with the host's token: its
 /// module names (`ssh`) and free-text details read as Unix commands to
 /// the CRS (932250), which would turn every host's heartbeat down. The
 /// URI and headers are still checked.
@@ -118,11 +118,11 @@ const SMTP_SECRET: &str = "console-smtp";
 /// The environment variable with the mail account's password.
 const SMTP_PASSWORD: &str = "SMTP_PASSWORD";
 /// The annotation on console-smtp and the pods that says which password they have.
-const SMTP_FINGERPRINT: &str = "usecode.dev/smtp-fingerprint";
+const SMTP_FINGERPRINT: &str = "uzcode.ai/smtp-fingerprint";
 /// The login to `registry_host` the pods pull the console's image with.
 const PULL_SECRET: &str = "registry";
 /// The annotation on console-stripe and the pods that says which keys they have.
-const FINGERPRINT: &str = "usecode.dev/stripe-fingerprint";
+const FINGERPRINT: &str = "uzcode.ai/stripe-fingerprint";
 const TLS_SECRET: &str = "console-tls";
 /// The API: its StatefulSet, Service and Gateway, its database on console-db.
 const API: &str = "api";
@@ -133,7 +133,7 @@ const API_SECRET: &str = "api-secret";
 /// The OpenID Connect clients, one key each; their roles add them.
 pub(super) const OIDC_CLIENTS: &str = "oidc-clients";
 /// Where the API finds them.
-const OIDC_CLIENTS_DIR: &str = "/etc/usecode/oidc-clients";
+const OIDC_CLIENTS_DIR: &str = "/etc/uzcode/oidc-clients";
 const PORT: u16 = 8080;
 const DB_PORT: u16 = 5432;
 /// The environment variables that switch billing on, as the console reads them.
@@ -214,12 +214,12 @@ impl Settings {
         }
         let registry = name(var(vars, "registry_host")?);
         let image = var(vars, "console_image")?.unwrap_or_else(|| match &registry {
-            Some(registry) => format!("{registry}/usecode-console:latest"),
-            None => "ghcr.io/evgnomon/usecode-console:latest".into(),
+            Some(registry) => format!("{registry}/uzcode-console:latest"),
+            None => "ghcr.io/evgnomon/uzcode-console:latest".into(),
         });
         let api_image = var(vars, "console_api_image")?.unwrap_or_else(|| match &registry {
-            Some(registry) => format!("{registry}/usecode-api:latest"),
-            None => "ghcr.io/evgnomon/usecode-api:latest".into(),
+            Some(registry) => format!("{registry}/uzcode-api:latest"),
+            None => "ghcr.io/evgnomon/uzcode-api:latest".into(),
         });
         let smtp_user = name(var(vars, "console_smtp_user")?)
             .unwrap_or_else(|| format!("no-reply@{dns_zone}"));
@@ -524,26 +524,26 @@ impl Settings {
         let secret = |name: &str, key: &str, optional: bool| json!({"secretKeyRef": {"name": name, "key": key, "optional": optional}});
         let mut env = vec![
             json!({"name": "DB_PASSWORD", "valueFrom": secret(DB_SECRET, "password", false)}),
-            json!({"name": "USECODE_AGENT_NODE_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}),
-            json!({"name": "USECODE_AGENT_DATABASE_URL",
+            json!({"name": "UZCODE_AGENT_NODE_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}),
+            json!({"name": "UZCODE_AGENT_DATABASE_URL",
                    "value": format!("postgres://{DB_USER}:$(DB_PASSWORD)@{DB}:{DB_PORT}/{API}")}),
-            json!({"name": "USECODE_AGENT_SECRET_KEY", "valueFrom": secret(API_SECRET, "secret_key", false)}),
-            json!({"name": "USECODE_AGENT_CONSOLE_URL", "value": format!("https://{host}")}),
-            json!({"name": "USECODE_AGENT_COOKIE_DOMAIN", "value": host}),
-            json!({"name": "USECODE_AGENT_PUBLIC_URL", "value": format!("https://{}", self.api_host())}),
-            json!({"name": "USECODE_AGENT_OIDC_CLIENTS_DIR", "value": OIDC_CLIENTS_DIR}),
+            json!({"name": "UZCODE_AGENT_SECRET_KEY", "valueFrom": secret(API_SECRET, "secret_key", false)}),
+            json!({"name": "UZCODE_AGENT_CONSOLE_URL", "value": format!("https://{host}")}),
+            json!({"name": "UZCODE_AGENT_COOKIE_DOMAIN", "value": host}),
+            json!({"name": "UZCODE_AGENT_PUBLIC_URL", "value": format!("https://{}", self.api_host())}),
+            json!({"name": "UZCODE_AGENT_OIDC_CLIENTS_DIR", "value": OIDC_CLIENTS_DIR}),
             // Only the console's pages call it from a browser.
-            json!({"name": "USECODE_AGENT_CORS_ORIGINS", "value": "[]"}),
-            json!({"name": "USECODE_AGENT_DEBUG_EXPOSE_OTP", "value": "false"}),
+            json!({"name": "UZCODE_AGENT_CORS_ORIGINS", "value": "[]"}),
+            json!({"name": "UZCODE_AGENT_DEBUG_EXPOSE_OTP", "value": "false"}),
         ];
         env.extend(STRIPE_ENV.map(|key| {
-            json!({"name": format!("USECODE_AGENT_{key}"), "valueFrom": secret(STRIPE_SECRET, key, true)})
+            json!({"name": format!("UZCODE_AGENT_{key}"), "valueFrom": secret(STRIPE_SECRET, key, true)})
         }));
         env.extend([
-            json!({"name": "USECODE_AGENT_SMTP_HOST", "value": self.smtp_host}),
-            json!({"name": "USECODE_AGENT_SMTP_PORT", "value": self.smtp_port.to_string()}),
-            json!({"name": "USECODE_AGENT_SMTP_USER", "value": self.smtp_user}),
-            json!({"name": "USECODE_AGENT_SMTP_PASSWORD",
+            json!({"name": "UZCODE_AGENT_SMTP_HOST", "value": self.smtp_host}),
+            json!({"name": "UZCODE_AGENT_SMTP_PORT", "value": self.smtp_port.to_string()}),
+            json!({"name": "UZCODE_AGENT_SMTP_USER", "value": self.smtp_user}),
+            json!({"name": "UZCODE_AGENT_SMTP_PASSWORD",
                    "valueFrom": secret(SMTP_SECRET, SMTP_PASSWORD, true)}),
         ]);
         let probe = json!({"httpGet": {"path": "/health", "port": API_PORT}});
@@ -1454,10 +1454,10 @@ mod tests {
             host: Some("usecode.dev".into()),
             old_hosts: Vec::new(),
             old_api_hosts: Vec::new(),
-            image: "ghcr.io/evgnomon/usecode-console:abc123".into(),
+            image: "ghcr.io/evgnomon/uzcode-console:abc123".into(),
             registry: None,
             replicas: 2,
-            api_image: "ghcr.io/evgnomon/usecode-api:abc123".into(),
+            api_image: "ghcr.io/evgnomon/uzcode-api:abc123".into(),
             api_replicas: 2,
             size: "10Gi".into(),
             class: GENERIC_CLASS.into(),
@@ -1556,7 +1556,7 @@ mod tests {
     #[test]
     fn latest_is_pulled_again() {
         let s = Settings {
-            image: "ghcr.io/evgnomon/usecode-console:latest".into(),
+            image: "ghcr.io/evgnomon/uzcode-console:latest".into(),
             ..settings()
         };
         let m = s.manifest("10Gi", None, None);
@@ -1571,7 +1571,7 @@ mod tests {
             item(&m, "Deployment", NAME)["spec"]["template"]["spec"]["imagePullSecrets"].clone()
         };
         let ours = Settings {
-            image: "registry.example.com/usecode-console:latest".into(),
+            image: "registry.example.com/uzcode-console:latest".into(),
             registry: Some("registry.example.com".into()),
             ..settings()
         };
@@ -1600,47 +1600,47 @@ mod tests {
             "abc"
         );
         let container = &api["spec"]["template"]["spec"]["containers"][0];
-        assert_eq!(container["image"], "ghcr.io/evgnomon/usecode-api:abc123");
+        assert_eq!(container["image"], "ghcr.io/evgnomon/uzcode-api:abc123");
         let env = container["env"].as_array().unwrap();
         let get = |name: &str| env.iter().find(|e| e["name"] == name).unwrap();
         assert_eq!(
-            get("USECODE_AGENT_NODE_NAME")["valueFrom"]["fieldRef"]["fieldPath"],
+            get("UZCODE_AGENT_NODE_NAME")["valueFrom"]["fieldRef"]["fieldPath"],
             "metadata.name"
         );
         assert_eq!(
-            get("USECODE_AGENT_DATABASE_URL")["value"],
+            get("UZCODE_AGENT_DATABASE_URL")["value"],
             "postgres://console:$(DB_PASSWORD)@console-db:5432/api"
         );
         // DB_PASSWORD comes first, so the URL can use it.
         assert_eq!(env[0]["name"], "DB_PASSWORD");
         assert_eq!(
-            get("USECODE_AGENT_CONSOLE_URL")["value"],
+            get("UZCODE_AGENT_CONSOLE_URL")["value"],
             "https://usecode.dev"
         );
-        assert_eq!(get("USECODE_AGENT_COOKIE_DOMAIN")["value"], "usecode.dev");
+        assert_eq!(get("UZCODE_AGENT_COOKIE_DOMAIN")["value"], "usecode.dev");
         assert_eq!(
-            get("USECODE_AGENT_PUBLIC_URL")["value"],
+            get("UZCODE_AGENT_PUBLIC_URL")["value"],
             "https://api.usecode.dev"
         );
-        assert_eq!(get("USECODE_AGENT_DEBUG_EXPOSE_OTP")["value"], "false");
+        assert_eq!(get("UZCODE_AGENT_DEBUG_EXPOSE_OTP")["value"], "false");
         // The OpenID Connect clients, from the secret their roles fill.
         let pod = &api["spec"]["template"]["spec"];
         assert_eq!(pod["volumes"][0]["secret"]["secretName"], OIDC_CLIENTS);
         assert_eq!(pod["volumes"][0]["secret"]["optional"], true);
         assert_eq!(
             container["volumeMounts"][0]["mountPath"],
-            get("USECODE_AGENT_OIDC_CLIENTS_DIR")["value"]
+            get("UZCODE_AGENT_OIDC_CLIENTS_DIR")["value"]
         );
         assert_eq!(
-            get("USECODE_AGENT_STRIPE_SECRET_KEY")["valueFrom"]["secretKeyRef"]["key"],
+            get("UZCODE_AGENT_STRIPE_SECRET_KEY")["valueFrom"]["secretKeyRef"]["key"],
             "STRIPE_SECRET_KEY"
         );
         assert_eq!(
-            get("USECODE_AGENT_SMTP_PASSWORD")["valueFrom"]["secretKeyRef"]["name"],
+            get("UZCODE_AGENT_SMTP_PASSWORD")["valueFrom"]["secretKeyRef"]["name"],
             SMTP_SECRET
         );
         assert_eq!(
-            get("USECODE_AGENT_SECRET_KEY")["valueFrom"]["secretKeyRef"]["name"],
+            get("UZCODE_AGENT_SECRET_KEY")["valueFrom"]["secretKeyRef"]["name"],
             API_SECRET
         );
 

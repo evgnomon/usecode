@@ -198,7 +198,7 @@ pub fn switch(path: &str, yes: bool) -> Result<bool> {
                 };
                 let dir = own.parent().expect("profiles have a directory");
                 fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-                fs::write(&own, format!("# The usecode profile {so_far}.\n"))
+                fs::write(&own, format!("# The uzcode profile {so_far}.\n"))
                     .with_context(|| format!("writing {}", own.display()))?;
                 first_new.get_or_insert((own, so_far));
                 entry

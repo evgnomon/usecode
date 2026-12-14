@@ -22,7 +22,7 @@
 //!   edge; and the edge's HTTPS open, so a probe that was offline doesn't
 //!   pass. SSH (22) and the API (6443) aren't probed: from a mesh member
 //!   they go through the bastion, which is let in. Each node's daemon says
-//!   whether its SSH takes the internet instead (`usecode.dev/ssh-from`,
+//!   whether its SSH takes the internet instead (`uzcode.ai/ssh-from`,
 //!   `open` or `locked`), and a node that says open, or nothing, fails it;
 //!   `control_plane/closed` reads the API's state from the controllers.
 //!
