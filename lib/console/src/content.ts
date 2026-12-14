@@ -41,7 +41,6 @@ export const PLANS = {
     points: [
       "Every tool in Individual, and nothing locked away from it.",
       "We do the heavy lifting with you: setting up, upgrading, changing.",
-      "Help from us when something goes wrong.",
       "Your clusters stay yours, on your nodes, run by you.",
       "You pay for the people on your team with a uzcode.ai account, nothing else.",
     ],
@@ -366,8 +365,7 @@ export const FAQS = [
     a:
       "No. Your clusters run on your own nodes, wherever they are, and you " +
       "run them. What you pay for is our effort while you do: we take on the " +
-      "heavy parts with you, like setting up, upgrading and changing, and " +
-      "help when something goes wrong.",
+      "heavy parts with you, like setting up, upgrading and changing.",
   },
   {
     q: "What counts as a node?",
@@ -379,7 +377,7 @@ export const FAQS = [
     q: "What happens to my nodes if I cancel?",
     a:
       "Your nodes keep running exactly as they are; they never depended on " +
-      "us. Once the period you paid for ends, our help ends and your " +
+      "us. Once the period you paid for ends, we stop lifting the heavy parts and your " +
       "account goes back to Individual, with every tool you had.",
   },
   {
