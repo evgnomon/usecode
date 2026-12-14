@@ -27,7 +27,7 @@ export type Hotkey = {
 
 /** The console's keys, in the order the footer lists them. */
 export const HOTKEYS: Hotkey[] = [
-  { key: "h", label: "Home", href: "/", keywords: "start landing usecode" },
+  { key: "h", label: "Home", href: "/", keywords: "start landing uzcode" },
   { key: "p", label: "Pricing", href: "/pricing", keywords: "plans price cost" },
   { key: "d", label: "Docs", href: "/docs", keywords: "how it works under the hood uz usecoded commands" },
   { key: "y", label: "Why", href: "/why", keywords: "agi hgl hglz btc principles" },

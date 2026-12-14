@@ -9,7 +9,7 @@
 // (https://github.com/wiedymi/restty), libghostty-vt in WebAssembly drawn
 // with WebGPU or WebGL2, as `uz agent serve` has it, kept running while
 // another is in front. The API hands out a ticket for each shell and relays
-// it to the usecode daemon on the workspace's cluster (lib/api's relay.rs).
+// it to the uzcode daemon on the workspace's cluster (lib/api's relay.rs).
 // The address names the open shells, so a reload opens them again.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -609,7 +609,7 @@ function Empty() {
       <h1 className="mb-2 text-base text-[#ebdbb2]">A shell in your workspaces, from any browser</h1>
       <p className="mb-4 text-[#a89984]">
         Your dev containers on your own cluster show up here, with a terminal a click away. Nothing is opened to the internet:
-        the usecode daemon on the cluster's controller calls out to us, and your shell rides that.
+        the uzcode daemon on the cluster's controller calls out to us, and your shell rides that.
       </p>
       <ol className="list-decimal space-y-2 pl-5 text-[#a89984]">
         <li>

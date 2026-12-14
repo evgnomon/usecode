@@ -149,7 +149,7 @@ export function Account() {
         </Card>
         <h2 className="mb-3 text-base">Hosts</h2>
         <p className="mb-3 text-muted-foreground">
-          Every host running the usecode daemon can check in here, so you see which are up and how they're doing.
+          Every host running the uzcode daemon can check in here, so you see which are up and how they're doing.
         </p>
         <Button asChild variant="outline" aria-keyshortcuts="o">
           <Link href="/hosts">

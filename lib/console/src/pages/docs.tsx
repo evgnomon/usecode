@@ -32,7 +32,7 @@ export function Docs() {
   return (
     <>
       <PageHead title="Under the hood.">
-        Here's how usecode does it, if you'd like to know: the uz commands your agent runs, and the small daemon on
+        Here's how uzcode does it, if you'd like to know: the uz commands your agent runs, and the small daemon on
         every node that keeps it all set up.
       </PageHead>
       <Section className="border-b bg-card">
@@ -62,9 +62,9 @@ export function Docs() {
             ))}
           </div>
           <p className="mt-8 max-w-[60ch] text-base text-muted-foreground">
-            usecode is freely distributed. The full docs are with the code,{" "}
-            <a href={`${REPO_URL}/tree/master/docs`} className="text-primary-text hover:underline">
-              on GitHub
+            uzcode is freely distributed. The full docs are with the code,{" "}
+            <a href={`${REPO_URL}/src/branch/master/docs`} className="text-primary-text hover:underline">
+              on git.uzcode.ai
             </a>
             .
           </p>

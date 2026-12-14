@@ -14,7 +14,7 @@ The pages are a [Vite](https://vite.dev) + React app styled with
 [Tailwind CSS](https://tailwindcss.com) and [shadcn/ui](https://ui.shadcn.com)
 (in `src/`), served by a small [Hono](https://hono.dev) server (in
 `server/`). The server keeps no data: everything with state, accounts,
-sessions, billing and nodes, is the usecode API's (`lib/api`, in Rust), and
+sessions, billing and nodes, is the uzcode API's (`lib/api`, in Rust), and
 the pages call it straight from the browser, at `https://api.uzcode.ai`.
 The server is there for the pages: it sends them prerendered where it can,
 tells them where the API is, and asks the API who's logged in so `/account`

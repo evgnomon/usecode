@@ -123,11 +123,11 @@ export function Pricing() {
         </div>
         <div className="wrap mt-10 max-w-[680px]">
           <h3 className="mb-3">Rather run it yourself?</h3>
-          <p className="mb-3 font-semibold">usecode is freely distributed.</p>
+          <p className="mb-3 font-semibold">uzcode is freely distributed.</p>
           <p className="text-muted-foreground">
             Grab it from{" "}
             <a href={REPO_URL} className="text-primary-text hover:underline">
-              GitHub
+              git.uzcode.ai
             </a>
             . Everything we host, you can run yourself. If you'd rather we make sure it doesn't break, we're happy to{" "}
             <a href={CONTACT} className="text-primary-text hover:underline">

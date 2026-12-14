@@ -25,7 +25,7 @@ import {
   WorkSketch,
 } from "@/components/sketches";
 import { GlyphField } from "@/components/glyph-field";
-import { FAQS, FORGE_URL, STORY } from "@/content";
+import { FAQS, REPO_URL, STORY } from "@/content";
 import { useMe } from "@/lib/api";
 import { Link } from "@/lib/router";
 import { cn } from "@/lib/utils";
@@ -112,7 +112,7 @@ function Hero() {
       <div className="mx-auto flex w-[80%] flex-1 flex-col justify-center py-12 text-center">
         <img
           src="/icon.svg"
-          alt="usecode"
+          alt="uzcode"
           width={160}
           height={160}
           className="mx-auto mb-[clamp(16px,2.5vw,48px)] size-[clamp(72px,9vw,200px)]"
@@ -131,7 +131,7 @@ function Hero() {
           </Link>
         </Button>
         <Button asChild variant="outline">
-          <a href={FORGE_URL}>Modify the code</a>
+          <a href={REPO_URL}>Modify the code</a>
         </Button>
       </div>
     </section>

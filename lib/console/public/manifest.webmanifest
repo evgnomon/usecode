@@ -1,7 +1,7 @@
 {
   "id": "/",
   "name": "uzcode.ai",
-  "short_name": "usecode",
+  "short_name": "uzcode",
   "description": "Your hosts, workspaces and shells, with an API for your agents.",
   "start_url": "/account",
   "scope": "/",

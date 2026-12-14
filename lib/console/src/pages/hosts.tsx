@@ -1,7 +1,7 @@
 // License-Identifier: HGL
 // Copyright (C) The Usecode Authors (see AUTHORS)
 
-// Your hosts: every machine running the usecode daemon that calls home
+// Your hosts: every machine running the uzcode daemon that calls home
 // (`uz daemon register`). Made for many: the API pages, filters and
 // searches, so a thousand hosts are fifty rows at a time, and the counts
 // on top say where to look first.
@@ -340,7 +340,7 @@ function Connect({ first = false }: { first?: boolean }) {
           <Server className="mb-3 size-6 text-muted-foreground" strokeWidth={1.5} />
           <h2 className="mb-2 text-base">See all your hosts in one place</h2>
           <p className="mb-4 max-w-[60ch] text-muted-foreground">
-            Every box running the usecode daemon can check in here: whether it's up, which version it runs, and how its mesh,
+            Every box running the uzcode daemon can check in here: whether it's up, which version it runs, and how its mesh,
             firewall and Kubernetes are doing. A thousand of them is fine.
           </p>
         </>

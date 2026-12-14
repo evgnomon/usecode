@@ -136,7 +136,7 @@ function Brand({ onClick, className }: { onClick?: () => void; className?: strin
     <Link href="/" onClick={onClick} className={cn("flex items-center gap-2 font-medium text-bar-fg", className)}>
       <img src="/icon.svg" alt="" width={18} height={18} className="size-4.5" />
       <span>
-        usecode<span className="font-normal text-bar-muted">.dev</span>
+        uzcode<span className="font-normal text-bar-muted">.ai</span>
       </span>
     </Link>
   );
@@ -218,9 +218,9 @@ function Footer() {
         </div>
       ) : null}
       <div className="wrap flex flex-wrap justify-between gap-4">
-        <span className="text-muted-foreground">usecode, intelligence without overhead</span>
+        <span className="text-muted-foreground">uzcode, intelligence without overhead</span>
         <a href={REPO_URL} className="-my-1 inline-block py-1 text-primary-text hover:underline">
-          Source on GitHub
+          Source on git.uzcode.ai
         </a>
       </div>
       {/* The keys, listed on the bottom of the page where they'll be looked for. */}

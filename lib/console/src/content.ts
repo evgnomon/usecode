@@ -3,9 +3,8 @@
 
 // The site's copy, as plain data, so the views stay about layout.
 
-export const REPO_URL = "https://github.com/evgnomon/usecode";
-/** The source's home, where it's worked on: the hero's "Modify the code" goes here. */
-export const FORGE_URL = "https://git.uzcode.ai/uzcode/uzcode";
+/** The source's home, where it's worked on: git.uzcode.ai. */
+export const REPO_URL = "https://git.uzcode.ai/uzcode/uzcode";
 export const CONTACT = "mailto:hg@evgnomon.org";
 
 // What the hosted plan costs; the Stripe price behind it is STRIPE_PRICE_ID.
@@ -21,7 +20,7 @@ export const PLANS = {
   individual: {
     name: "Individual",
     price: "Free",
-    note: "All of usecode, on your own nodes, run by you and your agents.",
+    note: "All of uzcode, on your own nodes, run by you and your agents.",
     points: [
       "Every feature, freely distributed.",
       "Unlimited nodes, edge or Kubernetes.",
@@ -32,7 +31,7 @@ export const PLANS = {
   hosted: {
     name: "Hosted",
     price: HOSTED_PRICE.amount,
-    note: "The same usecode, with the heavy parts run by us, outside your cluster.",
+    note: "The same uzcode, with the heavy parts run by us, outside your cluster.",
     points: [
       "Monitoring and alerts, watched from outside your nodes.",
       "An audit log of what changed, kept where no one can rewrite it.",
@@ -139,7 +138,7 @@ const BLOG = "https://evgnomon.org/posts";
 export const AGI = {
   tagline: "Use Code and/or Make AGI.",
   intro: [
-    "usecode is part of HGL/z: one platform as code, under HGL, that every " +
+    "uzcode is part of HGL/z: one platform as code, under HGL, that every " +
       "contribution merges back into. HGL/z is the AGI we can all build, and " +
       "own together.",
     "Start with a coding agent that comes with everything real software needs: " +
@@ -153,7 +152,7 @@ export const AGI = {
     a:
       "HGL/z is AGI: one platform as code that observes, decides and acts, " +
       "built by everyone who uses it, in one branch everything merges back " +
-      "into. usecode is the part you can use today, and every tool you or " +
+      "into. uzcode is the part you can use today, and every tool you or " +
       "your agents add makes it more capable for everyone.",
   },
   kicker: "Why we make AGI.",
@@ -261,7 +260,7 @@ export const INSIDE = {
   body:
     "Most software gets rebuilt on the way up: the laptop demo moves to a " +
     "hosting service, that moves to a cloud, and the cloud gets a platform " +
-    "team. usecode skips the rebuilds. From your first prompt, your agent " +
+    "team. uzcode skips the rebuilds. From your first prompt, your agent " +
     "works on what big companies run on: real Linux nodes, a private " +
     "WireGuard mesh, Kubernetes, databases, DNS, mail and secrets. When you " +
     "grow, you add nodes. You never have to move to a new stack.",
@@ -330,7 +329,7 @@ export const FEATURES = [
     tag: "open",
     title: "Freely distributed, no node meter.",
     body:
-      "usecode is freely distributed. Your own account is " +
+      "uzcode is freely distributed. Your own account is " +
       "free with two nodes or two hundred. You pay only for what we host or " +
       "look after for you, never per node.",
   },
@@ -368,7 +367,7 @@ export const FAQS = [
   {
     q: "Can I run it all myself instead?",
     a:
-      "Sure, usecode is freely distributed, and everything we host you can run " +
+      "Sure, uzcode is freely distributed, and everything we host you can run " +
       "yourself. It just takes machines, storage and someone watching them. " +
       "If you'd rather we make sure it doesn't break, we're happy to talk.",
   },
