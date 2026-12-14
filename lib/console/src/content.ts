@@ -59,12 +59,13 @@ export const PLANS = {
  */
 export const STORY = {
   hero: {
-    title: "You write the prompt.",
-    owned: "You own everything after it.",
+    title: "Ship real products from a prompt.",
+    owned: "Sovereign by design. You have the source and the key.",
     sub:
-      "The code, the servers it runs on, and the agent and platform that build " +
-      "it, all free software. Nothing on your servers runs on code you can't " +
-      "change. No lock-in, no license fees.",
+      "The fastest win, and nothing stays fast without sovereignty. Your data " +
+      "stays with you, and so does the source of everything that builds and " +
+      "runs your product. Everything we build for you keeps running, with or " +
+      "without us.",
   },
   problem: {
     title: "AI builds it. Then what?",
