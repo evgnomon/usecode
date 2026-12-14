@@ -117,7 +117,7 @@ function Hero() {
           height={160}
           className="mx-auto mb-[clamp(16px,2.5vw,48px)] size-[clamp(72px,9vw,200px)]"
         />
-        <h1 className="text-[clamp(28px,4.9vw,140px)] leading-[1.1] font-semibold tracking-[-0.02em]">
+        <h1 className="text-[clamp(26px,3.8vw,108px)] leading-[1.1] font-semibold tracking-[-0.02em]">
           {hero.title} <span className="block text-primary">{hero.owned}</span>
         </h1>
         <p className="mt-6 text-[clamp(16px,1.5vw,26px)] text-muted-foreground">{hero.sub}</p>
