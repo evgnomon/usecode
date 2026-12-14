@@ -111,7 +111,7 @@ pub struct Smtp {
 #[derive(Debug, Clone)]
 pub struct Stripe {
     pub secret_key: String,
-    // The Hosted plan's monthly price.
+    // The Team plan's monthly price.
     pub price_id: String,
     pub webhook_secret: String,
 }

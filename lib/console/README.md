@@ -6,7 +6,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
 # console
 
 The uzcode.ai you land on: the landing page, the pricing, and signing up
-and logging in. An individual account is free, Hosted is $10 a month per
+and logging in. An individual account is free, Team is $10 a month per
 user, and Enterprise is a conversation. Either way uzcode.ai looks after
 all your nodes, edge or Kubernetes, however many you add.
 

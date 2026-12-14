@@ -7,11 +7,17 @@
 export const REPO_URL = "https://git.uzcode.ai/uzcode/uzcode";
 export const CONTACT = "mailto:hg@evgnomon.org";
 
-// What the hosted plan costs; the Stripe price behind it is STRIPE_PRICE_ID.
-export const HOSTED_PRICE = {
+// What the Team plan costs; the Stripe price behind it is STRIPE_PRICE_ID.
+export const TEAM_PRICE = {
   amount: "$10",
   period: "per user a month",
 };
+
+// Who a user is, for the price: the people at the company, not their customers.
+export const WHO_PAYS =
+  "A user is someone at your company with a uzcode.ai account. The people " +
+  "who use what you build don't count, and neither does anyone running " +
+  "uzcode for themselves.";
 
 // The line the paid plans are sold on.
 export const PROMISE = "We make sure it doesn't break.";
@@ -28,25 +34,25 @@ export const PLANS = {
       "API access for your agents.",
     ],
   },
-  hosted: {
-    name: "Hosted",
-    price: HOSTED_PRICE.amount,
-    note: "The same uzcode, with the heavy parts run by us, outside your cluster.",
+  team: {
+    name: "Team",
+    price: TEAM_PRICE.amount,
+    note: "We take responsibility for your clusters. They stay yours, on your nodes; we make sure they don't break.",
     points: [
-      "Monitoring and alerts, watched from outside your nodes.",
-      "An audit log of what changed, kept where no one can rewrite it.",
-      "Backups stored off your nodes.",
-      "Upgrades and uptime of what we host are on us.",
+      "Any number of clusters and nodes, edge or Kubernetes.",
+      "We keep them working through upgrades and changes upstream.",
+      "We watch them from outside, with an audit log and backups kept off your nodes.",
+      "When something breaks, fixing it is on us.",
+      "You pay for the people on your team with a uzcode.ai account, nothing else.",
     ],
   },
   enterprise: {
     name: "Enterprise",
     price: "Let's talk",
-    note: PROMISE,
+    note: "Team, on your company's terms.",
     points: [
-      "Everything in Hosted.",
+      "Everything in Team.",
       "We review what your agents plan to change in production.",
-      "We keep it working through upgrades and changes upstream.",
       "Someone who knows your setup answers when it breaks.",
       "A contract, invoicing and terms that fit your company.",
     ],
@@ -322,7 +328,7 @@ export const FEATURES = [
     tag: "watch",
     title: "Looked after around the clock.",
     body:
-      "Each node's daemon puts drift right on its own. On Hosted, uzcode.ai " +
+      "Each node's daemon puts drift right on its own. On Team, uzcode.ai " +
       "also watches your nodes from outside, so when a whole cluster goes " +
       "quiet, someone hears about it before your users do.",
   },
@@ -331,8 +337,8 @@ export const FEATURES = [
     title: "Freely distributed, no node meter.",
     body:
       "uzcode is freely distributed. Your own account is " +
-      "free with two nodes or two hundred. You pay only for what we host or " +
-      "look after for you, never per node.",
+      "free with two nodes or two hundred. You pay only when we take " +
+      "responsibility for your clusters, per person on your team, never per node.",
   },
 ];
 
@@ -348,9 +354,20 @@ export const FAQS = [
     q: "Is it really free?",
     a:
       "Yes. Every feature is freely distributed, however many nodes you " +
-      "add. You pay only if you'd like us to host the heavy parts, " +
-      HOSTED_PRICE.amount + " " + HOSTED_PRICE.period + ", or to make sure " +
-      "it doesn't break, which we work out together.",
+      "add. You pay only if you'd like us to take responsibility for your " +
+      "clusters and make sure they don't break: " + TEAM_PRICE.amount + " " +
+      TEAM_PRICE.period + ".",
+  },
+  {
+    q: "Who counts as a user?",
+    a: WHO_PAYS + " However many clusters and nodes we look after, the price only moves with your team.",
+  },
+  {
+    q: "Do you host my cluster?",
+    a:
+      "No. Your clusters run on your own nodes, wherever they are. What you " +
+      "pay for is us answering for them: keeping them up, through upgrades, " +
+      "and fixing what breaks.",
   },
   {
     q: "What counts as a node?",
@@ -362,14 +379,14 @@ export const FAQS = [
     q: "What happens to my nodes if I cancel?",
     a:
       "Your nodes keep running exactly as they are; they never depended on " +
-      "us. Once the period you paid for ends, we stop hosting the monitoring, " +
-      "audit log and backups, and your account goes back to Individual.",
+      "us. Once the period you paid for ends, looking after them is yours " +
+      "again, and your account goes back to Individual.",
   },
   {
     q: "Can I run it all myself instead?",
     a:
-      "Sure, uzcode is freely distributed, and everything we host you can run " +
-      "yourself. It just takes machines, storage and someone watching them. " +
-      "If you'd rather we make sure it doesn't break, we're happy to talk.",
+      "Sure, uzcode is freely distributed, and everything we do you can do " +
+      "yourself. It just takes someone watching your clusters and answering " +
+      "for them. If you'd rather that's us, that's Team.",
   },
 ];

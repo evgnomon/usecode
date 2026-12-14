@@ -7,7 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Pill } from "@/components/console";
 import { KeyLegend } from "@/components/kbd";
 import { ErrorNote, Notice, Section } from "@/components/layout";
-import { HOSTED_PRICE, PLANS } from "@/content";
+import { TEAM_PRICE, PLANS } from "@/content";
 import { apiUrl, goTo, post, useMe, type Me } from "@/lib/api";
 import { safeNext } from "@/lib/safe-next";
 import { UsernameField } from "@/pages/auth";
@@ -27,8 +27,8 @@ function Subscription({ me }: { me: Me }) {
           {PLANS.individual.name}
         </p>
         <p className="mb-3 text-muted-foreground">
-          Every feature is yours, on all your nodes, for free. Want us to host the monitoring, audit log and backups?
-          Hosted is {HOSTED_PRICE.amount} {HOSTED_PRICE.period}.
+          Every feature is yours, on all your nodes, for free. Want us to take responsibility for your clusters?
+          Team is {TEAM_PRICE.amount} {TEAM_PRICE.period}.
         </p>
         <Button asChild variant="outline" aria-keyshortcuts="p">
           <Link href="/pricing">
@@ -47,9 +47,9 @@ function Subscription({ me }: { me: Me }) {
         <Pill state={pastDue ? "drift" : "settled"} className="capitalize">
           {sub.status.replace("_", " ")}
         </Pill>
-        {PLANS.hosted.name}, {HOSTED_PRICE.amount} {HOSTED_PRICE.period}
+        {PLANS.team.name}, {TEAM_PRICE.amount} {TEAM_PRICE.period}
       </p>
-      {pastDue ? <Notice>Your last payment didn't go through. Update your card to keep Hosted on.</Notice> : null}
+      {pastDue ? <Notice>Your last payment didn't go through. Update your card to keep Team on.</Notice> : null}
       {sub.currentPeriodEnd ? (
         <p className="mb-3 text-muted-foreground">
           {sub.cancelAtPeriodEnd ? "Ends on" : "Renews on"} {date(sub.currentPeriodEnd)}
