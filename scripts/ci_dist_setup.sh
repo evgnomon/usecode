@@ -3,7 +3,7 @@
 # Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Gets a fresh CI job (a uzcode-base pod, see .forgejo/workflows) ready
-# for make dist: the apt build deps, uv and pnpm, uz
+# for make dist: the apt build deps, uv, pnpm and Go, uz
 # and uz-deb-build on PATH (the lib dists pack with uz deb build, which runs
 # uz-deb-build), and CPython in /usr/local for vim to link against.
 # The build and release workflows both run it, so a dist that would break
@@ -44,6 +44,13 @@ command -v uv >/dev/null ||
     curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$bin" UV_NO_MODIFY_PATH=1 sh
 command -v pnpm >/dev/null ||
     npm install -g --silent --prefix "$HOME/.local" "$(jq -r .packageManager lib/console/package.json)"
+# Go for the tools lib/configurator installs with go install.
+if ! command -v go >/dev/null; then
+    mise install -q go@latest
+    go_bin="$(mise where go@latest)/bin"
+    export PATH="$go_bin:$PATH"
+    echo "$go_bin" >>"${GITHUB_PATH:-/dev/null}"
+fi
 
 make -s -C lib/uz build
 make -s -C lib/mkdeb link
