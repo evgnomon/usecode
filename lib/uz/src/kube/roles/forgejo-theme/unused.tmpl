@@ -1,0 +1,28 @@
+{{/*
+License-Identifier: HGL
+Copyright (C) The uzcode Authors (see AUTHORS)
+
+What nobody here uses, out of sight: due dates and projects on issues.
+Projects are off in app.ini too (`DISABLED_REPO_UNITS`); this hides what
+Forgejo still shows of them, and of due dates, which have no setting.
+It goes after the header template, the site's own one too.
+*/}}
+<style>
+/* Due dates: the issue sidebar, the issue lists, the sort menus. */
+.issue-content-right .divider:has(+ span.text + #deadline-loader),
+.issue-content-right span.text:has(+ #deadline-loader),
+#deadline-loader,
+.flex-item .due-date,
+a.item[href*="sort=nearduedate"],
+a.item[href*="sort=farduedate"],
+/* Projects: the issue sidebar, the issue lists and their filters, the
+   tabs of accounts and organizations. */
+.issue-content-right .select-project,
+.issue-content-right .select-project + .select-project + .divider,
+.flex-item a.project,
+.list-header-project,
+.dropdown:has(> .menu > .issue-action[data-url$="/projects"]),
+a.item[href$="/-/projects"] {
+  display: none !important;
+}
+</style>

@@ -100,6 +100,8 @@
 //! private, once.
 //!
 //! Issues have no time tracker (`ENABLE_TIMETRACKING`): nobody logs hours.
+//! Nor projects (`DISABLED_REPO_UNITS`) or due dates: the theme hides
+//! what Forgejo still shows of them (`forgejo-theme/unused.tmpl`).
 //!
 //! `forgejo/patch` fails when code.forgejo.org has a newer patch release
 //! of the Forgejo that runs (15.0.x for 15.0), so a security release shows
@@ -217,6 +219,9 @@ const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../../../../console/public/apple
 const THEME: &str = "forgejo-theme";
 const THEME_DIR: &str = "/data/gitea/templates/custom";
 const HEADER_TMPL: &str = include_str!("forgejo-theme/header.tmpl");
+/// What hides due dates and projects, after the header template, the
+/// site's own too.
+const UNUSED_TMPL: &str = include_str!("forgejo-theme/unused.tmpl");
 /// The template's name, in the ConfigMap and in `forgejo_brand`.
 const THEME_FILE: &str = "header.tmpl";
 /// The password of the mail account notifications go out from, its key,
@@ -287,11 +292,12 @@ fn brand(own: &BTreeMap<String, Vec<u8>>) -> Value {
 }
 
 /// The `custom/header` template: the site's own from `forgejo_brand`, else
-/// uzcode's.
+/// uzcode's, and after it what hides due dates and projects.
 fn header(own: &BTreeMap<String, Vec<u8>>) -> String {
-    own.get(THEME_FILE).map_or(HEADER_TMPL.into(), |t| {
+    let colours = own.get(THEME_FILE).map_or(HEADER_TMPL.into(), |t| {
         String::from_utf8_lossy(t).into_owned()
-    })
+    });
+    format!("{colours}\n{UNUSED_TMPL}")
 }
 
 /// The ConfigMap Forgejo takes its `custom/header` template from.
@@ -666,10 +672,14 @@ impl Settings {
         config["service"]["DEFAULT_ENABLE_TIMETRACKING"] = json!(false);
         // A few repositories each, forks too; admins aren't capped. Each new
         // one private: only an admin makes a repository public.
+        // No projects, nobody here uses them: not in repositories, nor in
+        // accounts and organizations. Due dates have no setting; the
+        // theme hides them (`forgejo-theme/unused.tmpl`).
         config["repository"] = json!({
             "MAX_CREATION_LIMIT": self.repo_limit,
             "FORCE_PRIVATE": true,
             "DEFAULT_PRIVATE": "private",
+            "DISABLED_REPO_UNITS": "repo.projects",
         });
         // And not much room for them: nobody fills the volume.
         config["quota"] = json!({"ENABLED": true});
@@ -2150,15 +2160,15 @@ mod tests {
             .iter()
             .find(|o| o["kind"] == "ConfigMap" && o["metadata"]["name"] == THEME)
             .unwrap();
-        assert_eq!(theme["data"][THEME_FILE], "<style>own</style>");
+        let own = theme["data"][THEME_FILE].as_str().unwrap();
+        assert!(own.starts_with("<style>own</style>\n"));
+        assert!(own.ends_with(UNUSED_TMPL));
+        assert!(!own.contains(HEADER_TMPL));
         assert_eq!(
             v["gitea"]["podAnnotations"]["uzcode.ai/theme"],
-            theme_version("<style>own</style>")
+            theme_version(own)
         );
-        assert_ne!(
-            theme_version("<style>own</style>"),
-            theme_version(HEADER_TMPL)
-        );
+        assert_ne!(theme_version(own), theme_version(&header(&BTreeMap::new())));
         assert!(
             brand["binaryData"]["logo.png"]
                 .as_str()
@@ -2195,6 +2205,7 @@ mod tests {
             assert_eq!(config["repository"]["MAX_CREATION_LIMIT"], 5);
             assert_eq!(config["repository"]["FORCE_PRIVATE"], true);
             assert_eq!(config["repository"]["DEFAULT_PRIVATE"], "private");
+            assert_eq!(config["repository"]["DISABLED_REPO_UNITS"], "repo.projects");
             assert_eq!(config["service"]["DEFAULT_USER_VISIBILITY"], "private");
             assert_eq!(
                 config["service"]["ALLOWED_USER_VISIBILITY_MODES"],
@@ -2302,11 +2313,13 @@ mod tests {
         let header = theme["data"]["header.tmpl"].as_str().unwrap();
         assert!(header.contains(":root[data-theme=\"forgejo-dark\"]"));
         assert!(header.contains("--color-primary: #dc9723;"));
+        assert!(header.contains("#deadline-loader"));
+        assert!(header.contains("a.item[href$=\"/-/projects\"]"));
         assert_eq!(v["extraVolumes"][1]["configMap"]["name"], THEME);
         assert_eq!(v["extraContainerVolumeMounts"][1]["mountPath"], THEME_DIR);
         assert_eq!(
             v["gitea"]["podAnnotations"]["uzcode.ai/theme"],
-            theme_version(HEADER_TMPL)
+            theme_version(header)
         );
     }
 
