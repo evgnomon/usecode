@@ -57,6 +57,12 @@
 //! * `forgejo_oidc_namespace`: where the issuer reads its clients from, the
 //!   `oidc-clients` secret (default: `console`, on the same cluster).
 //! * `forgejo_name`: the site's name in titles and mails (default: `uzcode`).
+//! * `forgejo_brand`: a directory with the site's own logo and favicons,
+//!   relative to `~/.config/uzcode`, e.g. `kube/core/forgejo-brand`. Any of
+//!   `logo.svg`, `favicon.svg`, `logo.png` (512px), `favicon.png` (192px)
+//!   and `apple-touch-icon.png` (180px) in it replaces uzcode's (default:
+//!   none, uzcode's icon everywhere). An organization's own logo is its
+//!   avatar, set on Forgejo, not here.
 //! * `forgejo_mail_from`: the mail account notifications go out from, e.g.
 //!   `git@example.com` (default: `git@<forgejo_dns_zone>`; empty turns mail
 //!   off). Forgejo logs in to it with the password from `FORGEJO_SMTP_PASSWORD`
@@ -95,7 +101,8 @@
 //! of the Forgejo that runs (15.0.x for 15.0), so a security release shows
 //! up in `uz kube sync -C -t forgejo`; it names the chart that carries it.
 //!
-//! It wears uzcode's colours: the console's icon is the logo and favicon
+//! It wears uzcode's colours: the console's icon is the logo and favicon,
+//! unless `forgejo_brand` has the site's own
 //! (from the `forgejo-brand` ConfigMap, over Forgejo's own in
 //! `$GITEA_CUSTOM/public/assets/img`), the icon's amber is the primary
 //! colour of the light, dark and auto themes (`forgejo-theme`, a
@@ -128,8 +135,9 @@ use crate::kube::{
     apply, files_dir, get_json, helm, kubectl, restricted_container, restricted_pod, unset, var,
 };
 use crate::password::{self, Charset};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::path::Path;
 use std::sync::Arc;
@@ -211,25 +219,63 @@ const SMTP_SECRET: &str = "forgejo-smtp";
 const SMTP_KEY: &str = "password";
 const SMTP_PASSWORD: &str = "FORGEJO_SMTP_PASSWORD";
 
+/// The files of the `forgejo-brand` ConfigMap, with uzcode's own.
+const BRAND_FILES: [(&str, &[u8]); 5] = [
+    ("logo.svg", ICON_SVG.as_bytes()),
+    ("favicon.svg", ICON_SVG.as_bytes()),
+    ("logo.png", ICON_512),
+    ("favicon.png", ICON_192),
+    ("apple-touch-icon.png", APPLE_TOUCH_ICON),
+];
+
+/// The files in `forgejo_brand`'s directory, by name: the ones Forgejo
+/// knows, and nothing else, so a misspelt one doesn't go unnoticed.
+fn read_brand(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    let entries = std::fs::read_dir(dir)
+        .with_context(|| format!("reading forgejo_brand {}", dir.display()))?;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !BRAND_FILES.iter().any(|(known, _)| *known == name) {
+            let known: Vec<&str> = BRAND_FILES.iter().map(|(n, _)| *n).collect();
+            bail!(
+                "forgejo_brand: {} isn't one of {}",
+                entry.path().display(),
+                known.join(", ")
+            );
+        }
+        let bytes = std::fs::read(entry.path())?;
+        if name.ends_with(".svg") && std::str::from_utf8(&bytes).is_err() {
+            bail!("forgejo_brand: {} isn't text", entry.path().display());
+        }
+        files.insert(name, bytes);
+    }
+    Ok(files)
+}
+
 /// The ConfigMap Forgejo takes its logo and favicons from: the SVG for the
 /// header and browsers, PNGs where an SVG won't do (link previews, mails,
-/// home screens).
-fn brand() -> Value {
+/// home screens). `own` replaces uzcode's, file by file.
+fn brand(own: &BTreeMap<String, Vec<u8>>) -> Value {
     use base64::Engine;
-    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let mut data = serde_json::Map::new();
+    let mut binary = serde_json::Map::new();
+    for (name, uzcode) in BRAND_FILES {
+        let bytes = own.get(name).map_or(uzcode, Vec::as_slice);
+        if name.ends_with(".svg") {
+            data.insert(name.into(), String::from_utf8_lossy(bytes).into());
+        } else {
+            let png = base64::engine::general_purpose::STANDARD.encode(bytes);
+            binary.insert(name.into(), png.into());
+        }
+    }
     json!({
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {"name": BRAND, "namespace": NAMESPACE},
-        "data": {
-            "logo.svg": ICON_SVG,
-            "favicon.svg": ICON_SVG,
-        },
-        "binaryData": {
-            "logo.png": b64(ICON_512),
-            "favicon.png": b64(ICON_192),
-            "apple-touch-icon.png": b64(APPLE_TOUCH_ICON),
-        },
+        "data": data,
+        "binaryData": binary,
     })
 }
 
@@ -290,6 +336,8 @@ pub struct Settings {
     pub quota: String,
     /// Who has no quota, besides `admin`.
     pub uncapped: Vec<String>,
+    /// The site's own logo and favicons from `forgejo_brand`, by file name.
+    pub brand: BTreeMap<String, Vec<u8>>,
 }
 
 impl Settings {
@@ -351,7 +399,14 @@ impl Settings {
         }
         let uncapped: Vec<String> =
             var(vars, "forgejo_uncapped")?.unwrap_or_else(|| vec!["uzcode".into()]);
+        let brand = match var::<String>(vars, "forgejo_brand")? {
+            Some(dir) if !dir.trim().is_empty() => {
+                read_brand(&vars.home.join(".config/uzcode").join(dir.trim()))?
+            }
+            _ => BTreeMap::new(),
+        };
         Ok(Settings {
+            brand,
             old_hosts,
             repo_limit,
             quota,
@@ -439,7 +494,7 @@ impl Settings {
             Some(port) => server["SSH_PORT"] = json!(port),
             None => server["DISABLE_SSH"] = json!(true),
         }
-        let mut extra = [self.site().objects(), vec![brand(), theme()]].concat();
+        let mut extra = [self.site().objects(), vec![brand(&self.brand), theme()]].concat();
         if !self.traefik {
             if let Some(port) = self.ssh_port {
                 extra.extend(ssh_objects(port));
@@ -2043,7 +2098,43 @@ mod tests {
             repo_limit: 5,
             quota: "1GiB".into(),
             uncapped: vec!["uzcode".into()],
+            brand: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn the_site_can_have_its_own_logo() {
+        let mut s = settings(None);
+        s.brand
+            .insert("logo.svg".into(), b"<svg id=\"own\"/>".to_vec());
+        s.brand.insert("favicon.png".into(), b"own".to_vec());
+        let v = s.values();
+        let brand = v["extraDeploy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["kind"] == "ConfigMap" && o["metadata"]["name"] == BRAND)
+            .unwrap();
+        assert_eq!(brand["data"]["logo.svg"], "<svg id=\"own\"/>");
+        assert_eq!(brand["data"]["favicon.svg"], ICON_SVG);
+        assert_eq!(brand["binaryData"]["favicon.png"], "b3du");
+        assert!(
+            brand["binaryData"]["logo.png"]
+                .as_str()
+                .unwrap()
+                .starts_with("iVBOR")
+        );
+    }
+
+    #[test]
+    fn brand_takes_only_the_files_forgejo_knows() {
+        let dir = std::env::temp_dir().join(format!("uz-forgejo-brand-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("logo.svg"), "<svg/>").unwrap();
+        assert_eq!(read_brand(&dir).unwrap()["logo.svg"], b"<svg/>");
+        std::fs::write(dir.join("logo.jpeg"), "x").unwrap();
+        assert!(read_brand(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
