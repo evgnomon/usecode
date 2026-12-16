@@ -83,6 +83,14 @@
 //! limit, a new account can fork and open a pull request, but can't fill
 //! the volume.
 //!
+//! git.uzcode.ai doesn't host anyone's public repositories: a new one is
+//! private (`FORCE_PRIVATE`), and only an admin makes one public, in an
+//! organization. Every account is private (`ALLOWED_USER_VISIBILITY_MODES`),
+//! admins too, so what an account owns is seen only by it, its
+//! collaborators and admins: a fork of a public repository, which Forgejo
+//! makes public, too. `forgejo/private` makes the accounts from before that
+//! private, once.
+//!
 //! `forgejo/patch` fails when code.forgejo.org has a newer patch release
 //! of the Forgejo that runs (15.0.x for 15.0), so a security release shows
 //! up in `uz kube sync -C -t forgejo`; it names the chart that carries it.
@@ -162,6 +170,8 @@ const CHART_RAW: &str = "https://code.forgejo.org/forgejo-helm/forgejo-helm/raw/
 const UNCAPPED: &str = "uncapped";
 const UNCAPPED_RULE: &str = "uncapped-all";
 const UNCAPPED_MAP: &str = "forgejo-uncapped";
+/// Says every account from before was made private.
+const PRIVATE_MAP: &str = "forgejo-private";
 const CLAIM: &str = "forgejo-data";
 const ADMIN_SECRET: &str = "forgejo-admin";
 const TLS_SECRET: &str = "forgejo-tls";
@@ -569,8 +579,20 @@ impl Settings {
         // neither can one from before this was set.
         config["service"]["DEFAULT_ALLOW_CREATE_ORGANIZATION"] = json!(false);
         config["admin"] = json!({"DISABLE_REGULAR_ORG_CREATION": true});
-        // A few repositories each, forks too; admins aren't capped.
-        config["repository"] = json!({"MAX_CREATION_LIMIT": self.repo_limit});
+        // Nobody hosts anything public of their own: every account is
+        // private, so what it owns, forks too, is seen only by it, its
+        // collaborators and admins. A fork of a public repository is public,
+        // and can become a repository of its own; this hides it all the
+        // same. Organizations aren't accounts here and keep their own.
+        config["service"]["DEFAULT_USER_VISIBILITY"] = json!("private");
+        config["service"]["ALLOWED_USER_VISIBILITY_MODES"] = json!("private");
+        // A few repositories each, forks too; admins aren't capped. Each new
+        // one private: only an admin makes a repository public.
+        config["repository"] = json!({
+            "MAX_CREATION_LIMIT": self.repo_limit,
+            "FORCE_PRIVATE": true,
+            "DEFAULT_PRIVATE": "private",
+        });
         // And not much room for them: nobody fills the volume.
         config["quota"] = json!({"ENABLED": true});
         config["quota.default"] = json!({"TOTAL": self.quota});
@@ -781,6 +803,17 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
     let (c, s) = (cluster.clone(), settings.clone());
     plan.add(
         Task::new(
+            "forgejo/private",
+            "Make every account private, the ones from before too",
+        )
+        .tags(&["git"])
+        .after(["forgejo/verify"])
+        .run(move |ctx| async move { private_accounts(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
             "forgejo/patch",
             "Check Forgejo runs the latest patch release of its version",
         )
@@ -827,6 +860,10 @@ async fn report(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
         s.quota,
         s.uncapped().join(", ")
     ));
+    ctx.note(
+        "every account is private, forks and all; a new repository is private, \
+         and only an admin makes one public",
+    );
     ctx.note(&match s.ssh_port {
         Some(port) => format!("git over SSH: ssh://git@{host}:{port}/<owner>/<repo>.git"),
         None => "git over SSH is off; set forgejo_ssh_port to turn it on".into(),
@@ -1712,6 +1749,75 @@ async fn uncap(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
     Ok(Outcome::Changed)
 }
 
+/// Makes every account private. One made now is private from the start and
+/// can't change back, so only the ones from before need it: this goes
+/// through them once, and a ConfigMap says it did, so a later run makes no
+/// helper admin and a check run needs no token.
+async fn private_accounts(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let map = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "configmap", PRIVATE_MAP])
+        .args(["-o", "jsonpath={.data.accounts}"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if map.stdout.trim() == "private" {
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let host = s.host.as_deref().unwrap_or_default();
+    let made = with_admin_token(ctx, cluster, host, async |token| {
+        make_private(host, token).await
+    })
+    .await?;
+    let manifest = json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": PRIVATE_MAP, "namespace": NAMESPACE},
+        "data": {"accounts": "private"},
+    });
+    apply(ctx, cluster, &manifest.to_string()).await?;
+    for name in &made {
+        ctx.log(&format!("{name} is private"));
+    }
+    Ok(Outcome::Changed)
+}
+
+/// Makes each account that isn't private private; the names it changed.
+async fn make_private(host: &str, token: &str) -> Result<Vec<String>> {
+    let mut accounts = Vec::new();
+    for page in 1.. {
+        let url = format!("https://{host}/api/v1/admin/users?page={page}&limit=50");
+        let (status, body) = api(reqwest::Method::GET, &url, token, None).await?;
+        if !status.is_success() {
+            bail!("GET {url}: HTTP {status}: {body}");
+        }
+        match body.as_array() {
+            Some(users) if !users.is_empty() => accounts.extend(users.iter().cloned()),
+            _ => break,
+        }
+    }
+    let mut made = Vec::new();
+    for user in accounts.iter().filter(|u| u["visibility"] != "private") {
+        let name = user["login"].as_str().unwrap_or_default();
+        let url = format!("https://{host}/api/v1/admin/users/{name}");
+        // The API wants the login source with every change.
+        let body = json!({
+            "visibility": "private",
+            "login_name": user["login_name"],
+            "source_id": user["source_id"],
+        });
+        let (status, reply) = api(reqwest::Method::PATCH, &url, token, Some(&body)).await?;
+        if !status.is_success() || reply["visibility"] != "private" {
+            bail!("PATCH {url}: HTTP {status}: {reply}");
+        }
+        made.push(name.to_string());
+    }
+    Ok(made)
+}
+
 /// A call to Forgejo's API with an admin's token: its status and body.
 async fn api(
     method: reqwest::Method,
@@ -1955,6 +2061,13 @@ mod tests {
             );
             assert_eq!(config["admin"]["DISABLE_REGULAR_ORG_CREATION"], true);
             assert_eq!(config["repository"]["MAX_CREATION_LIMIT"], 5);
+            assert_eq!(config["repository"]["FORCE_PRIVATE"], true);
+            assert_eq!(config["repository"]["DEFAULT_PRIVATE"], "private");
+            assert_eq!(config["service"]["DEFAULT_USER_VISIBILITY"], "private");
+            assert_eq!(
+                config["service"]["ALLOWED_USER_VISIBILITY_MODES"],
+                "private"
+            );
             assert_eq!(config["quota"]["ENABLED"], true);
             assert_eq!(config["quota.default"]["TOTAL"], "1GiB");
         }
