@@ -60,8 +60,10 @@
 //! * `forgejo_brand`: a directory with the site's own logo and favicons,
 //!   relative to `~/.config/uzcode`, e.g. `kube/core/forgejo-brand`. Any of
 //!   `logo.svg`, `favicon.svg`, `logo.png` (512px), `favicon.png` (192px)
-//!   and `apple-touch-icon.png` (180px) in it replaces uzcode's (default:
-//!   none, uzcode's icon everywhere). An organization's own logo is its
+//!   and `apple-touch-icon.png` (180px) in it replaces uzcode's, and a
+//!   `header.tmpl` replaces uzcode's colours: a `custom/header` template,
+//!   like `forgejo-theme/header.tmpl` here (default: none, uzcode's icon
+//!   and amber everywhere). An organization's own logo is its
 //!   avatar, set on Forgejo, not here.
 //! * `forgejo_mail_from`: the mail account notifications go out from, e.g.
 //!   `git@example.com` (default: `git@<forgejo_dns_zone>`; empty turns mail
@@ -101,12 +103,12 @@
 //! of the Forgejo that runs (15.0.x for 15.0), so a security release shows
 //! up in `uz kube sync -C -t forgejo`; it names the chart that carries it.
 //!
-//! It wears uzcode's colours: the console's icon is the logo and favicon,
-//! unless `forgejo_brand` has the site's own
-//! (from the `forgejo-brand` ConfigMap, over Forgejo's own in
-//! `$GITEA_CUSTOM/public/assets/img`), the icon's amber is the primary
-//! colour of the light, dark and auto themes (`forgejo-theme`, a
-//! `custom/header` template), and someone not logged in lands on
+//! It wears uzcode's colours, unless `forgejo_brand` has the site's own:
+//! the console's icon is the logo and favicon (from the `forgejo-brand`
+//! ConfigMap, over Forgejo's own in `$GITEA_CUSTOM/public/assets/img`),
+//! the icon's amber is the primary colour of the light, dark and auto
+//! themes (`forgejo-theme`, a `custom/header` template), and someone not
+//! logged in lands on
 //! the login page rather than Forgejo's home page. The footer doesn't say
 //! "Powered by Forgejo" or which version it runs.
 //!
@@ -213,6 +215,8 @@ const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../../../../console/public/apple
 const THEME: &str = "forgejo-theme";
 const THEME_DIR: &str = "/data/gitea/templates/custom";
 const HEADER_TMPL: &str = include_str!("forgejo-theme/header.tmpl");
+/// The template's name, in the ConfigMap and in `forgejo_brand`.
+const THEME_FILE: &str = "header.tmpl";
 /// The password of the mail account notifications go out from, its key,
 /// and the environment variable a run takes it from.
 const SMTP_SECRET: &str = "forgejo-smtp";
@@ -237,8 +241,9 @@ fn read_brand(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !BRAND_FILES.iter().any(|(known, _)| *known == name) {
-            let known: Vec<&str> = BRAND_FILES.iter().map(|(n, _)| *n).collect();
+        let mut known: Vec<&str> = BRAND_FILES.iter().map(|(n, _)| *n).collect();
+        known.push(THEME_FILE);
+        if !known.contains(&name.as_str()) {
             bail!(
                 "forgejo_brand: {} isn't one of {}",
                 entry.path().display(),
@@ -246,7 +251,7 @@ fn read_brand(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
             );
         }
         let bytes = std::fs::read(entry.path())?;
-        if name.ends_with(".svg") && std::str::from_utf8(&bytes).is_err() {
+        if (name.ends_with(".svg") || name == THEME_FILE) && std::str::from_utf8(&bytes).is_err() {
             bail!("forgejo_brand: {} isn't text", entry.path().display());
         }
         files.insert(name, bytes);
@@ -279,21 +284,29 @@ fn brand(own: &BTreeMap<String, Vec<u8>>) -> Value {
     })
 }
 
+/// The `custom/header` template: the site's own from `forgejo_brand`, else
+/// uzcode's.
+fn header(own: &BTreeMap<String, Vec<u8>>) -> String {
+    own.get(THEME_FILE).map_or(HEADER_TMPL.into(), |t| {
+        String::from_utf8_lossy(t).into_owned()
+    })
+}
+
 /// The ConfigMap Forgejo takes its `custom/header` template from.
-fn theme() -> Value {
+fn theme(header: &str) -> Value {
     json!({
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {"name": THEME, "namespace": NAMESPACE},
-        "data": {"header.tmpl": HEADER_TMPL},
+        "data": {THEME_FILE: header},
     })
 }
 
-/// A short hash of [`HEADER_TMPL`] on the pod: Forgejo reads its templates
-/// once, at start, so a new one restarts it.
-fn theme_version() -> String {
+/// A short hash of the header template on the pod: Forgejo reads its
+/// templates once, at start, so a new one restarts it.
+fn theme_version(header: &str) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(HEADER_TMPL.as_bytes())[..6]
+    Sha256::digest(header.as_bytes())[..6]
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
@@ -494,7 +507,12 @@ impl Settings {
             Some(port) => server["SSH_PORT"] = json!(port),
             None => server["DISABLE_SSH"] = json!(true),
         }
-        let mut extra = [self.site().objects(), vec![brand(&self.brand), theme()]].concat();
+        let header = header(&self.brand);
+        let mut extra = [
+            self.site().objects(),
+            vec![brand(&self.brand), theme(&header)],
+        ]
+        .concat();
         if !self.traefik {
             if let Some(port) = self.ssh_port {
                 extra.extend(ssh_objects(port));
@@ -521,7 +539,7 @@ impl Settings {
                 ]}]
             }}},
             "gitea": {
-                "podAnnotations": {"uzcode.ai/theme": theme_version()},
+                "podAnnotations": {"uzcode.ai/theme": theme_version(&header)},
                 "admin": {
                     "existingSecret": ADMIN_SECRET,
                     "email": self.admin_email,
@@ -2118,6 +2136,24 @@ mod tests {
         assert_eq!(brand["data"]["logo.svg"], "<svg id=\"own\"/>");
         assert_eq!(brand["data"]["favicon.svg"], ICON_SVG);
         assert_eq!(brand["binaryData"]["favicon.png"], "b3du");
+        s.brand
+            .insert(THEME_FILE.into(), b"<style>own</style>".to_vec());
+        let v = s.values();
+        let theme = v["extraDeploy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["kind"] == "ConfigMap" && o["metadata"]["name"] == THEME)
+            .unwrap();
+        assert_eq!(theme["data"][THEME_FILE], "<style>own</style>");
+        assert_eq!(
+            v["gitea"]["podAnnotations"]["uzcode.ai/theme"],
+            theme_version("<style>own</style>")
+        );
+        assert_ne!(
+            theme_version("<style>own</style>"),
+            theme_version(HEADER_TMPL)
+        );
         assert!(
             brand["binaryData"]["logo.png"]
                 .as_str()
@@ -2263,7 +2299,7 @@ mod tests {
         assert_eq!(v["extraContainerVolumeMounts"][1]["mountPath"], THEME_DIR);
         assert_eq!(
             v["gitea"]["podAnnotations"]["uzcode.ai/theme"],
-            theme_version()
+            theme_version(HEADER_TMPL)
         );
     }
 
