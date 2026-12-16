@@ -99,6 +99,8 @@
 //! makes public, too. `forgejo/private` makes the accounts from before that
 //! private, once.
 //!
+//! Issues have no time tracker (`ENABLE_TIMETRACKING`): nobody logs hours.
+//!
 //! `forgejo/patch` fails when code.forgejo.org has a newer patch release
 //! of the Forgejo that runs (15.0.x for 15.0), so a security release shows
 //! up in `uz kube sync -C -t forgejo`; it names the chart that carries it.
@@ -659,6 +661,9 @@ impl Settings {
         // same. Organizations aren't accounts here and keep their own.
         config["service"]["DEFAULT_USER_VISIBILITY"] = json!("private");
         config["service"]["ALLOWED_USER_VISIBILITY_MODES"] = json!("private");
+        // No time tracker on issues: nobody here logs hours.
+        config["service"]["ENABLE_TIMETRACKING"] = json!(false);
+        config["service"]["DEFAULT_ENABLE_TIMETRACKING"] = json!(false);
         // A few repositories each, forks too; admins aren't capped. Each new
         // one private: only an admin makes a repository public.
         config["repository"] = json!({
@@ -2195,6 +2200,8 @@ mod tests {
                 config["service"]["ALLOWED_USER_VISIBILITY_MODES"],
                 "private"
             );
+            assert_eq!(config["service"]["ENABLE_TIMETRACKING"], false);
+            assert_eq!(config["service"]["DEFAULT_ENABLE_TIMETRACKING"], false);
             assert_eq!(config["quota"]["ENABLED"], true);
             assert_eq!(config["quota.default"]["TOTAL"], "1GiB");
         }
