@@ -6,7 +6,7 @@
 # Your own ~/.config/mise/config.toml adds to them.
 [tools]
 # uz and all its commands, from the uz-ARCH-linux.tar.gz of the release.
-"github:evgnomon/uzcode" = { version = "latest", asset_pattern = 'uz-{{ arch(x64="x86_64", arm64="aarch64") }}-linux.tar.gz', bin_path = "bin" }
+"forgejo:uzcode/uzcode" = { version = "latest", api_url = "https://git.clusterlean.com/api/v1", asset_pattern = 'uz-{{ arch(x64="x86_64", arm64="aarch64") }}-linux.tar.gz', bin_path = "bin" }
 # Node.js, for the Forgejo Actions written in JavaScript (actions/checkout
 # and most others) when `uz ci` runs a job in this image.
 node = "lts"

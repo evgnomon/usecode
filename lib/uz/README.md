@@ -792,13 +792,15 @@ terminal are its own.
 
 ## Install with mise
 
-Every release has `uz-x86_64-linux.tar.gz` and `uz-aarch64-linux.tar.gz`
-next to the .deb: uz and all its commands in `bin/`. With mise, put this in
+Every release on https://git.clusterlean.com/uzcode/uzcode/releases has
+`uz-x86_64-linux.tar.gz` next to the .deb: uz and all its commands in
+`bin/` (`uz-aarch64-linux.tar.gz` too, up to 0.4.4; arm builds come back
+once CI has an arm runner). With mise, put this in
 `~/.config/mise/config.toml` and run `mise install`:
 
 ```toml
 [tools]
-"github:evgnomon/uzcode" = { version = "latest", asset_pattern = 'uz-{{ arch(x64="x86_64", arm64="aarch64") }}-linux.tar.gz', bin_path = "bin" }
+"forgejo:uzcode/uzcode" = { version = "latest", api_url = "https://git.clusterlean.com/api/v1", asset_pattern = 'uz-{{ arch(x64="x86_64", arm64="aarch64") }}-linux.tar.gz', bin_path = "bin" }
 ```
 
 mise checks the download against the release's checksums, and `mise up`

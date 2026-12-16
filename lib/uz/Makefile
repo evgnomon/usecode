@@ -72,7 +72,7 @@ deb:
 	@$(DEB_ROOT)/usr/bin/uz deb build -v "$(VERSION)" -o $(ROOT_DIR)/dist
 
 # uz-ARCH-linux.tar.gz too, the same commands in bin/, for mise
-# (github:evgnomon/uzcode) and anywhere a .deb won't do.
+# (forgejo:uzcode/uzcode) and anywhere a .deb won't do.
 dist: deb
 	@tar -C $(DEB_ROOT)/usr --owner=0 --group=0 -czf $(ROOT_DIR)/dist/uz-$(ARCH)-linux.tar.gz bin
 

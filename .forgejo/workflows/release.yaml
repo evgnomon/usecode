@@ -1,0 +1,44 @@
+# License-Identifier: HGL
+# Copyright (C) The uzcode Authors (see AUTHORS)
+
+# Builds the Debian packages, uz-ARCH-linux.tar.gz (uz and its commands,
+# what mise installs) and uzcoded-ARCH (the static uzcoded uz daemon
+# install downloads) with make dist on a v* tag, and attaches them, with
+# their SHA256SUMS, to the tag's release on git.clusterlean.com
+# (scripts/ci_release.sh). alacritty, python and vim aren't released.
+#
+# Runs on core's `uzcode` pool (`uz ci up uzcode`), x86_64 only for now.
+name: Release
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: debian
+    permissions:
+      contents: write
+    env:
+      RELEASE: 1
+      SKIP: alacritty python vim
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Set up the dist tools
+        run: ./scripts/ci_dist_setup.sh
+      - name: Dist
+        run: make dist
+      - name: Checksums
+        run: cd dist && sha256sum *.deb uzcoded-* uz-*.tar.gz > SHA256SUMS
+      - name: Release
+        env:
+          TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: ./scripts/ci_release.sh

@@ -5,7 +5,7 @@
 # ci-run.sh — VCS-agnostic CI wrapper around `make ci`
 #
 # Exports a canonical set of CI_* environment variables derived from
-# the native CI system (GitHub Actions, Gerrit trigger, or manual),
+# the native CI system (Forgejo or GitHub Actions, Gerrit trigger, or manual),
 # then invokes `make ci` at the repository root.
 #
 # Usage:
@@ -37,8 +37,10 @@ _slug() {
 
 # ── Source-specific overrides ───────────────────────────────────
 if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
-    # ---- GitHub Actions ----
+    # ---- Forgejo or GitHub Actions ----
+    # Forgejo's runner sets the same GITHUB_* variables, its own server's.
     CI_SYSTEM="github"
+    [[ "${GITHUB_SERVER_URL:-https://github.com}" == "https://github.com" ]] || CI_SYSTEM="forgejo"
     CI_EVENT="${GITHUB_EVENT_NAME:-push}"
     CI_REF="${GITHUB_REF:-}"
     CI_BASE_REF="${GITHUB_BASE_REF:-}"
@@ -55,6 +57,8 @@ if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
     fi
     CI_RUN="${GITHUB_RUN_ID:-}"
     CI_RUN_URL="${CI_URL}/actions/runs/${CI_RUN}"
+    # Forgejo's run pages go by the run's number in the repository.
+    [[ "$CI_SYSTEM" == "github" ]] || CI_RUN_URL="${CI_URL}/actions/runs/${GITHUB_RUN_NUMBER:-$CI_RUN}"
     CI_ACTOR="${GITHUB_ACTOR:-$(_git_author)}"
     CI_EMAIL="${CI_EMAIL:-$(_git_email)}"
     CI_PIPELINE="${GITHUB_WORKFLOW:-ci}"

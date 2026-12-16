@@ -220,8 +220,9 @@ uz daemon install edge root@203.0.113.10
 
 Run it from anywhere. It checks that the host is reachable and runs
 systemd, adds it to the inventory, downloads the static `uzcoded` for
-the host's architecture from the GitHub release your uz came from
-(checked against the release's `SHA256SUMS`), copies it over and runs
+the host's architecture from the release your uz came from on
+git.clusterlean.com (checked against the release's `SHA256SUMS`), copies
+it over and runs
 `uzcoded setup` there, which installs the binary and the unit. No
 vault, no keys, no addresses. Run it again for the same name and it just
 reinstalls - the service is restarted only when something changed.

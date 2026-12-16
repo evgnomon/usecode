@@ -6,7 +6,7 @@
 //!
 //! It only puts the daemon on the host - no mesh, no keys, no vault. For
 //! each host it gets uzcoded for the host's architecture - downloaded
-//! from the GitHub release of this uz, or built when run inside a uzcode
+//! from the release of this uz on git.clusterlean.com, or built when run inside a uzcode
 //! checkout - copies it over and runs `uzcoded setup` there, which installs the binary and
 //! the systemd unit (see [`crate::setup`]). Whatever the mesh needs is
 //! the daemon's own business once it runs.
@@ -44,7 +44,7 @@ sets the mesh up itself once `uz net mesh add NAME` and
   --all     reinstall every host in the inventory, e.g. to roll out a
             new version of the daemon
 
-uzcoded comes from the GitHub release of this uz, checked against the
+uzcoded comes from the release of this uz on git.clusterlean.com, checked against the
 release's SHA256SUMS. Run from inside a uzcode checkout, it is built
 from the checkout instead. Running it again for a host that is already
 installed reinstalls it.";
@@ -206,16 +206,9 @@ fn build(root: &Path, cache: &Path, arch: &str) -> Result<PathBuf> {
 /// one, the latest release.
 const RELEASE: Option<&str> = option_env!("VERSION");
 
-/// Download `uzcoded-ARCH` from the GitHub release into `dir`, checked
+/// Download `uzcoded-ARCH` from the release into `dir`, checked
 /// against the release's SHA256SUMS.
 fn download(dir: &Path, arch: &str) -> Result<PathBuf> {
-    let (base, tag) = match RELEASE.filter(|v| !v.is_empty()) {
-        Some(v) => (format!("{RELEASES}/download/v{v}"), format!("v{v}")),
-        None => (format!("{RELEASES}/latest/download"), "latest".to_string()),
-    };
-    let name = format!("uzcoded-{arch}");
-    println!("downloading {name} from the {tag} release");
-
     // graviola, or ring where this CPU can't run it (see crate::tls).
     crate::tls::install();
     let client = reqwest::blocking::Client::builder()
@@ -223,6 +216,13 @@ fn download(dir: &Path, arch: &str) -> Result<PathBuf> {
         .timeout(Duration::from_secs(600))
         .build()
         .ctx("make an HTTP client")?;
+    let tag = match RELEASE.filter(|v| !v.is_empty()) {
+        Some(v) => format!("v{v}"),
+        None => latest(&client)?,
+    };
+    let base = format!("{RELEASES}/download/{tag}");
+    let name = format!("uzcoded-{arch}");
+    println!("downloading {name} from the {tag} release");
     let get = |file: &str| -> Result<Vec<u8>> {
         let url = format!("{base}/{file}");
         let response = client
@@ -261,4 +261,20 @@ fn download(dir: &Path, arch: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-const RELEASES: &str = "https://github.com/evgnomon/uzcode/releases";
+/// The latest release's tag: Forgejo has no `latest/download/FILE`.
+fn latest(client: &reqwest::blocking::Client) -> Result<String> {
+    let url = format!("{API}/releases/latest");
+    let release: serde_json::Value = client
+        .get(&url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.json())
+        .with_ctx(|| format!("ask {url} for the latest release"))?;
+    release["tag_name"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| err!("{url} names no tag"))
+}
+
+const RELEASES: &str = "https://git.clusterlean.com/uzcode/uzcode/releases";
+const API: &str = "https://git.clusterlean.com/api/v1/repos/uzcode/uzcode";

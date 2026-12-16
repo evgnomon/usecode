@@ -30,8 +30,9 @@ RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
  && forgejo-runner --version
 
 # mise, from its Apt repository through extrepo (the way uz sync adds it),
-# and uz from its GitHub release and Node.js (for `uz ci` jobs) through mise, installed system-wide in
-# /usr/local/share/mise so every user has it. mise checks the download
+# and through mise uz, from its release on git.clusterlean.com, and Node.js
+# (for `uz ci` jobs), installed system-wide in /usr/local/share/mise so
+# every user has it. mise checks the download
 # against the release's checksums. The shims go on PATH for login shells
 # (profile.d), ssh commands (/etc/environment, read by sshd's PAM) and
 # podman or kubectl exec (ENV). UZ_VERSION is the release; make image passes
@@ -46,7 +47,7 @@ ENV PATH=/usr/local/share/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
 COPY mise.toml /etc/mise/config.toml
 COPY mise.sh /etc/profile.d/mise.sh
 ARG UZ_VERSION=latest
-RUN mise install --system "github:evgnomon/uzcode@${UZ_VERSION}" node \
+RUN mise install --system "forgejo:uzcode/uzcode@${UZ_VERSION}" node \
  && mise reshim --system \
  && echo 'PATH="/usr/local/share/mise/shims:/usr/local/bin:/usr/bin:/bin:/usr/games"' >>/etc/environment \
  && uz --version \

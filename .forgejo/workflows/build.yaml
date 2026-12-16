@@ -4,8 +4,11 @@
 # Builds, tests and packs every push with make, set up the same way as the
 # release workflow (scripts/ci_dist_setup.sh), so what would break a release
 # breaks here first. The vendored builds (CPython, vim, alacritty) aren't
-# released, so they're left out here too. It runs on both arches the
-# release ships, x86_64 and arm.
+# released, so they're left out here too.
+#
+# Runs on core's `uzcode` pool (`uz ci up uzcode`): a throwaway pod in the
+# uzcode-base image, x86_64 only for now. A newer push to the same branch
+# cancels the build it replaces.
 name: Build
 on:
   workflow_dispatch:
@@ -13,33 +16,23 @@ on:
     branches:
       - '**'
 
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runs-on: ubuntu-latest
-          # The vm image and its libvirt domain are x86_64 only.
-          - runs-on: ubuntu-24.04-arm
-            skip: vm
-    runs-on: ${{ matrix.runs-on }}
-    permissions:
-      contents: read
+    runs-on: debian
     env:
-      SKIP: alacritty python vim ${{ matrix.skip }}
+      SKIP: alacritty python vim
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.3.0
-      # The console builds with node 24 and the pnpm its package.json names.
-      - uses: actions/setup-node@v7.2.0
-        with:
-          node-version: 24
-      - uses: pnpm/action-setup@v6.1.1
-        with:
-          package_json_file: lib/console/package.json
       - name: Set up the dist tools
         run: ./scripts/ci_dist_setup.sh
       - name: Build
