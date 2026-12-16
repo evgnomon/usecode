@@ -2,9 +2,11 @@
 License-Identifier: HGL
 Copyright (C) The uzcode Authors (see AUTHORS)
 
-What nobody here uses, out of sight: due dates and projects on issues.
-Projects are off in app.ini too (`DISABLED_REPO_UNITS`); this hides what
-Forgejo still shows of them, and of due dates, which have no setting.
+What nobody here uses, out of sight: due dates, projects and
+dependencies on issues. Projects are off in app.ini too
+(`DISABLED_REPO_UNITS`); this hides what Forgejo still shows of them, and
+of due dates, which have no setting. Dependencies are off in every
+repository; this hides the setting that would turn them back on.
 It goes after the header template, the site's own one too.
 */}}
 <style>
@@ -22,7 +24,9 @@ a.item[href*="sort=farduedate"],
 .flex-item a.project,
 .list-header-project,
 .dropdown:has(> .menu > .issue-action[data-url$="/projects"]),
-a.item[href$="/-/projects"] {
+a.item[href$="/-/projects"],
+/* Dependencies: the repository's setting for them. */
+.field:has(> .checkbox > input[name="enable_issue_dependencies"]) {
   display: none !important;
 }
 </style>

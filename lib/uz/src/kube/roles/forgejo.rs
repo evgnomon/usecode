@@ -100,6 +100,10 @@
 //! private, once.
 //!
 //! Issues have no time tracker (`ENABLE_TIMETRACKING`): nobody logs hours.
+//! Nor dependencies: the agent writes them in the issue's text. A new
+//! repository has them off (`DEFAULT_ENABLE_DEPENDENCIES`), the theme hides
+//! the setting, and `forgejo/no-dependencies` turns them off, once, in the
+//! repositories from before.
 //! Nor projects (`DISABLED_REPO_UNITS`) or due dates: the theme hides
 //! what Forgejo still shows of them (`forgejo-theme/unused.tmpl`).
 //! Repositories have no wiki, Forgejo's or an external one: the docs live
@@ -188,6 +192,8 @@ const UNCAPPED_RULE: &str = "uncapped-all";
 const UNCAPPED_MAP: &str = "forgejo-uncapped";
 /// Says every account from before was made private.
 const PRIVATE_MAP: &str = "forgejo-private";
+/// Says every repository from before had its issue dependencies turned off.
+const NO_DEPENDENCIES_MAP: &str = "forgejo-no-dependencies";
 const CLAIM: &str = "forgejo-data";
 const ADMIN_SECRET: &str = "forgejo-admin";
 const TLS_SECRET: &str = "forgejo-tls";
@@ -672,6 +678,11 @@ impl Settings {
         // No time tracker on issues: nobody here logs hours.
         config["service"]["ENABLE_TIMETRACKING"] = json!(false);
         config["service"]["DEFAULT_ENABLE_TIMETRACKING"] = json!(false);
+        // No dependencies between issues: the agent writes them in the
+        // text. Off in a new repository; `forgejo/no-dependencies` turns
+        // them off in the ones from before.
+        config["service"]["DEFAULT_ENABLE_DEPENDENCIES"] = json!(false);
+        config["service"]["ALLOW_CROSS_REPOSITORY_DEPENDENCIES"] = json!(false);
         // A few repositories each, forks too; admins aren't capped. Each new
         // one private: only an admin makes a repository public.
         // No projects, nobody here uses them: not in repositories, nor in
@@ -900,6 +911,17 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<()>
         .tags(&["git"])
         .after(["forgejo/verify"])
         .run(move |ctx| async move { private_accounts(&ctx, &c, &s).await }),
+    );
+
+    let (c, s) = (cluster.clone(), settings.clone());
+    plan.add(
+        Task::new(
+            "forgejo/no-dependencies",
+            "Turn off issue dependencies in every repository, the ones from before too",
+        )
+        .tags(&["git"])
+        .after(["forgejo/verify"])
+        .run(move |ctx| async move { no_dependencies(&ctx, &c, &s).await }),
     );
 
     let (c, s) = (cluster.clone(), settings.clone());
@@ -1758,7 +1780,7 @@ async fn with_admin_token<T>(
                 "--token-name",
                 "uz",
                 "--scopes",
-                "write:admin,read:user",
+                "write:admin,read:user,write:repository",
                 "--raw",
             ],
             false,
@@ -1907,6 +1929,89 @@ async fn make_private(host: &str, token: &str) -> Result<Vec<String>> {
         made.push(name.to_string());
     }
     Ok(made)
+}
+
+/// Turns off issue dependencies in every repository. A new one has them off
+/// from the start, and the theme hides the setting, so only the ones from
+/// before need it: this goes through them once, and a ConfigMap says it
+/// did, so a later run makes no helper admin and a check run needs no token.
+async fn no_dependencies(ctx: &Ctx, cluster: &Cluster, s: &Settings) -> Result<Outcome> {
+    let map = kubectl(ctx, cluster)
+        .args(["-n", NAMESPACE, "get", "configmap", NO_DEPENDENCIES_MAP])
+        .args(["-o", "jsonpath={.data.dependencies}"])
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if map.stdout.trim() == "off" {
+        return Ok(Outcome::Ok);
+    }
+    if ctx.check() {
+        return Ok(Outcome::Changed);
+    }
+    let host = s.host.as_deref().unwrap_or_default();
+    let turned = with_admin_token(ctx, cluster, host, async |token| {
+        turn_off_dependencies(host, token).await
+    })
+    .await?;
+    let manifest = json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": NO_DEPENDENCIES_MAP, "namespace": NAMESPACE},
+        "data": {"dependencies": "off"},
+    });
+    apply(ctx, cluster, &manifest.to_string()).await?;
+    for name in &turned {
+        ctx.log(&format!("{name} has no issue dependencies"));
+    }
+    Ok(Outcome::Changed)
+}
+
+/// Turns issue dependencies off in each repository that has them on; the
+/// names it changed. An admin's search finds every repository, private
+/// ones too.
+async fn turn_off_dependencies(host: &str, token: &str) -> Result<Vec<String>> {
+    let mut repos = Vec::new();
+    for page in 1.. {
+        let url = format!("https://{host}/api/v1/repos/search?page={page}&limit=50");
+        let (status, body) = api(reqwest::Method::GET, &url, token, None).await?;
+        if !status.is_success() {
+            bail!("GET {url}: HTTP {status}: {body}");
+        }
+        match body["data"].as_array() {
+            Some(found) if !found.is_empty() => repos.extend(found.iter().cloned()),
+            _ => break,
+        }
+    }
+    let mut turned = Vec::new();
+    for repo in repos.iter().filter(|r| depends(r)) {
+        let name = repo["full_name"].as_str().unwrap_or_default();
+        let url = format!("https://{host}/api/v1/repos/{name}");
+        let body = json!({"internal_tracker": without_dependencies(&repo["internal_tracker"])});
+        let (status, reply) = api(reqwest::Method::PATCH, &url, token, Some(&body)).await?;
+        if !status.is_success() || depends(&reply) {
+            bail!("PATCH {url}: HTTP {status}: {reply}");
+        }
+        turned.push(name.to_string());
+    }
+    Ok(turned)
+}
+
+/// Whether a repository from the API has Forgejo's issues with
+/// dependencies on.
+fn depends(repo: &Value) -> bool {
+    repo["has_issues"] == true && repo["internal_tracker"]["enable_issue_dependencies"] == true
+}
+
+/// A repository's issue settings with dependencies off and the rest as they
+/// are: the API sets them all at once.
+fn without_dependencies(tracker: &Value) -> Value {
+    json!({
+        "enable_time_tracker": tracker["enable_time_tracker"].as_bool().unwrap_or(false),
+        "allow_only_contributors_to_track_time":
+            tracker["allow_only_contributors_to_track_time"].as_bool().unwrap_or(true),
+        "enable_issue_dependencies": false,
+    })
 }
 
 /// A call to Forgejo's API with an admin's token: its status and body.
@@ -2219,6 +2324,11 @@ mod tests {
             );
             assert_eq!(config["service"]["ENABLE_TIMETRACKING"], false);
             assert_eq!(config["service"]["DEFAULT_ENABLE_TIMETRACKING"], false);
+            assert_eq!(config["service"]["DEFAULT_ENABLE_DEPENDENCIES"], false);
+            assert_eq!(
+                config["service"]["ALLOW_CROSS_REPOSITORY_DEPENDENCIES"],
+                false
+            );
             assert_eq!(config["quota"]["ENABLED"], true);
             assert_eq!(config["quota.default"]["TOTAL"], "1GiB");
         }
@@ -2425,6 +2535,28 @@ mod tests {
                      2    Evgnomon e@example.com         true   false   false\n";
         assert_eq!(usernames(table), ["uzcode", "evgnomon"]);
         assert!(usernames("no table").is_empty());
+    }
+
+    #[test]
+    fn turns_off_issue_dependencies_only() {
+        let tracker = json!({
+            "enable_time_tracker": true,
+            "allow_only_contributors_to_track_time": false,
+            "enable_issue_dependencies": true,
+        });
+        let repo = json!({"has_issues": true, "internal_tracker": tracker});
+        assert!(depends(&repo));
+        assert!(!depends(&json!({"has_issues": false, "internal_tracker": tracker})));
+        assert_eq!(
+            without_dependencies(&tracker),
+            json!({
+                "enable_time_tracker": true,
+                "allow_only_contributors_to_track_time": false,
+                "enable_issue_dependencies": false,
+            })
+        );
+        let header = header(&BTreeMap::new());
+        assert!(header.contains("input[name=\"enable_issue_dependencies\"]"));
     }
 
     #[test]
