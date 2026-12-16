@@ -102,6 +102,8 @@
 //! Issues have no time tracker (`ENABLE_TIMETRACKING`): nobody logs hours.
 //! Nor projects (`DISABLED_REPO_UNITS`) or due dates: the theme hides
 //! what Forgejo still shows of them (`forgejo-theme/unused.tmpl`).
+//! Repositories have no wiki, Forgejo's or an external one: the docs live
+//! in the repository.
 //!
 //! `forgejo/patch` fails when code.forgejo.org has a newer patch release
 //! of the Forgejo that runs (15.0.x for 15.0), so a security release shows
@@ -674,12 +676,13 @@ impl Settings {
         // one private: only an admin makes a repository public.
         // No projects, nobody here uses them: not in repositories, nor in
         // accounts and organizations. Due dates have no setting; the
-        // theme hides them (`forgejo-theme/unused.tmpl`).
+        // theme hides them (`forgejo-theme/unused.tmpl`). No wiki either,
+        // Forgejo's or an external one.
         config["repository"] = json!({
             "MAX_CREATION_LIMIT": self.repo_limit,
             "FORCE_PRIVATE": true,
             "DEFAULT_PRIVATE": "private",
-            "DISABLED_REPO_UNITS": "repo.projects",
+            "DISABLED_REPO_UNITS": "repo.projects,repo.wiki,repo.ext_wiki",
         });
         // And not much room for them: nobody fills the volume.
         config["quota"] = json!({"ENABLED": true});
@@ -2205,7 +2208,10 @@ mod tests {
             assert_eq!(config["repository"]["MAX_CREATION_LIMIT"], 5);
             assert_eq!(config["repository"]["FORCE_PRIVATE"], true);
             assert_eq!(config["repository"]["DEFAULT_PRIVATE"], "private");
-            assert_eq!(config["repository"]["DISABLED_REPO_UNITS"], "repo.projects");
+            assert_eq!(
+                config["repository"]["DISABLED_REPO_UNITS"],
+                "repo.projects,repo.wiki,repo.ext_wiki"
+            );
             assert_eq!(config["service"]["DEFAULT_USER_VISIBILITY"], "private");
             assert_eq!(
                 config["service"]["ALLOWED_USER_VISIBILITY_MODES"],
