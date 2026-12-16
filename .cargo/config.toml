@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # The arm build links with the rust-lld that comes with the toolchain and
 # the musl libc that ships inside the target, so an x86_64 machine builds it

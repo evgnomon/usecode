@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Builds the files under `roles/` into the binary, so `uz sync` needs
 //! nothing but uz itself: `$OUT_DIR/roles.rs` holds every file as its path

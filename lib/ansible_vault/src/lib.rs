@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The ansible-vault file format, so a vaulted file can be read and
 //! written without ansible installed. What comes out opens with
@@ -215,12 +215,12 @@ mod tests {
 
     // Written by `ansible-vault encrypt` (ansible-core) with password "pw".
     const FROM_ANSIBLE: &str = "$ANSIBLE_VAULT;1.1;AES256
-61303561643738633836393435616565383530663530353734613037393433396634656537333636
-6165653836383734376333323039613834613939383735340a313066313132303534386139623133
-31346362646634313138636537333633323133663166303865326264373232393262373733303364
-6431356338333437630a353932623936386232333062613166373635366163646365663461346433
-63326233376166383534663734396261636436396132663735636535346434316531383135303737
-6161616531393665366636633930613166633264633563383566
+61633733626637353233613031663836633265363362633736613737373731383166343264643564
+3839326633383137613130313261313633666465656330340a343365333431343730626464396265
+39396236623663316262363233643365336535386439343861653865326563353738643735663063
+6433383035333862620a663966643230363636396333336464383733336130323762333033613132
+66636634353636303735343438623133626534356538396530336262623630373738626362313363
+3730616365626239326266303239303538636435613036393538
 ";
 
     // `ansible-vault encrypt --vault-id lbl@...`, password "pw".
@@ -236,7 +236,7 @@ mod tests {
     fn reads_what_ansible_vault_wrote() {
         assert_eq!(
             decrypt(FROM_ANSIBLE, b"pw").unwrap(),
-            b"usecode_private_keys:\n  edge: abc=\n"
+            b"uzcode_private_keys:\n  edge: abc=\n"
         );
         assert_eq!(decrypt(FROM_ANSIBLE_WITH_ID, b"pw").unwrap(), b"hi\n");
     }
@@ -276,7 +276,7 @@ mod tests {
 
     #[test]
     fn not_a_vault() {
-        assert!(!is_encrypted(b"usecode_private_keys: {}\n"));
+        assert!(!is_encrypted(b"uzcode_private_keys: {}\n"));
         assert!(decrypt("junk\nAA", b"pw").is_err());
         assert!(decrypt("", b"pw").is_err());
     }

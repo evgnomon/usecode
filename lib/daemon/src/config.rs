@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Loads, validates, and mutates the uz net mesh configuration file. There
 //! is no client/server "mode": every host runs the same commands, and a

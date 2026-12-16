@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `local_bin`: the directory other roles link executables into. Ansible
 //! pulled it in as a role dependency, so it runs whatever the tags.

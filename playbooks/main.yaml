@@ -1,11 +1,11 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 - name: Build
   hosts: localhost
   gather_facts: false
   collections:
-    - evgnomon.usecode
+    - evgnomon.uzcode
   roles:
     - role: z_secrets
     - role: z_defaults
@@ -15,6 +15,6 @@
   hosts: localhost
   gather_facts: false
   collections:
-    - evgnomon.usecode
+    - evgnomon.uzcode
   roles:
     - role: z_galaxy_col

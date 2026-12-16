@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 {
   "name": "cpython",
@@ -8,7 +8,7 @@
   "depends": "libc6, libssl3, zlib1g, libbz2-1.0, liblzma5, libffi8, libsqlite3-0, libreadline8, libncursesw6, libtinfo6, libtk8.6, libtcl8.6, libuuid1, libgdbm6t64, libgdbm-compat4t64, libexpat1",
   "section": "devel",
   "priority": "optional",
-  "homepage": "https://github.com/evgnomon/usecode",
+  "homepage": "https://github.com/evgnomon/uzcode",
   "license": "HGL",
   "root": "build"
 }

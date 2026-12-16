@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Hold Space at an empty prompt to talk: the microphone records while Space
 //! is held, and what was said is sent as the line, transcribed by OpenRouter.

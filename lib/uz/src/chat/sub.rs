@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Subagents, the `task` tool: work handed to a model of its own, faster and
 //! cheaper than the session's, in a conversation of its own. It gives back

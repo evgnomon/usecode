@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Ansible's `copy` and `template` modules: put a file, literal content or
 //! a rendered Jinja template at a destination, changing it only when its

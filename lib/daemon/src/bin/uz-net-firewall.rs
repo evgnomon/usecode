@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz net firewall`: sets a host's inbound firewall policy from the
 //! control node. See [`uz_daemon::firewall`] for the policy itself.

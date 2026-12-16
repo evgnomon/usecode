@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `isolation`: checks that code we don't trust has no way to a node
 //! (milestone "No direct access to k8s nodes from untrusted zones",

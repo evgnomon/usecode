@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The console's account: sign up, log in and a forgotten password with an
 //! email, a password and a mailed code; who's looking; and billing.

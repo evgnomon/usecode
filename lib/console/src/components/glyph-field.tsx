@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // The glyphs of the Devil's letter (1676), hidden behind the front page's
 // first screen until they light up in faint grey: a few at random, the ones

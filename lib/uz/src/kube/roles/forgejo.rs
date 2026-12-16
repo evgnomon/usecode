@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `forgejo`: your own Git forge on the cluster, through the official chart
 //! (`oci://code.forgejo.org/forgejo-helm/forgejo`).

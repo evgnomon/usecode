@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `console`: uzcode.ai itself, the landing page, pricing, sign up and log
 //! in (`lib/console`), and the uzcode API behind it (`lib/api`), with their
@@ -30,7 +30,7 @@
 //! * `console_host`: the name the console answers on, e.g. `uzcode.ai`.
 //!   Without it the role does nothing.
 //! * `console_old_hosts`: names the console answered on before, kept while
-//!   people move over, e.g. `[usecode.dev]`. Each sends its pages to the
+//!   people move over, e.g. `[old.example]`. Each sends its pages to the
 //!   same path on `console_host` with a 301, and its `api.` name keeps
 //!   serving the API as it was (hosts out there call it, and a redirect
 //!   can't carry their POSTs and websockets).
@@ -1451,7 +1451,7 @@ mod tests {
 
     fn settings() -> Settings {
         Settings {
-            host: Some("usecode.dev".into()),
+            host: Some("uzcode.ai".into()),
             old_hosts: Vec::new(),
             old_api_hosts: Vec::new(),
             image: "ghcr.io/evgnomon/uzcode-console:abc123".into(),
@@ -1462,11 +1462,11 @@ mod tests {
             size: "10Gi".into(),
             class: GENERIC_CLASS.into(),
             dns_target: None,
-            dns_zone: "usecode.dev".into(),
+            dns_zone: "uzcode.ai".into(),
             stripe: None,
             smtp_host: "mail.clusterlean.net".into(),
             smtp_port: 465,
-            smtp_user: "no-reply@usecode.dev".into(),
+            smtp_user: "no-reply@uzcode.ai".into(),
             smtp_password: None,
         }
     }
@@ -1534,7 +1534,7 @@ mod tests {
         assert_eq!(container["imagePullPolicy"], "IfNotPresent");
         let env = container["env"].as_array().unwrap();
         let get = |name: &str| env.iter().find(|e| e["name"] == name).unwrap();
-        assert_eq!(get("PUBLIC_URL")["value"], "https://usecode.dev");
+        assert_eq!(get("PUBLIC_URL")["value"], "https://uzcode.ai");
         assert_eq!(get("PGHOST")["value"], DB);
         assert_eq!(
             get("PGPASSWORD")["valueFrom"]["secretKeyRef"]["name"],
@@ -1546,7 +1546,7 @@ mod tests {
         );
         assert_eq!(get("SMTP_HOST")["value"], "mail.clusterlean.net");
         assert_eq!(get("SMTP_PORT")["value"], "465");
-        assert_eq!(get("SMTP_USER")["value"], "no-reply@usecode.dev");
+        assert_eq!(get("SMTP_USER")["value"], "no-reply@uzcode.ai");
         assert_eq!(
             get(SMTP_PASSWORD)["valueFrom"]["secretKeyRef"]["name"],
             SMTP_SECRET
@@ -1615,12 +1615,12 @@ mod tests {
         assert_eq!(env[0]["name"], "DB_PASSWORD");
         assert_eq!(
             get("UZCODE_AGENT_CONSOLE_URL")["value"],
-            "https://usecode.dev"
+            "https://uzcode.ai"
         );
-        assert_eq!(get("UZCODE_AGENT_COOKIE_DOMAIN")["value"], "usecode.dev");
+        assert_eq!(get("UZCODE_AGENT_COOKIE_DOMAIN")["value"], "uzcode.ai");
         assert_eq!(
             get("UZCODE_AGENT_PUBLIC_URL")["value"],
-            "https://api.usecode.dev"
+            "https://api.uzcode.ai"
         );
         assert_eq!(get("UZCODE_AGENT_DEBUG_EXPOSE_OTP")["value"], "false");
         // The OpenID Connect clients, from the secret their roles fill.
@@ -1649,13 +1649,13 @@ mod tests {
             .as_array()
             .unwrap();
         let get = |name: &str| env.iter().find(|e| e["name"] == name).unwrap();
-        assert_eq!(get("API_URL")["value"], "https://api.usecode.dev");
+        assert_eq!(get("API_URL")["value"], "https://api.uzcode.ai");
         assert_eq!(get("API_INTERNAL_URL")["value"], "http://api:8000");
 
         let gateway = item(&m, "Gateway", API);
         assert_eq!(
             gateway["spec"]["listeners"][0]["hostname"],
-            "api.usecode.dev"
+            "api.uzcode.ai"
         );
         assert_eq!(
             gateway["spec"]["listeners"][0]["tls"]["certificateRefs"][0]["name"],
@@ -1669,13 +1669,13 @@ mod tests {
     fn serves_https_on_the_host() {
         let m = settings().manifest("10Gi", None, None);
         let gateway = item(&m, "Gateway", NAME);
-        assert_eq!(gateway["spec"]["listeners"][0]["hostname"], "usecode.dev");
+        assert_eq!(gateway["spec"]["listeners"][0]["hostname"], "uzcode.ai");
         assert_eq!(
             gateway["spec"]["listeners"][0]["tls"]["certificateRefs"][0]["name"],
             TLS_SECRET
         );
         let redirect = item(&m, "HTTPRoute", "console-redirect");
-        assert_eq!(redirect["spec"]["hostnames"][0], "usecode.dev");
+        assert_eq!(redirect["spec"]["hostnames"][0], "uzcode.ai");
     }
 
     #[test]
@@ -1683,27 +1683,27 @@ mod tests {
         let s = Settings {
             host: Some("uzcode.ai".into()),
             dns_zone: "uzcode.ai".into(),
-            old_hosts: vec!["usecode.dev".into()],
-            old_api_hosts: vec!["api.usecode.dev".into()],
+            old_hosts: vec!["old.example".into()],
+            old_api_hosts: vec!["api.old.example".into()],
             ..settings()
         };
         let m = s.manifest("10Gi", None, None);
         let moved = item(&m, "HTTPRoute", "console-moved");
-        assert_eq!(moved["spec"]["hostnames"], json!(["usecode.dev"]));
+        assert_eq!(moved["spec"]["hostnames"], json!(["old.example"]));
         assert_eq!(
             moved["spec"]["rules"][0]["filters"][0]["requestRedirect"]["hostname"],
             "uzcode.ai"
         );
         let api = item(&m, "HTTPRoute", API);
-        assert_eq!(api["spec"]["hostnames"], json!(["api.uzcode.ai", "api.usecode.dev"]));
+        assert_eq!(api["spec"]["hostnames"], json!(["api.uzcode.ai", "api.old.example"]));
         let names: Vec<_> = s.names().into_iter().map(|(n, z)| format!("{n} in {z}")).collect();
         assert_eq!(
             names,
             [
                 "uzcode.ai in uzcode.ai",
                 "api.uzcode.ai in uzcode.ai",
-                "usecode.dev in usecode.dev",
-                "api.usecode.dev in usecode.dev"
+                "old.example in old.example",
+                "api.old.example in old.example"
             ]
         );
     }

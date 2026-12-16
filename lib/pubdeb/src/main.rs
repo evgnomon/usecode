@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Publish ./dist/*.deb to the apt repository: sync it from `shadow`, add the
 //! packages with reprepro (trixie), sync it back and copy it to the archive

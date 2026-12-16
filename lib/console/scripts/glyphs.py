@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Makes the front page's glyphs of the Devil's letter (1676, public domain;
 # traced into art/devils-letter-glyphs.svg) ready for the page:
@@ -34,7 +34,7 @@ assert len(symbols) == 90, len(symbols)
 SPRITE.write_text('<svg xmlns="http://www.w3.org/2000/svg">\n' + "\n".join(symbols) + "\n</svg>\n")
 SIZES.write_text(
     "// License-Identifier: HGL\n"
-    "// Copyright (C) The Usecode Authors (see AUTHORS)\n\n"
+    "// Copyright (C) The uzcode Authors (see AUTHORS)\n\n"
     "// Made by scripts/glyphs.py from art/devils-letter-glyphs.svg; don't edit.\n\n"
     "/** The sprite of the Devil's letter's glyphs: `${GLYPH_SPRITE}#glyph-01` and on. */\n"
     'export const GLYPH_SPRITE = "/glyphs.svg";\n\n'

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The host firewall: a default-deny inbound policy the daemon owns, and
 //! the settings file on the host that shapes it.

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `mail`: your own mail server on the cluster, [Stalwart]
 //! (`stalwartlabs/stalwart`): SMTP, submission, IMAP and JMAP in one.

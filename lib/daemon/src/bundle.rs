@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! What the control node delivers to a host that the host can't work
 //! out itself, one optional section per daemon module. `uzcoded join`

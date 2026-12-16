@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 FROM docker.io/library/rust:1-bookworm AS build
 

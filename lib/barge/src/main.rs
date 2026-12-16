@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Run the `barge` container against the current directory.
 //! Arguments other than `-h`/`--help` are ignored, as in the original script.

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uzcoded run`: the uzcode daemon, the one long-running service on
 //! every host (uzcode.service).
@@ -107,7 +107,6 @@ pub fn run() -> Result<()> {
     }
 
     legacy::move_config();
-    legacy::move_usecode();
     let mut modules = modules();
     eprintln!(
         "uzcoded {} running: {}",

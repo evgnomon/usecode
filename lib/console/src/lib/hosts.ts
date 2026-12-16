@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // Hosts calling home (lib/daemon's callhome module), as GET /hosts sends
 // them, and the words the hosts page says them with. No React here, so the

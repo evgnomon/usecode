@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz mail configure`: everything around the mail server that decides
 //! whether its mail arrives and is trusted, kept in shape from this machine.

@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Picks the cargo profile: fast (see /Cargo.toml) by default, release with
 # RELEASE=1. Include it after ROOT_DIR is set.

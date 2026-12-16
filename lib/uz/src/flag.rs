@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! A flag can always be given three ways: on the command line, in the
 //! environment, or in the user config. `--no-shell` is also `UZ_NO_SHELL=1`

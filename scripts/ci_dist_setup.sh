@@ -1,6 +1,6 @@
 #!/bin/bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Gets a fresh CI runner ready for make dist: the apt build deps, uz
 # and uz-deb-build on PATH (the lib dists pack with uz deb build, which runs

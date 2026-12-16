@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Calling home: the host registering itself with uzcode.ai (or your
 //! own uzcode API) and saying it's alive every few minutes, so it shows
@@ -157,7 +157,7 @@ impl Facts {
 /// The machine id as it leaves the host: hashed, so the API can tell a
 /// machine registering again from a new one without learning the id.
 fn hashed_machine_id(id: &str) -> String {
-    Sha256::digest(format!("usecode:{id}").as_bytes())
+    Sha256::digest(format!("uzcode:{id}").as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()

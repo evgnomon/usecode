@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // Talking to the API (lib/api), straight from the browser. Its address is
 // in the page (server/app.ts puts it there); the session is its cookie.

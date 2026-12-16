@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `wifi_powersave`: Wi-Fi power saving on battery only, off while the
 //! charger is plugged in, switched by udev as the charger comes and goes.

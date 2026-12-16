@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Cloudflare's DNS API and public DNS-over-HTTPS, called directly, so the
 //! roles need no `cf`, `curl` or `dig` on the machine.

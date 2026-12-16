@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `obs`: metrics, logs and alerts for the cluster, with no Prometheus
 //! server and no UI: everything is queryable over the Kubernetes API, so an

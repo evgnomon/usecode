@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 #
 # Point NAME at the nodes the edge (Envoy) answers on: the ingress nodes
 # when the cluster has an ingress zone, else the workers. One A record per

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! What a running task can reach: the variables, the template engine, the
 //! output, shared locks and the outcome of its dependencies.

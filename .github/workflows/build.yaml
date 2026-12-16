@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Builds, tests and packs every push with make, set up the same way as the
 # release workflow (scripts/ci_dist_setup.sh), so what would break a release

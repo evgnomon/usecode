@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Shells into workspaces, relayed: the browser can't reach a cluster, but
 //! the uzcode daemon on its controller can reach us.
@@ -196,7 +196,7 @@ pub struct Ticket {
 }
 
 fn mac(secret_key: &str) -> Hmac<Sha256> {
-    Hmac::<Sha256>::new_from_slice(format!("usecode shell ticket:{secret_key}").as_bytes())
+    Hmac::<Sha256>::new_from_slice(format!("uzcode shell ticket:{secret_key}").as_bytes())
         .expect("HMAC takes a key of any size")
 }
 

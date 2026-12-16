@@ -1,8 +1,8 @@
 # uz try
 
 Dated scratch directories for experiments, clones and worktrees, one fuzzy
-pick away. They live in the tries directory, `~/src/github.com/$USER/tries`
-unless `UZ_TRY_PATH` says otherwise, and are named `YYYY-MM-DD-<name>`.
+pick away. They live in the tries directory, `tries` in your source home
+(`UZ_SRC_HOME`, `~/src/github.com/$USER` by default) unless `UZ_TRY_PATH` says otherwise, and are named `YYYY-MM-DD-<name>`.
 
 `uz try` never changes the shell itself: it prints a bash script on stdout
 and the `try` function evals it, so the shell ends up `cd`'d into the try.
@@ -62,7 +62,7 @@ old dated name, so old paths still work.
 
 - Where: `UZ_TRY_PROJECTS` (or `--try-projects`, or `try_projects:` under
   `uz:` in `config.yaml`; the old `TRY_PROJECTS` still works). Without it,
-  the parent of the tries directory, i.e. `~/src/github.com/$USER`.
+  the parent of the tries directory, i.e. `$UZ_SRC_HOME`.
 - The name: the try's name without the date, so `2025-01-12-foo` becomes
   `<projects>/foo`. The dialog lets you change the path; it refuses one that
   exists or whose parent doesn't.
@@ -73,8 +73,8 @@ old dated name, so old paths still work.
 to graduate a try, do the same steps by hand:
 
 ```bash
-src=~/src/github.com/$USER/tries/2025-01-12-foo
-dest=~/src/github.com/$USER/foo        # or under $UZ_TRY_PROJECTS
+src=$UZ_SRC_HOME/tries/2025-01-12-foo
+dest=$UZ_SRC_HOME/foo        # or under $UZ_TRY_PROJECTS
 git -C "$src" worktree move "$src" "$dest"   # if "$src/.git" is a file
 mv -- "$src" "$dest"                         # otherwise
 ln -s "$dest" "$src"
@@ -86,5 +86,6 @@ cd "$dest"
 Each is `UZ_<NAME>` in the environment, or `<name>:` under `uz:` in
 `~/.config/uzcode/config.yaml`; the old `TRY_PATH`/`TRY_PROJECTS` still work.
 
-- `UZ_TRY_PATH`: the tries directory (default `~/src/github.com/$USER/tries`).
+- `UZ_TRY_PATH`: the tries directory (default `$UZ_SRC_HOME/tries`).
+- `UZ_SRC_HOME`: where your own repositories (config, tries, agents) are (default `~/src/github.com/$USER`).
 - `UZ_TRY_PROJECTS`: where tries graduate to (default: the tries' parent).

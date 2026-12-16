@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # The uzcode daemon: the one service on every host. What it does is the
 # sum of its modules (today the WireGuard mesh); each one sets its part

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The machine facts the configuration branches on, read straight from the
 //! system in place of Ansible's fact gathering. Values use Ansible's spelling

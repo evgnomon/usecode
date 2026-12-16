@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `yubikey`: udev access to FIDO keys, smart cards for the plugdev group
 //! and `usbip` on the PATH, for the packages of the hardware group.

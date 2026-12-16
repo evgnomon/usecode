@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `~/.ssh/config.d/<name>` entries for the servers the bot creates, so a new
 //! server is one `ssh <name>` away. Assumes `~/.ssh/config` has

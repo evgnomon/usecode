@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz net firewall status` in words: the live rules of [`CHAIN`] in both
 //! families, read back from `iptables -S`, told as what gets in, from

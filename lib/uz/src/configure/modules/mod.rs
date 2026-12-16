@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Reusable building blocks modelled on Ansible's modules. Each call is
 //! idempotent and reports whether it changed the machine; each honours

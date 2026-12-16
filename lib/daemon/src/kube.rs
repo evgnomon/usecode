@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Kubernetes on a host: the host as a k3s server (a controller), alone or
 //! as one of an HA control plane, or as a k3s agent (a worker) that joins

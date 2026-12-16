@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The release version for `--version`, shared by the crates' build
 //! scripts (`#[path = "../version.rs"] mod version;`). The .deb takes its

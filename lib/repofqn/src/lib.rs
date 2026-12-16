@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The current repository's `<org>_<repo>` name, taken from the working
 //! directory (`.../<org>/<repo>`), as the vault tools key secrets by it.
@@ -65,8 +65,8 @@ mod tests {
     #[test]
     fn org_and_repo() {
         assert_eq!(
-            fqn_of("/home/u/src/github.com/evgnomon/usecode"),
-            "evgnomon_usecode"
+            fqn_of("/home/u/src/github.com/evgnomon/uzcode"),
+            "evgnomon_uzcode"
         );
         assert_eq!(fqn_of("/a"), "/_a");
         assert_eq!(fqn_of("/"), "/_/");

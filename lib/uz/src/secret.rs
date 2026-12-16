@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The ansible-vault secret store behind `uz secret`.
 //!
@@ -25,26 +25,38 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use zeroize::Zeroizing;
 
-/// `$HOME/src/github.com/$USER/<repo>`
-pub(crate) fn user_repo(repo: &str) -> PathBuf {
-    let var = |name| std::env::var(name).unwrap_or_default();
-    PathBuf::from(format!(
-        "{}/src/github.com/{}/{repo}",
-        var("HOME"),
-        var("USER")
-    ))
+/// The directory `user`'s own repositories (config, tries, agents) are
+/// in: `UZ_SRC_HOME`, or `src_home:` under `uz:` in config.yaml (`~/` is
+/// the home directory), else `~/src/github.com/<user>`.
+pub fn src_home(user: &str) -> PathBuf {
+    match crate::flag::value(None, "--src-home") {
+        Some(dir) => crate::chat::expand_home(&dir),
+        None => default_src_home(user),
+    }
+}
+
+/// `~/src/github.com/<user>`.
+fn default_src_home(user: &str) -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    PathBuf::from(format!("{home}/src/github.com/{user}"))
+}
+
+/// The login name, `$USER`.
+fn user() -> String {
+    std::env::var("USER").unwrap_or_default()
 }
 
 /// `rel` in the user config, `~/.config/uzcode`, or in the config
-/// repository `$HOME/src/github.com/$USER/config` while it is not linked
-/// there yet. A binary install has only the first.
+/// repository `~/src/github.com/$USER/config` while it is not linked
+/// there yet. A binary install has only the first. (Not [`src_home`]:
+/// that setting is read from this config.)
 pub(crate) fn user_config(rel: &str) -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     let path = PathBuf::from(format!("{home}/.config/uzcode/{rel}"));
     if path.exists() {
         path
     } else {
-        user_repo(&format!("config/{rel}"))
+        default_src_home(&user()).join("config").join(rel)
     }
 }
 
@@ -411,9 +423,9 @@ mod tests {
         assert_eq!(d.secret_file, PathBuf::from("/s/secrets.yaml"));
         assert_eq!(d.vault_name, "vault");
         assert_eq!(d.gpg.describe("vault"), "/s/vault.asc");
-        let n = Store::new(Path::new("/s"), "evgnomon_usecode");
-        assert_eq!(n.secret_file, PathBuf::from("/s/evgnomon_usecode.yaml"));
-        assert_eq!(n.vault_name, "evgnomon_usecode.vault");
+        let n = Store::new(Path::new("/s"), "evgnomon_uzcode");
+        assert_eq!(n.secret_file, PathBuf::from("/s/evgnomon_uzcode.yaml"));
+        assert_eq!(n.vault_name, "evgnomon_uzcode.vault");
 
         let profile = Profile {
             name: Some("wsl".into()),

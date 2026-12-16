@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The DNS records a mail server and its domains need for mail to arrive
 //! and to be trusted where it goes, worked out from what the cluster and

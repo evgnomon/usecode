@@ -5,7 +5,7 @@
   "depends": "",
   "section": "admin",
   "priority": "optional",
-  "homepage": "https://github.com/evgnomon/usecode",
+  "homepage": "https://github.com/evgnomon/uzcode",
   "license": "HGL",
   "root": "pkg/debian"
 }

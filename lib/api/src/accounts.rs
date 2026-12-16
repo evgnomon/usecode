@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Email accounts: the password, the code mailed to finish a sign up, a
 //! log in or a reset, and the storage behind them.
@@ -144,7 +144,6 @@ const RESERVED: &[&str] = &[
     "system",
     "uz",
     "uzcode",
-    "usecode",
     "user",
     "users",
     "v1",

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz daemon register`: have hosts call home to uzcode.ai, so they show
 //! up in the console with their version, uptime and how each module is

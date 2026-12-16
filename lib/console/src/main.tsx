@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 import { StrictMode } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";

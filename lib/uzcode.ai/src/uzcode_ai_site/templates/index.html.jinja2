@@ -1,6 +1,6 @@
 {#
 License-Identifier: HGL
-Copyright (C) The Usecode Authors (see AUTHORS)
+Copyright (C) The uzcode Authors (see AUTHORS)
 -#}
 
 {% extends "base.html.jinja2" %}
@@ -12,7 +12,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
     <p class="eyebrow">Free and open source · {{ license_name }} · MCP server</p>
     <h1>Infrastructure provisioning for your coding agent.</h1>
     <p class="lede">
-      usecode is a free, open source MCP server. Point your agent at it and it
+      uzcode is a free, open source MCP server. Point your agent at it and it
       creates servers, volumes, networks and DNS on Hetzner, AWS, Google Cloud,
       Azure and the rest — asked for in plain language, planned before applied.
       Without it, your agent writes the app and hands you a console.
@@ -21,7 +21,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
       <a class="btn primary" href="/getting-started">Get started — free</a>
       <a class="btn ghost" href="{{ repo_url }}">View source</a>
     </div>
-    {{ ui.code("uv tool install usecode-mcp\nclaude mcp add usecode -- uvx usecode-mcp", "sh") }}
+    {{ ui.code("uv tool install uzcode-mcp\nclaude mcp add uzcode -- uvx uzcode-mcp", "sh") }}
   </div>
 </section>
 
@@ -60,7 +60,7 @@ Copyright (C) The Usecode Authors (see AUTHORS)
   <h2>Free and open source — the whole thing</h2>
   <p>
     Open-core tools keep the provider you actually run, or the audit trail your
-    auditor asks for, on the other side of a quote. usecode is published whole
+    auditor asks for, on the other side of a quote. uzcode is published whole
     under the {{ license_name }} — every tool, every provider, the entire source.
     The hosted service runs that same build, so a subscription buys operation and
     assurance, never access.

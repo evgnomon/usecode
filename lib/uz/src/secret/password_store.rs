@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Where a secret store's vault password is kept.
 //!
@@ -26,9 +26,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use zeroize::Zeroizing;
 
-/// The application attribute every keyring item of ours carries. It stays
-/// `usecode` after the rename to uzcode: it names the items already stored.
-const KEYRING_APP: &str = "usecode";
+/// The application attribute every keyring item of ours carries.
+const KEYRING_APP: &str = "uzcode";
 
 /// One place vault passwords are kept.
 #[derive(Debug, Clone, PartialEq, Eq)]

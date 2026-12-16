@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Where the chat's output goes: the terminal. `uz agent serve` runs this
 //! same uz on a pseudo-terminal of its own, so a web page gets exactly what a

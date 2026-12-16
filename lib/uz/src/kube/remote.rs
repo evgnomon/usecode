@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! kubectl for the tools that look after what a role runs (`uz mail`,
 //! `uz dns`), outside the configure engine: plain calls against a context,

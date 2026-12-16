@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 .PHONY: all ci deploy publish build dist version install link clean submodules check typecheck test lint fmt-html fmt headers headers-check authors up reload down logs
 

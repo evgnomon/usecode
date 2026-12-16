@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // Lets the plugdev group use the smart card daemon, e.g. for the YubiKey.
 polkit.addRule(function(action, subject) {

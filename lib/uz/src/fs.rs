@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz fs`: buckets and objects on the S3 object storage the `rustfs` role
 //! of `uz kube sync` runs, or any S3 endpoint.

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz ci serve`, the controller: every few seconds it reads the pools,
 //! asks Forgejo for each pool's jobs, and starts or removes job pods as

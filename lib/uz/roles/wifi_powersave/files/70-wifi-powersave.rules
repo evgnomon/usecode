@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Wi-Fi power saving follows the charger: off when plugged in, on when on
 # battery. The script looks at every charger and Wi-Fi card itself, so it

@@ -1,11 +1,11 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Command-line parsing. Hand-rolled to mirror the original shell loop:
 //! options are processed left to right, `-h` exits immediately and any
 //! unknown option is fatal (exit status 1).
 
-pub const HELP: &str = r#"Copyright (C) The Usecode Authors (see AUTHORS)
+pub const HELP: &str = r#"Copyright (C) The uzcode Authors (see AUTHORS)
 
 uz-deb-build - Package files into a Debian (.deb) package
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Wi-Fi power saving on battery only: off while a charger is plugged in,
 # on once it is unplugged. Run by udev when the charger comes or goes and

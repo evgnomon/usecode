@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Schema migrations: every `migrations/NNNN_name.sql`, built into the
 //! binary by `build.rs` and applied in order to every database instance.

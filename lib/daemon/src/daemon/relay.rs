@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The relay, as a daemon module: on a registered Kubernetes controller,
 //! the socket to the uzcode API that shells into the cluster's

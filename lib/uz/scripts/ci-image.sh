@@ -1,6 +1,6 @@
 #!/bin/bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 #
 # The image of `uz ci`'s controller (ci/Containerfile).
 #

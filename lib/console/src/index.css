@@ -1,13 +1,13 @@
 /*
  * License-Identifier: HGL
- * Copyright (C) The Usecode Authors (see AUTHORS)
+ * Copyright (C) The uzcode Authors (see AUTHORS)
  */
 
 /*
  * Declare, then delegate. One token set, two themes, as shadcn/ui variables.
  * Light is the default; .dark on <html> (set by /theme.js before the page
  * paints) switches it, and .light or .dark on any element shows that theme
- * inside. The accent is the icon's amber (art/usecode.svg), for what's
+ * inside. The accent is the icon's amber (art/uzcode.svg), for what's
  * yours, the agent's in-progress work, focus and the one primary action:
  * primary for fills, primary-text for text and lines (the light theme
  * needs deeper ones of the same hue there, for contrast). The states

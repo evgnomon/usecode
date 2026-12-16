@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `dns`: your own authoritative name servers on the cluster, [PowerDNS]
 //! (`powerdns/pdns-auth-50`), as two or more instances that share nothing.

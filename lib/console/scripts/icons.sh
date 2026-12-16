@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
-# Makes the icons from art/usecode.svg: public/icon.svg, squared and run
+# Makes the icons from art/uzcode.svg: public/icon.svg, squared and run
 # through svgo (npx), the PNGs of the web app with rsvg-convert
 # (librsvg2-bin) and ImageMagick, and the copy the uzcode.ai site serves.
 # Run it after changing the art; the results are committed, so the build
@@ -15,10 +15,10 @@ SITE=../uzcode.ai/src/uzcode_ai_site/static
 
 # The art is 1864x1836: square it on the middle, then let svgo drop the
 # metadata and round to whole units (a 20th of a pixel at 100px).
-sed 's/viewBox="0 0 1864 1836"/viewBox="0 -14 1864 1864"/' art/usecode.svg >public/icon.raw.svg
+sed 's/viewBox="0 0 1864 1836"/viewBox="0 -14 1864 1864"/' art/uzcode.svg >public/icon.raw.svg
 npx -y svgo@3 --multipass -p 0 -q public/icon.raw.svg -o public/icon.min.svg
 {
-  printf '<!--\nLicense-Identifier: HGL\nCopyright (C) The Usecode Authors (see AUTHORS)\n-->\n\n'
+  printf '<!--\nLicense-Identifier: HGL\nCopyright (C) The uzcode Authors (see AUTHORS)\n-->\n\n'
   cat public/icon.min.svg
   echo
 } >public/icon.svg

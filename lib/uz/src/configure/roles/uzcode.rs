@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uzcode`: clone, update, build, install and link the uzcode checkout.
 //! uz itself comes as a binary and never needs the checkout; this role is
@@ -16,7 +16,7 @@ use crate::configure::roles::{apt, mise, rust};
 use crate::configure::vars::Vars;
 
 /// Where the checkout is cloned from.
-const REPO: &str = "ssh://git@github.com/evgnomon/usecode.git";
+const REPO: &str = "https://git.uzcode.ai/uzcode/uzcode.git";
 
 pub fn tasks(plan: &mut Plan, _v: &Vars) {
     plan.add(
@@ -24,7 +24,7 @@ pub fn tasks(plan: &mut Plan, _v: &Vars) {
             .tags(&["uzcode"])
             // git comes with the build packages, and the same checkout may be
             // in the user's `git_repos` as well.
-            .after([apt::BUILD_DEPS, "git/clone:evgnomon/usecode*"])
+            .after([apt::BUILD_DEPS, "git/clone:uzcode/uzcode*"])
             .run(|ctx| async move {
                 let spec = git::Checkout {
                     repo: REPO,

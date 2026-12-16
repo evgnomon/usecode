@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 version := 13.0
 ROOT_DIR ?= $(abspath $(CURDIR)/../../../..)

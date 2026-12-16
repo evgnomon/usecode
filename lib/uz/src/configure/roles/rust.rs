@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `ensure_rust`: rustup with its toolchain, the musl target uz builds
 //! for, and the rust-analyzer component.

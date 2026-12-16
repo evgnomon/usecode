@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The configuration itself: one module per former Ansible role, each
 //! adding its tasks to the plan. Task ids are `<role>/<step>`, and the role

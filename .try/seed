@@ -1,6 +1,6 @@
 #!/bin/sh
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 #
 # Run by `try . <name>` in a new worktree of uzcode: start its target/ from
 # the compiled dependencies of the checkout it came from ($TRY_SOURCE), so the

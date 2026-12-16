@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Keys only, for the one user the entrypoint allows. The host keys live on
 # the workspace's volume so they stay the same from one start to the next.

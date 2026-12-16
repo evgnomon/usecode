@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 {
 	"name": "uzcode (nested Podman)",
@@ -7,7 +7,7 @@
 		"dockerfile": "Containerfile",
 		"context": ".."
 	},
-	"workspaceFolder": "/workspaces/usecode",
+	"workspaceFolder": "/workspaces/uzcode",
 	"containerEnv": {
 		"DEV_CONTAINER": "true",
 		"INSTALL_PROFILE": "dev_container",

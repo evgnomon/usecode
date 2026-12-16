@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `git`: the global git config, and the user's repositories cloned under
 //! `~/src/<host>/<owner>/<name>` with their commit identity. Every repository
@@ -205,12 +205,12 @@ mod tests {
     #[test]
     fn places_repositories_like_ansible() {
         let home = Path::new("/home/u");
-        let t = target(home, &repo("ssh://git@github.com/evgnomon/usecode.git")).unwrap();
+        let t = target(home, &repo("ssh://git@github.com/evgnomon/uzcode.git")).unwrap();
         assert_eq!(
             t.dest,
-            PathBuf::from("/home/u/src/github.com/evgnomon/usecode")
+            PathBuf::from("/home/u/src/github.com/evgnomon/uzcode")
         );
-        assert_eq!(t.key, "evgnomon/usecode");
+        assert_eq!(t.key, "evgnomon/uzcode");
 
         let t = target(home, &repo("git@gitlab.com:group/proj.git")).unwrap();
         assert_eq!(t.dest, PathBuf::from("/home/u/src/gitlab.com/group/proj"));

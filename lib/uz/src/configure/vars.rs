@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The variables of a run: the port of `group_vars/all.yaml` and the `charts`
 //! role. They are computed once, before any task starts, and are read-only
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 /// The uzcode checkout the opt-in `uzcode` role builds, relative to the
 /// home directory.
-const CHECKOUT: &str = "src/github.com/evgnomon/usecode";
+const CHECKOUT: &str = "src/git.uzcode.ai/uzcode/uzcode";
 
 /// The installation profile, which switches whole roles on and off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -295,7 +295,7 @@ impl Vars {
         let extra_str = |k: &str| extra.get(k).and_then(|v| v.as_str().map(str::to_string));
 
         let user = extra_str("blueprint_user").unwrap_or_else(|| facts.user_id.clone());
-        let config_dir = home.join("src/github.com").join(&user).join("config");
+        let config_dir = crate::secret::src_home(&user).join("config");
         let config_file = opts
             .config_file
             .unwrap_or_else(|| user_config_file(&home, &config_dir));

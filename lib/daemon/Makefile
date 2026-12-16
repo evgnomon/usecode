@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # The control-node commands, which go into the uz package, and uzcoded,
 # which is built and packaged on its own: a static (musl) binary for the

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `apt`: proxy settings, sources and keys, the reachability probe for
 //! optional repositories, and the package groups of each profile.
@@ -188,13 +188,12 @@ const OPTIONAL_REPOS: &[(&[&str], &str)] = &[(
 /// in `/etc/apt/keyrings` and only signs the source naming it; one-line
 /// `.list` files became deb822 `.sources`. On Debian, extrepo hands over
 /// docker, dotnet and mullvad itself, so only files no source uses go here.
-/// `evgnomon.sources` became `usecode.sources`, pointing at
-/// archive.uzcode.ai, and that became `uzcode.sources`.
+/// `evgnomon.sources` became `uzcode.sources`, pointing at
+/// archive.uzcode.ai.
 fn stale(distro: &str) -> &'static [&'static str] {
     match distro {
         "Ubuntu" => &[
             "/etc/apt/sources.list.d/evgnomon.sources",
-            "/etc/apt/sources.list.d/usecode.sources",
             "/etc/apt/sources.list.d/azure.list",
             "/etc/apt/sources.list.d/docker.list",
             "/etc/apt/sources.list.d/ms.list",
@@ -208,7 +207,6 @@ fn stale(distro: &str) -> &'static [&'static str] {
         ],
         "Debian" => &[
             "/etc/apt/sources.list.d/evgnomon.sources",
-            "/etc/apt/sources.list.d/usecode.sources",
             "/etc/apt/trusted.gpg.d/evgnomon.asc",
             "/etc/apt/trusted.gpg.d/mysql.gpg",
         ],

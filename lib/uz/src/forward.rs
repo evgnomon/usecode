@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz forward`: the services of a namespace on localhost, with
 //! `kubectl port-forward`, one per Service, started again when it drops

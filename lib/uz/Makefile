@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 ROOT_DIR ?= $(abspath ../..)
 SOURCES := $(shell find src tests -type f) build.rs $(ROOT_DIR)/lib/version.rs Cargo.toml $(ROOT_DIR)/Cargo.lock
@@ -72,7 +72,7 @@ deb:
 	@$(DEB_ROOT)/usr/bin/uz deb build -v "$(VERSION)" -o $(ROOT_DIR)/dist
 
 # uz-ARCH-linux.tar.gz too, the same commands in bin/, for mise
-# (github:evgnomon/usecode) and anywhere a .deb won't do.
+# (github:evgnomon/uzcode) and anywhere a .deb won't do.
 dist: deb
 	@tar -C $(DEB_ROOT)/usr --owner=0 --group=0 -czf $(ROOT_DIR)/dist/uz-$(ARCH)-linux.tar.gz bin
 

@@ -1,6 +1,6 @@
 <!--
 License-Identifier: HGL
-Copyright (C) The Usecode Authors (see AUTHORS)
+Copyright (C) The uzcode Authors (see AUTHORS)
 -->
 
 # AGENTS.md
@@ -33,12 +33,12 @@ General rules for working in the uzcode project.
 * No Ansible role or playbook for installing. See `lib/daemon/AGENTS.md` for details.
 
 # The user's config
-* The user config is `~/.config/uzcode` (the same directory as `~/src/github.com/<user>/config`).
+* The user config is `~/.config/uzcode` (a link to `config` in the user's source home: `UZ_SRC_HOME`, `~/src/github.com/<user>` by default).
 * Settings a command makes for a host or service (firewall allow-lists and their DDNS names, mesh, DNS, kube values, ...) are stored in the user config first (for a host, its `inventory/host_vars/<host>.yml`) and delivered from there. A host or a provider never holds the only copy: a new setting comes with the stored place it lives, and a way to deliver it again (`apply`) and to take in what a host has now (`save`).
 
 # Git
 * Use `git commit -s` to sign your commits.
-* Issues go on git.uzcode.ai, never GitHub: `fj -H git.uzcode.ai issue create -r uzcode/uzcode --no-template "<title>" --body-file <file>`. The repository there is `uzcode/uzcode`. (git.usecode.dev and usecode/usecode are its old names; they redirect there.)
+* Issues go on git.uzcode.ai, never GitHub: `fj -H git.uzcode.ai issue create -r uzcode/uzcode --no-template "<title>" --body-file <file>`. The repository there is `uzcode/uzcode`.
 * `origin` is https://git.uzcode.ai/uzcode/uzcode.git; GitHub is the `github` remote. For now `origin` has both as push URLs, so `git push` goes to both: keep it that way until told otherwise.
 * Build and install after git pull, and before `git push` (see above).
 * Unless I say otherwise, a finished task ends with a commit and a `git push`, and the issue it was for is updated: closed when it's done (a `Fixes #N` line in the commit closes it on push; check it did), or a comment saying what's done and what's left.

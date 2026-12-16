@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Where every table's rows live. Every table is partitioned, directly or
 //! through its parent. There are no exceptions and no "global" tables.

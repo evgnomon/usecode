@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 FROM mcr.microsoft.com/devcontainers/base:ubuntu26.04
 
@@ -20,4 +20,4 @@ RUN apt-get update \
 
     RUN usermod --add-subuids 100000-165535 --add-subgids 100000-165535 vscode
 
-WORKDIR /workspaces/usecode
+WORKDIR /workspaces/uzcode

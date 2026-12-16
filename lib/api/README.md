@@ -1,6 +1,6 @@
 <!--
 License-Identifier: HGL
-Copyright (C) The Usecode Authors (see AUTHORS)
+Copyright (C) The uzcode Authors (see AUTHORS)
 -->
 
 # uz-agent-api
@@ -45,7 +45,7 @@ Errors are `{"detail": "..."}`; a request that fails validation is a 422 whose
   only when the account doesn't have that key (or a copy of it under another name) yet.
 - `GET /servers`, `GET /servers/{id}`, `GET /tasks`, `GET /tasks/{id}`.
 
-See [docs/usecode-agent-architecture.md](../../docs/usecode-agent-architecture.md)
+See [docs/uzcode-agent-architecture.md](../../docs/uzcode-agent-architecture.md)
 ("Provider resources and tasks").
 
 ## Hosts calling home
@@ -91,7 +91,7 @@ All `/models/*` endpoints require an API key.
 Every API instance must be given a name — the process refuses to start
 without one, because a task's assignee is a node name, and it is also what
 addresses the task (see
-[docs/usecode-agent-architecture.md](../../docs/usecode-agent-architecture.md),
+[docs/uzcode-agent-architecture.md](../../docs/uzcode-agent-architecture.md),
 "Horizontal scaling"). It needs a PostgreSQL database; migrations run on
 startup.
 

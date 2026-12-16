@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Keep USB webcams that never stream again after a USB autosuspend awake.
 # The DJI Osmo Pocket 4P in webcam mode starts streaming but sends no

@@ -1,20 +1,20 @@
 {#
 License-Identifier: HGL
-Copyright (C) The Usecode Authors (see AUTHORS)
+Copyright (C) The uzcode Authors (see AUTHORS)
 -#}
 
 {% extends "base.html.jinja2" %}
 {% import "_macros.html.jinja2" as ui %}
 
-{% block title %}Team — usecode{% endblock %}
-{% block description %}Run usecode yourself and the uptime, the upgrades, the restore drills and the 3am page are yours. Team is the same public build, operated by us, with an SLA in writing. Nothing is held back from the free release.{% endblock %}
+{% block title %}Team — uzcode{% endblock %}
+{% block description %}Run uzcode yourself and the uptime, the upgrades, the restore drills and the 3am page are yours. Team is the same public build, operated by us, with an SLA in writing. Nothing is held back from the free release.{% endblock %}
 
 {% block body %}
 <section class="page-head">
   <div class="wrap">
-    <h1>usecode Team</h1>
+    <h1>uzcode Team</h1>
     <p class="lede">
-      All of usecode is released to the public under the {{ license_name }}, so
+      All of uzcode is released to the public under the {{ license_name }}, so
       there is no bigger version to buy. There is only the question of whose
       weekend the upgrade lands on. Team is the same copy, running on our
       machines, with our name on the uptime.
@@ -68,10 +68,10 @@ Copyright (C) The Usecode Authors (see AUTHORS)
   <p>Nothing to install, nothing to keep patched. Point any MCP client at the endpoint with your API key:</p>
   {{ ui.code('{
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "type": "http",
       "url": "https://mcp.uzcode.ai",
-      "headers": { "Authorization": "Bearer ${USECODE_API_KEY}" }
+      "headers": { "Authorization": "Bearer ${UZCODE_API_KEY}" }
     }
   }
 }', "json") }}

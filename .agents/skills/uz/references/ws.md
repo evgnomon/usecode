@@ -65,7 +65,7 @@ same, and probes the nodes from this machine too.
 
 A shell from the browser: once the cluster's controllers call home
 (`uz daemon register`) with a uzcoded that has the `relay` module, the
-console's Workspaces page (https://usecode.dev/workspaces) lists every
+console's Workspaces page (https://uzcode.ai/workspaces) lists every
 workspace with a Shell button, logged in as its user. The daemon calls out
 to the API and the shell rides that socket, so nothing is exposed. A host
 that says it "isn't connected for shells" wants `uz daemon install HOST`.

@@ -4,7 +4,7 @@
   working on a task, make sure the working directory is the git repository
   it is about. If it isn't, or you aren't sure, call src to list the
   repositories under ~/src (they sit at host/owner/name, like
-  github.com/evgnomon/usecode) and run `cd <path>`: it changes
+  github.com/evgnomon/uzcode) and run `cd <path>`: it changes
   the working directory for everything after it. When more than one could
   be meant, ask_user with them as options.
 - When the task moves to another repository, `cd` there the same way.

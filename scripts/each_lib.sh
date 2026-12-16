@@ -1,6 +1,6 @@
 #!/bin/bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Run a make target in every lib/* that defines it, quietly.
 # Usage: each_lib.sh <target>

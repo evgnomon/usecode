@@ -1,6 +1,6 @@
 #!/bin/bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # System-side registration after the staged files are copied into $PREFIX:
 # compile the terminfo entries and refresh the desktop and icon caches.

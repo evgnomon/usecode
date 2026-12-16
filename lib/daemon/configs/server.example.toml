@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # /etc/uz/config.toml on an EDGE host - one with a public address
 # that DNATs incoming traffic through the WireGuard tunnel to whichever

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The MCP tool surface: every uz-agent-api endpoint the bot exposes, plus
 //! the local `deploy/compose.yml` lifecycle.

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz agent login copilot`, and GitHub Copilot as one of the coding agent's
 //! model providers, next to OpenRouter and the Claude subscription.

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz-sync`: the machine configuration as a native, parallel task
 //! graph.
@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn globs() {
-        assert!(glob_match("git/clone:*", "git/clone:evgnomon/usecode"));
+        assert!(glob_match("git/clone:*", "git/clone:evgnomon/uzcode"));
         assert!(glob_match("*.ttf", "a.ttf"));
         assert!(glob_match(
             "JetBrainsMonoNerdFontMono-*.ttf",

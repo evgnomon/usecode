@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 #
 # What uz's bash runs commands with, see shell.rs. Nothing here touches a
 # file: it comes in on a pipe, fd 4, and where the shell ends up goes back on

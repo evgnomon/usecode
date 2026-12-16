@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // What the command palette (Ctrl+Shift+P) matches what you type against, as
 // an editor's does: the letters in order, not necessarily side by side, so

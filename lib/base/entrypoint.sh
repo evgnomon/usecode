@@ -1,6 +1,6 @@
 #!/bin/bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 #
 # Starts a workspace: makes the user `uz workspace up` names in
 # UZCODE_USER and UZCODE_UID (you, as on your laptop) with sudo, fills its
@@ -38,8 +38,6 @@ chmod 0750 "$home"
 chown root:root /home
 chmod 0755 /home
 
-# The host keys were in /home/.usecode before the rename to uzcode: keep them.
-[[ -d /home/.usecode && ! -e /home/.uzcode ]] && mv /home/.usecode /home/.uzcode
 install -d -m 0755 "$state" "$state/authorized_keys"
 [[ -f $state/ssh_host_ed25519_key ]] || ssh-keygen -q -t ed25519 -N '' -f "$state/ssh_host_ed25519_key"
 [[ -f $state/ssh_host_rsa_key ]] || ssh-keygen -q -t rsa -b 4096 -N '' -f "$state/ssh_host_rsa_key"

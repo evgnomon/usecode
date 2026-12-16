@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // The console's HTTP side: the pages, as Vite built and prerendered them,
 // sent to the right one for whoever is looking. It keeps no data: accounts,

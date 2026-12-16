@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The few bits of address parsing uz net mesh needs, in the shapes Go's
 //! `net` package offered them: a CIDR splits into an address and a

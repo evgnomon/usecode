@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `alacritty`: the terminal configuration from `roles/alacritty/files`. On
 //! a workstation it is copied into `~/.config/alacritty`; under WSL it goes

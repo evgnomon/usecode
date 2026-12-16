@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz-secret-decrypt <file>.asc` — decrypt back to `<file>`, keeping the `.asc`.
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 #
 # Pushes the workspace image to the cluster's own registry (the `registry`
 # role), as <tag> and latest, logging podman in with the login the

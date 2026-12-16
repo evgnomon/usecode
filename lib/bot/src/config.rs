@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Settings read from the environment, prefixed `UZCODE_MCP_`, with a `.env`
 //! file in the working directory filling in anything not already set.

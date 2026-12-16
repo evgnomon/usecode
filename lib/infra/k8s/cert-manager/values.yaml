@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 crds:
   enabled: true
 # Certificates for the roles' Gateways (Envoy Gateway, the edge), and

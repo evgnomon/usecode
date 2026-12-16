@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Putting things on the host `uzcoded` runs on. Neither command here
 //! sets anything up - that is the daemon's job, done by its modules
@@ -30,13 +30,9 @@ const CONFIG_DIR: &str = "/etc/uz";
 const UNIT_PATH: &str = "/etc/systemd/system/uzcode.service";
 const UNIT: &str = include_str!("../init/systemd/uzcode.service");
 
-/// The unit's names before it became uzcode.service (uc-daemon, then
-/// usecode). Left behind, one would be a second unit driving the same
-/// interface.
-const OLD_UNITS: [&str; 2] = ["uc-daemon", "usecode"];
-
-/// The binary before it became uzcoded.
-const OLD_BINARY: &str = "/usr/local/bin/usecoded";
+/// The unit's name before it became uzcode.service. Left behind, it
+/// would be a second unit driving the same interface.
+const OLD_UNITS: [&str; 1] = ["uc-daemon"];
 
 /// Install the daemon on this host.
 pub fn run() -> Result<()> {
@@ -109,9 +105,9 @@ pub fn join(bundle_path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Stop, disable and delete the pre-rename units (and the usecoded
-/// binary) if they are still around. The daemon moves what they left
-/// in place when it starts ([`legacy::move_usecode`]).
+/// Stop, disable and delete the pre-rename unit if it is still around.
+/// The daemon moves what it left in place when it starts
+/// ([`legacy::move_config`]).
 fn remove_old_unit() -> Result<bool> {
     let mut removed = false;
     for unit in OLD_UNITS {
@@ -123,11 +119,6 @@ fn remove_old_unit() -> Result<bool> {
         let _ = host::systemctl(&["disable", "--now", unit]);
         fs::remove_file(&path).with_ctx(|| format!("remove {path}"))?;
         println!("removed {path}");
-        removed = true;
-    }
-    if std::path::Path::new(OLD_BINARY).exists() {
-        fs::remove_file(OLD_BINARY).with_ctx(|| format!("remove {OLD_BINARY}"))?;
-        println!("removed {OLD_BINARY}");
         removed = true;
     }
     Ok(removed)

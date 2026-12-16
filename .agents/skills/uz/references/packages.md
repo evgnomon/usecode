@@ -17,7 +17,7 @@ directory copied to the package root (`./pkg-root/usr/bin/myapp` installs
 `uz deb publish` takes no arguments (`-h` prints what it does). It rsyncs the repository from `shadow` with `--delete`, adds the
 packages with reprepro (trixie), rsyncs it back and copies its `dists` and
 `pool` with `uz fs cp -r` to `archive:debian/`, the bucket
-https://archive.usecode.dev serves (unchanged files are skipped).
+https://archive.uzcode.ai serves (unchanged files are skipped).
 It needs the user's SSH key (often a security key to touch). Only run it when
 the user asked to publish: `ask: true`.
 

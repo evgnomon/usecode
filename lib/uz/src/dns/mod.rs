@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz dns`: looking after the name servers the `dns` role of
 //! `uz kube sync` runs. The PowerDNS instances share nothing, so every

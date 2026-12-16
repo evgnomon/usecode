@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Wyhash (final version), byte-for-byte compatible with Zig's `std.hash.Wyhash`.
 //!

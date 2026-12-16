@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! HTTP API: POST /signing-key, /upsert and /read with SSH pubkey auth
 //! (per tenant / resource group `authorized_keys`).

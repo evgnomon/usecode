@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `hcloud_csi`: PersistentVolumeClaims on Hetzner Cloud Volumes, through
 //! the official CSI driver (the `hcloud/hcloud-csi` chart).

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Ansible's `command` and `shell` modules: run a program, optionally through
 //! sudo, with `creates`/`removes` guards and accepted exit codes.

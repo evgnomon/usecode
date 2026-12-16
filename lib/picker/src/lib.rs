@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Pick lines in the terminal: type to narrow them down fuzzily, with the
 //! matched letters in colour, Enter to take one (Tab to take more when

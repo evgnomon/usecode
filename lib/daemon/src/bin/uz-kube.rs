@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz kube`: Kubernetes (k3s) controllers and workers on your hosts, from wherever
 //! you run `uz`. See [`uz_daemon::kube`] for what a host does with it.

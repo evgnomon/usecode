@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz net mesh apply [NAME...]`: hands every mesh member (or just the
 //! ones named) what the topology says it should have - its keypair and a

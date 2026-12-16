@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The coding agent's model providers and their keys, read from `agent.yaml`
 //! in the user config (`~/.config/uzcode/agent.yaml`), not from the

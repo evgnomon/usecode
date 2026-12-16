@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Calling home, as a daemon module: registering the host with
 //! uzcode.ai once `uz daemon register` delivered a token, then a

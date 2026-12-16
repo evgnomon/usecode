@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz-kube-sync`: `uz kube sync`, configure the Kubernetes cluster
 //! kubectl points at, as a native, parallel task graph.

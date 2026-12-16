@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # The workspace image: a Debian trixie dev box that `uz workspace` runs on
 # the cluster, reached over SSH as you. Build context: lib/base.
@@ -46,7 +46,7 @@ ENV PATH=/usr/local/share/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
 COPY mise.toml /etc/mise/config.toml
 COPY mise.sh /etc/profile.d/mise.sh
 ARG UZ_VERSION=latest
-RUN mise install --system "github:evgnomon/usecode@${UZ_VERSION}" node \
+RUN mise install --system "github:evgnomon/uzcode@${UZ_VERSION}" node \
  && mise reshim --system \
  && echo 'PATH="/usr/local/share/mise/shims:/usr/local/bin:/usr/bin:/bin:/usr/games"' >>/etc/environment \
  && uz --version \

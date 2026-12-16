@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! OpenID Connect: uzcode.ai as the login of other sites, Forgejo first.
 //!
@@ -91,8 +91,7 @@ impl Keys {
         for counter in 0u32.. {
             let mut mac = Hmac::<Sha256>::new_from_slice(secret_key.as_bytes())
                 .expect("HMAC takes a key of any length");
-            // The seed keeps the old name on purpose, so the signing key stays the same.
-            mac.update(b"usecode.dev OpenID Connect signing key");
+            mac.update(b"uzcode.ai OpenID Connect signing key");
             mac.update(&counter.to_be_bytes());
             // Only a value of 0 or past the curve's order isn't a key: next
             // to never, so the next counter is there for it.

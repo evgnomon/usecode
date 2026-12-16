@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `dotfiles`: render the home templates, and `dot`: copy the tracked
 //! dotfiles from `roles/dotfiles/files` into the home directories, one task
@@ -89,7 +89,8 @@ const ROOT_DOTFILES: &[&str] = &[
 /// Directories of the `claude` group linked into the home, (dest, src),
 /// relative to it.
 fn dotdirs(v: &Vars) -> Vec<(String, String)> {
-    let agents = format!("src/github.com/{}/agents/claude", v.user);
+    let agents = crate::secret::src_home(&v.user).join("agents/claude");
+    let agents = agents.display();
     vec![
         (".claude/skills".into(), format!("{agents}/skills")),
         (".claude/agents".into(), format!("{agents}/agents")),

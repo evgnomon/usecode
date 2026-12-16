@@ -1,9 +1,9 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 """Site copy. Kept as plain data so templates stay presentation-only."""
 
-REPO_URL = "https://github.com/evgnomon/usecode"
+REPO_URL = "https://github.com/evgnomon/uzcode"
 LICENSE_NAME = "HGL General License"
 LICENSE_URL = "http://evgnomon.org/docs/hgl"
 SOURCE_LICENSE_URL = f"{REPO_URL}/blob/main/COPYING"
@@ -14,7 +14,7 @@ FEATURES = [
         "body": (
             "Without provisioning tools in reach, your agent writes the app and "
             "then hands you a paragraph of instructions — and you go click "
-            "through a provider console yourself. usecode exposes provisioning "
+            "through a provider console yourself. uzcode exposes provisioning "
             "as MCP tools the agent discovers on its own, so the sentence you "
             "already typed is the last thing you have to type."
         ),
@@ -32,7 +32,7 @@ FEATURES = [
         "title": "You find out what it did from the bill",
         "body": (
             "An agent that applies straight to a live account tells you what it "
-            "destroyed afterwards. Every usecode tool call reports what it will "
+            "destroyed afterwards. Every uzcode tool call reports what it will "
             "create, change or destroy first, in chat, before it touches an "
             "account."
         ),
@@ -51,7 +51,7 @@ FEATURES = [
         "title": "Your cloud keys, on someone else's roadmap",
         "body": (
             "Hand root credentials to a SaaS and their outage, their breach and "
-            "their pricing change are yours too. Run usecode on your machine and "
+            "their pricing change are yours too. Run uzcode on your machine and "
             "provider keys are read from your environment and never leave it — "
             "and if you later let us run it, it is the identical code path."
         ),
@@ -183,8 +183,8 @@ SELF_HOST_STEPS = [
             "the file our own hosted environment is built from."
         ),
         "code": (
-            "git clone https://github.com/evgnomon/usecode\n"
-            "cd usecode/deploy\n"
+            "git clone https://github.com/evgnomon/uzcode\n"
+            "cd uzcode/deploy\n"
             "docker compose up -d"
         ),
         "lang": "sh",
@@ -220,15 +220,15 @@ LICENSE_POINTS = [
 INSTALL_STEPS = [
     {
         "title": "Install",
-        "body": "usecode ships as a Python package. uv is the quickest way in.",
-        "code": "uv tool install usecode-mcp",
+        "body": "uzcode ships as a Python package. uv is the quickest way in.",
+        "code": "uv tool install uzcode-mcp",
         "lang": "sh",
     },
     {
         "title": "Give it provider credentials",
         "body": (
             "Export the tokens for the clouds you want to reach. Skip a provider "
-            "and it simply never appears — usecode only offers what it finds "
+            "and it simply never appears — uzcode only offers what it finds "
             "credentials for."
         ),
         "code": (
@@ -255,9 +255,9 @@ AGENTS = [
     {
         "id": "claude-code",
         "name": "Claude Code",
-        "note": "Adds usecode to the current project scope.",
+        "note": "Adds uzcode to the current project scope.",
         "lang": "sh",
-        "code": "claude mcp add usecode -- uvx usecode-mcp",
+        "code": "claude mcp add uzcode -- uvx uzcode-mcp",
     },
     {
         "id": "claude-desktop",
@@ -266,9 +266,9 @@ AGENTS = [
         "lang": "json",
         "code": """{
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "command": "uvx",
-      "args": ["usecode-mcp"]
+      "args": ["uzcode-mcp"]
     }
   }
 }""",
@@ -280,9 +280,9 @@ AGENTS = [
         "lang": "json",
         "code": """{
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "command": "uvx",
-      "args": ["usecode-mcp"]
+      "args": ["uzcode-mcp"]
     }
   }
 }""",
@@ -294,10 +294,10 @@ AGENTS = [
         "lang": "json",
         "code": """{
   "servers": {
-    "usecode": {
+    "uzcode": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["usecode-mcp"]
+      "args": ["uzcode-mcp"]
     }
   }
 }""",
@@ -309,10 +309,10 @@ AGENTS = [
         "lang": "json",
         "code": """{
   "context_servers": {
-    "usecode": {
+    "uzcode": {
       "source": "custom",
       "command": "uvx",
-      "args": ["usecode-mcp"]
+      "args": ["uzcode-mcp"]
     }
   }
 }""",
@@ -324,10 +324,10 @@ AGENTS = [
         "lang": "json",
         "code": """{
   "mcpServers": {
-    "usecode": {
+    "uzcode": {
       "type": "http",
       "url": "https://mcp.uzcode.ai",
-      "headers": { "Authorization": "Bearer ${USECODE_API_KEY}" }
+      "headers": { "Authorization": "Bearer ${UZCODE_API_KEY}" }
     }
   }
 }""",
@@ -411,7 +411,7 @@ FAQS = [
         "q": "Can I use it with an agent that isn't listed?",
         "a": (
             "Yes — no client here is a dead end. Anything that speaks MCP works: "
-            "run usecode-mcp over stdio, or point the client at an HTTP "
+            "run uzcode-mcp over stdio, or point the client at an HTTP "
             "endpoint, ours or your own."
         ),
     },

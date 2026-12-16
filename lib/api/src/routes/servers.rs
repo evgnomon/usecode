@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! /servers: the caller's cloud servers, in our own type terminology
 //! ("{series}-{city}", e.g. "x1-fsn"), and the provider catalog behind it.

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The roles' files and templates. They are built into uz from `lib/uz/roles`,
 //! so a machine with just the binary or the .deb can sync; `--roles DIR`

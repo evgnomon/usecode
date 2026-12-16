@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! PowerDNS's HTTP API, for one instance, through a `kubectl
 //! port-forward` to its pod: the API only answers on the pod's loopback.
@@ -311,22 +311,22 @@ mod tests {
 
     #[test]
     fn a_new_soa_names_the_first_name_server() {
-        let r = ns("example.com.", &["ns1.usecode.dev.", "ns2.usecode.dev."]);
+        let r = ns("example.com.", &["ns1.uzcode.ai.", "ns2.uzcode.ai."]);
         assert_eq!(
             soa("example.com.", &r).as_deref(),
-            Some("ns1.usecode.dev. hostmaster.example.com. 0 10800 3600 604800 3600")
+            Some("ns1.uzcode.ai. hostmaster.example.com. 0 10800 3600 604800 3600")
         );
         assert_eq!(soa("example.com.", &Records::new()), None);
     }
 
     #[test]
     fn fixes_the_placeholder_soa_once() {
-        let r = ns("example.com.", &["ns1.usecode.dev.", "ns2.usecode.dev."]);
+        let r = ns("example.com.", &["ns1.uzcode.ai.", "ns2.uzcode.ai."]);
         let now = "a.misconfigured.dns.server.invalid. hostmaster.example.com. 2026121301 10800 3600 604800 3600";
         let fixed = fixed_soa(now, "example.com.", &r).unwrap();
         assert_eq!(
             fixed,
-            "ns1.usecode.dev. hostmaster.example.com. 2026121302 10800 3600 604800 3600"
+            "ns1.uzcode.ai. hostmaster.example.com. 2026121302 10800 3600 604800 3600"
         );
         assert_eq!(fixed_soa(&fixed, "example.com.", &r), None);
         assert_eq!(fixed_soa(now, "example.com.", &Records::new()), None);

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz vm`: the local KVM/QEMU machines of `uz-vm-local`, and the same
 //! commands on Hetzner Cloud and UpCloud with `--provider`.

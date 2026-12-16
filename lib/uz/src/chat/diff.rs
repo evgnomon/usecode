@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Diffs of the edits uz is about to make, drawn the way delta draws them:
 //! hunks with a few lines of context and line numbers, removed lines on a

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The smaller Ansible modules: `make`, `systemd` (user scope), `group` and
 //! `uri` (reachability probes).

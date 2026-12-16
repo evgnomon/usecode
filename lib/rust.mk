@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Shared rules for the Rust crates in the workspace (see /Cargo.toml).
 # A crate's Makefile sets NAME (its package name), BIN (its binary name,

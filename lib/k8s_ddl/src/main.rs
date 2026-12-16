@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Create the Kubernetes `resources` table schema using `uz-db-pg` (`uz db pg`).
 //! Stops at the first failing step and exits with its status.

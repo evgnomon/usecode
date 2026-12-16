@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! A bit of color for the model's reply as it streams to the terminal:
 //! `code`, fenced blocks and names only code has (`job_output`, `fetchUrl`,

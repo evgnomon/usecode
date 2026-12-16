@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Names and record contents as you'd type them (`www`, `@`,
 //! `10 mail`, `v=spf1 -all`), turned into what PowerDNS's API wants:

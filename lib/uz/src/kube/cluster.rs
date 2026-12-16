@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! What `uz kube sync` knows about the cluster before any task runs,
 //! read with kubectl from the context it targets: the counterpart of the

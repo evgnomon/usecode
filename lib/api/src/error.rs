@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! HTTP errors. Every error body is `{"detail": ...}`: a message string for
 //! a handled failure, or a list of `{type, loc, msg}` entries for a request

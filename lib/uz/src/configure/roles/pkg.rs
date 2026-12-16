@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `pkg` and the package charts of the `charts` role: download an archive
 //! into the blueprint cache, unpack it and link its executables. Each package

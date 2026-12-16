@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `ci`: keeps the CI jobs' NetworkPolicy ([`crate::ci::job_policy`]) up to
 //! date with the cluster's nodes, on a cluster with `uz ci` (`uz ci enable`

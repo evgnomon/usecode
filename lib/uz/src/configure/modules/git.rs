@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Ansible's `git` module: clone a repository and optionally keep it at a
 //! version or at the tip of the remote's default branch.

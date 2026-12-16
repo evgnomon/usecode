@@ -1,6 +1,6 @@
 #!/bin/sh
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Prints the vault password for group_vars/uzcode/secrets.yml.
 #
@@ -26,4 +26,4 @@ if [ ! -e "$secrets" ] && [ -z "${UZCODE_VAULT_WRITE:-}" ]; then
 	echo "no-secrets-yet"
 	exit 0
 fi
-uz secret get usecode --field vault
+uz secret get uzcode --field vault

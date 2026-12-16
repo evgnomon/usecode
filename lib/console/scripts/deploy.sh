@@ -1,6 +1,6 @@
 #!/bin/bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 #
 # Ships the console: builds the image at the latest push (origin/master, not
 # the working tree), pushes it to the cluster's registry, rolls

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Proof that the untrusted zones (ADR-0001, milestone 3) can't reach the
 //! nodes, as `uz ws check` and `uz kube sync` (`isolation/*`) run it.

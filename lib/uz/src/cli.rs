@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Option parsing, password prompting and safe file replacement shared by the
 //! `uz-secret-encrypt` and `uz-secret-decrypt` binaries.

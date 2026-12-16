@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The daemon's control socket, [`SOCKET_PATH`]: how a tool on the host,
 //! or on the control node over ssh (`ssh HOST uzcoded reload`), asks

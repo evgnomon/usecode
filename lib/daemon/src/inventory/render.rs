@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Derives one host's config.toml from the whole topology. Nothing here
 //! is decided per host: the address and key were recorded by

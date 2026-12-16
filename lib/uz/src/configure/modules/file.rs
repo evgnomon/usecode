@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Ansible's `file` module: directories, symlinks, modes and removal. Paths
 //! owned by root are changed through sudo; everything else directly.

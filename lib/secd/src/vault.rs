@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! "Ansible Vault"-style encryption: PBKDF2-HMAC-SHA256 (10000 rounds, 80
 //! bytes) → AES-256-CTR key, HMAC-SHA256 key and IV; PKCS#7 padded plaintext.

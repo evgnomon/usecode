@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Settings, read from `UZCODE_AGENT_*` environment variables (and a `.env`
 //! file in the working directory, which never overrides the environment).

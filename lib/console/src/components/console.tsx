@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // The console's pieces: status, nodes, options, activity. Everything here
 // says what is wanted, what the agent is doing about it, or that it's done.

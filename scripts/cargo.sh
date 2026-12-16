@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Runs cargo. Unless RELEASE=1 it also picks up faster tools when they're
 # installed: sccache caches compiled dependencies across clean builds, and

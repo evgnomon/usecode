@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Symmetric encryption for per-user secrets stored at rest (e.g. provider
 //! credentials): Fernet, keyed by the SHA-256 of `UZCODE_AGENT_SECRET_KEY`.

@@ -1,6 +1,6 @@
 <!--
 License-Identifier: HGL
-Copyright (C) The Usecode Authors (see AUTHORS)
+Copyright (C) The uzcode Authors (see AUTHORS)
 -->
 
 # uz
@@ -557,7 +557,7 @@ uz secret restore FILE           # put them back in your home, same modes
 alias `mkpass` runs it.
 
 The other subcommands work on the ansible-vault secret stores in
-`~/src/github.com/$USER/config/secrets`. A store `NAME` is `NAME.yaml`,
+`~/.config/uzcode/secrets`. A store `NAME` is `NAME.yaml`,
 encrypted with ansible-vault, and `NAME.vault.asc`, its vault password
 encrypted with gpg to the config's `gpg.key`; without a name it is
 `secrets.yaml` and `vault.asc`.
@@ -798,7 +798,7 @@ next to the .deb: uz and all its commands in `bin/`. With mise, put this in
 
 ```toml
 [tools]
-"github:evgnomon/usecode" = { version = "latest", asset_pattern = 'uz-{{ arch(x64="x86_64", arm64="aarch64") }}-linux.tar.gz', bin_path = "bin" }
+"github:evgnomon/uzcode" = { version = "latest", asset_pattern = 'uz-{{ arch(x64="x86_64", arm64="aarch64") }}-linux.tar.gz', bin_path = "bin" }
 ```
 
 mise checks the download against the release's checksums, and `mise up`

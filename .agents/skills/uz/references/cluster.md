@@ -16,7 +16,7 @@ uz daemon install web1 root@203.0.113.5 # name, and where ssh reaches it
 uz daemon install --all                 # reinstall every inventory host (roll out a new version)
 uz daemon reload web1 web2              # converge every module now, and say how each did
 uz daemon reload --all
-uz daemon register web1                 # have it call home to usecode.dev (needs UZ_UZCODE_API_KEY)
+uz daemon register web1                 # have it call home to uzcode.ai (needs UZ_UZCODE_API_KEY)
 ```
 
 `install` takes `uzcoded` from the GitHub release of this uz, checked

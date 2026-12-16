@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // The console's shortcut keys: one letter per page, pressed anywhere without
 // modifiers (except while typing). Every button that carries one shows it in a

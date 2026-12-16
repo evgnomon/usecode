@@ -1,10 +1,10 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 [project]
 name = "uzcode-ai-site"
 version = "0.1.0"
-description = "uzcode.ai — website for the usecode infrastructure provisioner MCP"
+description = "uzcode.ai — website for the uzcode infrastructure provisioner MCP"
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [

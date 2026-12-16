@@ -1,11 +1,11 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 - name: Load development environment
   hosts: localhost
   become: false
   gather_facts: false
   collections:
-    - evgnomon.usecode
+    - evgnomon.uzcode
   roles:
     - role: logger

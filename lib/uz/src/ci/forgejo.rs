@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The part of Forgejo's API (15 and up) `uz ci` uses: the jobs waiting
 //! for a runner in a scope, and ephemeral runners, registered for one job

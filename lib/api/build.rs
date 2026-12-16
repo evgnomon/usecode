@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Builds every `migrations/NNNN_name.sql` into the binary, in order, so
 //! adding a migration is adding the file - there is no list to keep up.

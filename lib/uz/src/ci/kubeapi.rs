@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The Kubernetes API from inside a pod, as its service account: the few
 //! calls the controller makes (list, create and delete pods and secrets),

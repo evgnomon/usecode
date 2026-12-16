@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! A single error type for the whole program. uz net mesh's errors are read
 //! by people, not matched on by callers, so an error is just a message

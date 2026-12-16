@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `vim`: the vim configs from `roles/vim/files`, copied into the home,
 //! vim-plug and the plugin directory.

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Skills: what a model is told on top of the main skill, for one kind of
 //! work, turned on with `uz agent skill`. A skill is a directory with a

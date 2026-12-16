@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // The pages as the server sends them, with the API answered by a fake.
 // Signing up, logging in and billing are the API's and tested there

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 #
 # Bring the current kube context (a uzcode k3s cluster) to the desired
 # state: the edge (Envoy Gateway, `uz kube sync -t envoy_gateway`),

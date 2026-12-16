@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The server-rendered chat UI (Jinja2 templates + HTMX), logged in with the
 //! same OTP flow as the JSON API and kept in a session cookie.

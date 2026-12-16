@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The `openssl enc -aes-256-cbc` container, reimplemented in Rust.
 //!
@@ -210,7 +210,7 @@ mod tests {
         // A wrong key still yields valid PKCS#7 padding about 1 time in 256
         // per key derivation, so a random salt makes this flaky. This salt is
         // one where "hunter3" fails both.
-        let raw = encrypt_with_salt(b"attack at dawn\n", b"hunter2", b"usecode!");
+        let raw = encrypt_with_salt(b"attack at dawn\n", b"hunter2", b"uzcode!!");
         assert!(matches!(decrypt_raw(&raw, b"hunter3"), Err(Error::Decrypt)));
     }
 

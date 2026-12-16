@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Ansible's `apt` module. dpkg allows one writer at a time, so every call
 //! holds the run-wide `apt` lock: package tasks queue up here while the rest

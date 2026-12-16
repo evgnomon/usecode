@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Finding the vault password the way `ansible-vault` run in a given
 //! directory would: ANSIBLE_VAULT_PASSWORD_FILE, then vault_password_file

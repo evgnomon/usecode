@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # The theme sets `theme_set:` in the user config picks from: each tool's
 # theme in dark and light mode (one name for both, or dark:/light:). A tool a

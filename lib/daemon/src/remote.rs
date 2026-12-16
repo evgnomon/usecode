@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Runs things on another host: a [`Target`] stages files in a private
 //! directory there and runs commands against them, as root when they

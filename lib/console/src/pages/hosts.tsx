@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // Your hosts: every machine running the uzcode daemon that calls home
 // (`uz daemon register`). Made for many: the API pages, filters and

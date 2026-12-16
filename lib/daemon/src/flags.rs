@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! A tiny command-line flag parser with the same surface uz net mesh's users
 //! already type: single-dash long flags (`-config PATH`, `-force`),

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `control_plane`: a check that nobody on the internet can talk to the
 //! cluster's control plane (milestone "No internet access to k8s

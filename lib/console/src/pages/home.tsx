@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // The landing page, a scroll-through presentation: one screen per idea, each
 // adding one thing. Beside the words, a hand-drawn sketch shows the same idea

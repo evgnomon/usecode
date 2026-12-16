@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // Your workspaces (`uz ws`) and your shells in them, in one place, under the
 // site's top bar (with the site's menu behind its burger): a bar on the left

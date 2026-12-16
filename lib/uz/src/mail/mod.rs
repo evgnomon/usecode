@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz mail`: looking after the mail server the `mail` role of
 //! `uz kube sync` runs. [`configure`] keeps its DNS, reverse DNS and

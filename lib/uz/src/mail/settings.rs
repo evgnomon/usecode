@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz mail settings`: what to type into a mail app (Thunderbird, Apple
 //! Mail, K-9, mutt, ...) to read and send mail through the mail server.

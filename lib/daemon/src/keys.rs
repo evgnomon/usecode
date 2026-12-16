@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Manages this host's persistent WireGuard keypair so users never have
 //! to generate or paste a private key themselves. The private key is

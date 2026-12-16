@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `windows`: the Windows side of a WSL machine follows the theme, its
 //! light or dark app mode and the colors of its VS Code (`themes: vscode:`

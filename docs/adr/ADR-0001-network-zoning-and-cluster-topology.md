@@ -1,6 +1,6 @@
 <!--
 License-Identifier: HGL
-Copyright (C) The Usecode Authors (see AUTHORS)
+Copyright (C) The uzcode Authors (see AUTHORS)
 -->
 
 # ADR-0001: Network zoning and cluster topology

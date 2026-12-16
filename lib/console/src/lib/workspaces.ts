@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // Workspaces (`uz ws`), as GET /workspaces sends them, and the shell into
 // one. No React here, so the tests can read it too.

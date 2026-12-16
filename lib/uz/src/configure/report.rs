@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Progress output. Tasks finish in any order, so every line names its task
 //! and is written whole, never interleaved with another task's line.

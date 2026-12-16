@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 #
 # A test site: nginx behind the edge (Envoy Gateway) on @DOMAIN@, HTTPS
 # with a Let's Encrypt certificate, plain HTTP redirected on the edge's

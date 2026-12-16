@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz daemon`, run from the control node: `install` (see
 //! [`uz_daemon::install`]), `reload` (see [`uz_daemon::reload`]) and

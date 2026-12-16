@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz daemon install`: puts the uzcode daemon on hosts from the
 //! control node.
@@ -261,4 +261,4 @@ fn download(dir: &Path, arch: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-const RELEASES: &str = "https://github.com/evgnomon/usecode/releases";
+const RELEASES: &str = "https://github.com/evgnomon/uzcode/releases";

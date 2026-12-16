@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 #
 # Install cert-manager. The ClusterIssuer is applied by bootstrap.sh only
 # after DNS points at the cluster, so no ACME order fails early.

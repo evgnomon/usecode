@@ -1,6 +1,6 @@
 #!/bin/sh
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # The same as `uzcoded setup` does for a copied binary: enable the
 # service and (re)start it on the new binary.
@@ -8,15 +8,6 @@
 set -e
 
 if [ -d /run/systemd/system ]; then
-    # The daemon was usecode.service (the usecoded package) before it
-    # became uzcode.service: stop it, so the two don't share the mesh.
-    # uzcoded takes over what it left when it starts.
-    for unit in /etc/systemd/system/usecode.service /usr/lib/systemd/system/usecode.service; do
-        if [ -e "$unit" ]; then
-            systemctl disable --now usecode || true
-            break
-        fi
-    done
     systemctl daemon-reload
     systemctl enable --quiet uzcode
     systemctl restart uzcode

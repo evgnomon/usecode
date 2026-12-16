@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! For the tests that need Postgres: a database of their own on the server
 //! at `UZCODE_AGENT_TEST_DATABASE_URL` (`make test-db`), and the whole app

@@ -1,11 +1,11 @@
 <!--
 License-Identifier: HGL
-Copyright (C) The Usecode Authors (see AUTHORS)
+Copyright (C) The uzcode Authors (see AUTHORS)
 -->
 
 # uzcode.ai
 
-Website for **usecode**, the infrastructure provisioner MCP, released to the
+Website for **uzcode**, the infrastructure provisioner MCP, released to the
 public under the HGL General License.
 
 FastAPI + Jinja2, server-rendered, no build step. Content lives in

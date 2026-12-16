@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Room for the dependencies of every checkout and worktree, so they are
 # compiled once. The cache stays in ~/.cache/sccache.

@@ -1,6 +1,6 @@
 #!/bin/bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Build alacritty from the current directory (the source tree) and stage the
 # binary, desktop entry, icon, man pages and shell completions under

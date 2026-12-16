@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `envoy_gateway`: the cluster's edge, [Envoy Gateway](https://gateway.envoyproxy.io)
 //! (`oci://docker.io/envoyproxy/gateway-helm`), in place of k3s's Traefik

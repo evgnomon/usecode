@@ -5,7 +5,7 @@
   "depends": "libc6, libgcc-s1, libfontconfig1, libfreetype6, libxkbcommon0, libegl1",
   "section": "x11",
   "priority": "optional",
-  "homepage": "https://github.com/evgnomon/usecode",
+  "homepage": "https://github.com/evgnomon/uzcode",
   "license": "HGL",
   "root": "build"
 }

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `pam_sudo`: the sudo PAM stack with YubiKey (U2F) as a sufficient factor.
 

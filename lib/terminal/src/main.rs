@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz terminal`: windows, tabs and splits in the terminal, the way a browser has
 //! them, kept by tmux underneath.

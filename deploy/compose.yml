@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Every tier runs at least two instances, because every tier is meant to
 # scale horizontally:
@@ -18,7 +18,7 @@
 #                          hash of its owning user's id, so placement is
 #                          computed rather than stored.
 #
-# See lib/api/src/db.rs and docs/usecode-agent-architecture.md ("Horizontal scaling").
+# See lib/api/src/db.rs and docs/uzcode-agent-architecture.md ("Horizontal scaling").
 
 x-groups:
   backend:  [api-01, api-02]

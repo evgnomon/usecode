@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `extrepo`: enable the third-party Apt repositories through extrepo and
 //! remove the hand-written files it replaces. Each repository is enabled by

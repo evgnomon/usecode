@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { LogOut, Menu, Monitor, Moon, Sun } from "lucide-react";

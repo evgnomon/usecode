@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Fetch the zygote CA certificate (into ./ca_cert.pem) and the user_1/user_2
 //! function certificates from controller.zygote, bundle each user's cert and

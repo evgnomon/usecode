@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz workspace` (`uz ws`): a dev container of your own on the cluster,
 //! the Debian trixie image from `lib/base`, reached over SSH as you: the

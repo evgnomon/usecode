@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 # Fullscreen (maximized on Windows) Gruvbox, CaskaydiaMono and a tmux "main" session as the shell.
 # The colors are in themes/; `uz sync` links the one `theme` in config.yaml names (dark unless light).

@@ -5,7 +5,7 @@
   "depends": "cpython, libc6, libtinfo6, libselinux1, libx11-6, libxt6t64, libsm6, libice6, libwayland-client0",
   "section": "editors",
   "priority": "optional",
-  "homepage": "https://github.com/evgnomon/usecode",
+  "homepage": "https://github.com/evgnomon/uzcode",
   "license": "HGL",
   "root": "build"
 }

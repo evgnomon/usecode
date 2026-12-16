@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // A key the console listens for, drawn as a little keycap. On a button it
 // sits right after the label as a small thin box, like the legend on the

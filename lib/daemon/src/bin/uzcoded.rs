@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uzcoded`: the uzcode daemon, the one binary on every host. See
 //! [`uz_daemon::daemon`] for what `run` does.

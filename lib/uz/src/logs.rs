@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz kube logs`: the container logs of the whole cluster, from the
 //! VictoriaLogs the `obs` role of `uz kube sync` runs.

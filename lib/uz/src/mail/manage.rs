@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz mail domain` and `uz mail account`: the domains Stalwart takes mail
 //! for and the accounts on them, through [`Stalwart`]'s management API.

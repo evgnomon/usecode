@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 IMAGE ?= localhost/uzcode-base
 # The registry to push to, else registry_host from the user config.

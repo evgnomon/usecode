@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The SSH, GPG and kubeconfig backup behind `uz secret backup` and
 //! `uz secret restore`.

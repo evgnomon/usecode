@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // The command palette, as an editor has: Ctrl+Shift+P (Cmd+Shift+P on a Mac)
 // anywhere, or the search box in the bar, opens it; type a few letters of a

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz try`: dated scratch directories for bash, a Rust port of try-ruby.
 //!
@@ -649,10 +649,10 @@ fn dir_setting(flag_name: &str) -> Option<PathBuf> {
         .map(|p| expand(&p))
 }
 
-/// `UZ_TRY_PATH`, or ~/src/github.com/<user>/tries.
+/// `UZ_TRY_PATH`, or `tries` in the user's source home (`UZ_SRC_HOME`,
+/// ~/src/github.com/<user> by default).
 fn tries_path() -> PathBuf {
-    dir_setting("--try-path")
-        .unwrap_or_else(|| expand(&format!("~/src/github.com/{}/tries", username())))
+    dir_setting("--try-path").unwrap_or_else(|| crate::secret::src_home(&username()).join("tries"))
 }
 
 fn rel_time(t: SystemTime) -> String {
@@ -1587,9 +1587,10 @@ Usage:
   uz try --help | --version
 
 Settings (UZ_<NAME>, or <name>: under uz: in config.yaml):
-  UZ_TRY_PATH       Tries directory (default: ~/src/github.com/$USER/tries)
+  UZ_SRC_HOME       Your own repositories (default: ~/src/github.com/$USER)
+  UZ_TRY_PATH       Tries directory (default: $UZ_SRC_HOME/tries)
   UZ_TRY_PROJECTS   Graduate destination (default: the tries' parent,
-                    i.e. ~/src/github.com/$USER)
+                    i.e. $UZ_SRC_HOME)
 The old TRY_PATH and TRY_PROJECTS still work.
 
 Seeding: a new worktree runs the repo's .try/seed, if it's executable, to

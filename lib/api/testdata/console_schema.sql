@@ -1,5 +1,5 @@
 -- License-Identifier: HGL
--- Copyright (C) The Usecode Authors (see AUTHORS)
+-- Copyright (C) The uzcode Authors (see AUTHORS)
 
 -- The console's own schema before it used the API (lib/console/migrations
 -- 0001 to 0003), for the import-console test.

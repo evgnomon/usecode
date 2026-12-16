@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 import { useState, type FormEvent, type MouseEvent } from "react";
 import { Button } from "@/components/ui/button";

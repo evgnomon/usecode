@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `rustfs`: your own S3-compatible object storage on the cluster, with
 //! [RustFS](https://rustfs.com) (`rustfs/rustfs`).

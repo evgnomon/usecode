@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! What `uz kube sync` sets up on a cluster, one module per role, as in
 //! [`configure::roles`](crate::configure::roles). Task ids are

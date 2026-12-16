@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! The port of the `inflate` role: mirror a template tree onto a target
 //! directory. `.j2` files are rendered without the suffix, everything else is

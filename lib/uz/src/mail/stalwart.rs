@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Stalwart's management API: JMAP calls on `urn:stalwart:jmap` objects
 //! (`x:Domain`, `x:DkimSignature`, ...), which replaced the REST API in

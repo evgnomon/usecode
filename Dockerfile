@@ -1,5 +1,5 @@
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 
 FROM docker.io/library/debian:forky
 
@@ -17,5 +17,5 @@ COPY --from=uz uz uz-sync /usr/local/bin/
 # Clones the checkout, then builds and installs it with what it needs.
 RUN uz sync -t uzcode -d
 
-WORKDIR /root/src/github.com/evgnomon/usecode
+WORKDIR /root/src/git.uzcode.ai/uzcode/uzcode
 CMD ["bash"]

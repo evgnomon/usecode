@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Copying an image from one registry to another over the OCI
 //! distribution API, so the cluster can pull what a role needs from its own

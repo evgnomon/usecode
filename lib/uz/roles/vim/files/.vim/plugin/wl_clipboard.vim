@@ -1,5 +1,5 @@
 " License-Identifier: HGL
-" Copyright (C) The Usecode Authors (see AUTHORS)
+" Copyright (C) The uzcode Authors (see AUTHORS)
 
 " Clipboard providers (and the tuple type) need a newer Vim than Debian's.
 if !exists('v:clipproviders')

@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! Edits of one `"key": "value"` line in a JSON-with-comments file, such as
 //! VS Code's or opencode's settings, that keep the comments and every other

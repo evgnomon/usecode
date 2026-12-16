@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! /workspaces: the workspaces (`uz ws`) of your clusters, and a shell in
 //! one from the browser.

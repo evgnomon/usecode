@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `workspace`: keeps the `workspace` namespace and its NetworkPolicy
 //! ([`crate::workspace::network_policy`]) up to date with the cluster's

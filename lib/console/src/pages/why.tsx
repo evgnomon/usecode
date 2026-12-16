@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 // /why: "Use Code and/or Make AGI.": HGL/z, why AGI, who may own it, and the
 // principles. The landing page links here from its footer.

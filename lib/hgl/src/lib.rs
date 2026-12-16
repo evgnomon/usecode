@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! hgl — detect and insert the project license header.
 //!
@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! License-Identifier: HGL
-//! Copyright (C) The Usecode Authors (see AUTHORS)
+//! Copyright (C) The uzcode Authors (see AUTHORS)
 //! ```
 //!
 //! Formats that cannot hold a comment (strict JSON, lock files, keys,
@@ -19,7 +19,7 @@
 pub mod authors;
 
 pub const LICENSE: &str = "License-Identifier: HGL";
-pub const COPYRIGHT: &str = "Copyright (C) The Usecode Authors (see AUTHORS)";
+pub const COPYRIGHT: &str = "Copyright (C) The uzcode Authors (see AUTHORS)";
 
 /// Number of leading lines searched for an existing header.
 const HEADER_WINDOW: usize = 8;

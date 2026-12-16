@@ -1,5 +1,5 @@
 // License-Identifier: HGL
-// Copyright (C) The Usecode Authors (see AUTHORS)
+// Copyright (C) The uzcode Authors (see AUTHORS)
 
 //! `uz ci`: Forgejo Actions on your own cluster, one throwaway pod per job,
 //! in the `ci` zone (ADR-0001, milestone 3).

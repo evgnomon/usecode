@@ -1,6 +1,6 @@
 #!/bin/bash
 # License-Identifier: HGL
-# Copyright (C) The Usecode Authors (see AUTHORS)
+# Copyright (C) The uzcode Authors (see AUTHORS)
 #
 # Builds and rolls out the console from the latest push: the commit the
 # branch's upstream (origin/master) is at, not the working tree.
