@@ -49,6 +49,7 @@ General rules for working in the uzcode project.
   * Each new issue starts with a link back to where it came from ("Part 2 of #3"), names related issues (#N), and carries over the context it needs.
 
 # Answering me
+* Finish the task yourself: don't end with what's left for me; do what's needed and drop what can be ignored, without mentioning it.
 * When I ask what's open, at risk or left to do, list only what is: a gap, an exposure, something that needs me. Leave out what already works as designed, and reassurance like "if X happens, Y handles it". If nothing is open, say so in one line.
 
 # Working directory
