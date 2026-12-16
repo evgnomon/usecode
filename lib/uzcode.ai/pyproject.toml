@@ -2,7 +2,7 @@
 # Copyright (C) The Usecode Authors (see AUTHORS)
 
 [project]
-name = "usecode-dev-site"
+name = "uzcode-ai-site"
 version = "0.1.0"
 description = "uzcode.ai — website for the usecode infrastructure provisioner MCP"
 readme = "README.md"
@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
-usecode-dev-site = "usecode_dev_site:main"
+uzcode-ai-site = "uzcode_ai_site:main"
 
 [build-system]
 requires = ["uv_build>=0.9.7,<0.10.0"]

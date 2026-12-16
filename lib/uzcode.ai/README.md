@@ -9,14 +9,14 @@ Website for **usecode**, the infrastructure provisioner MCP, released to the
 public under the HGL General License.
 
 FastAPI + Jinja2, server-rendered, no build step. Content lives in
-`src/usecode_dev_site/content.py`; templates stay presentation-only.
+`src/uzcode_ai_site/content.py`; templates stay presentation-only.
 
 ## Run locally
 
 ```sh
-cd lib/usecode.dev
+cd lib/uzcode.ai
 uv sync
-uv run usecode-dev-site   # http://localhost:8080
+uv run uzcode-ai-site   # http://localhost:8080
 ```
 
 Or via make:

@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BG='#15181d' # the tile behind the mark where an icon has to be opaque
-SITE=../usecode.dev/src/usecode_dev_site/static
+SITE=../uzcode.ai/src/uzcode_ai_site/static
 
 # The art is 1864x1836: square it on the middle, then let svgo drop the
 # metadata and round to whole units (a 20th of a pixel at 100px).

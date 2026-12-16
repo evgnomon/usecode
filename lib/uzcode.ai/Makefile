@@ -11,10 +11,10 @@ sync:
 	uv sync
 
 serve: sync
-	uv run uvicorn usecode_dev_site.app:app --host 0.0.0.0 --port $(PORT) --reload
+	uv run uvicorn uzcode_ai_site.app:app --host 0.0.0.0 --port $(PORT) --reload
 
 check: sync
-	uv run python -c "from usecode_dev_site.app import app; print(len(app.routes), 'routes')"
+	uv run python -c "from uzcode_ai_site.app import app; print(len(app.routes), 'routes')"
 
 clean:
 	rm -rf .venv dist
