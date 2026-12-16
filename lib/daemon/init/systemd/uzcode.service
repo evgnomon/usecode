@@ -8,7 +8,7 @@
 
 [Unit]
 Description=uzcode daemon
-Documentation=https://git.uzcode.ai/uzcode/uzcode
+Documentation=https://git.clusterlean.com/uzcode/uzcode
 After=network-online.target
 Wants=network-online.target
 

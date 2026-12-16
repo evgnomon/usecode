@@ -16,7 +16,7 @@ use crate::configure::roles::{apt, mise, rust};
 use crate::configure::vars::Vars;
 
 /// Where the checkout is cloned from.
-const REPO: &str = "https://git.uzcode.ai/uzcode/uzcode.git";
+const REPO: &str = "https://git.clusterlean.com/uzcode/uzcode.git";
 
 pub fn tasks(plan: &mut Plan, _v: &Vars) {
     plan.add(

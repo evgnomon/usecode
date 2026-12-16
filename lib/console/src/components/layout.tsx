@@ -220,7 +220,7 @@ function Footer() {
       <div className="wrap flex flex-wrap justify-between gap-4">
         <span className="text-muted-foreground">uzcode, intelligence without overhead</span>
         <a href={REPO_URL} className="-my-1 inline-block py-1 text-primary-text hover:underline">
-          Source on git.uzcode.ai
+          Source on git.clusterlean.com
         </a>
       </div>
       {/* The keys, listed on the bottom of the page where they'll be looked for. */}

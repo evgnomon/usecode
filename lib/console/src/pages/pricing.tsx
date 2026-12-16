@@ -129,7 +129,7 @@ export function Pricing() {
           <p className="text-muted-foreground">
             Grab it from{" "}
             <a href={REPO_URL} className="text-primary-text hover:underline">
-              git.uzcode.ai
+              git.clusterlean.com
             </a>
             . Every tool Team uses is in there. If you'd like us to lift the heavy parts, that's Team, or let's{" "}
             <a href={CONTACT} className="text-primary-text hover:underline">

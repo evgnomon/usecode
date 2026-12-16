@@ -17,5 +17,5 @@ COPY --from=uz uz uz-sync /usr/local/bin/
 # Clones the checkout, then builds and installs it with what it needs.
 RUN uz sync -t uzcode -d
 
-WORKDIR /root/src/git.uzcode.ai/uzcode/uzcode
+WORKDIR /root/src/git.clusterlean.com/uzcode/uzcode
 CMD ["bash"]

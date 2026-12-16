@@ -23,7 +23,7 @@ running, so your agents can start working today:
        claude mcp add uzcode -e UZCODE_MCP_API_KEY=<your key> -- uz-agent-mcp
 
 Cursor, Codex, Gemini CLI, opencode and friends, see:
-https://git.uzcode.ai/uzcode/uzcode/src/branch/master/docs/coding-agents.md
+https://git.clusterlean.com/uzcode/uzcode/src/branch/master/docs/coding-agents.md
 
 Upgrades, backups and uptime are on us, not your weekend.
 

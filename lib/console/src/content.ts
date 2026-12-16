@@ -3,8 +3,8 @@
 
 // The site's copy, as plain data, so the views stay about layout.
 
-/** The source's home, where it's worked on: git.uzcode.ai. */
-export const REPO_URL = "https://git.uzcode.ai/uzcode/uzcode";
+/** The source's home, where it's worked on: git.clusterlean.com. */
+export const REPO_URL = "https://git.clusterlean.com/uzcode/uzcode";
 export const CONTACT = "mailto:hg@evgnomon.org";
 
 // What the Team plan costs; the Stripe price behind it is STRIPE_PRICE_ID.

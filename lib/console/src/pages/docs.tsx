@@ -64,7 +64,7 @@ export function Docs() {
           <p className="mt-8 max-w-[60ch] text-base text-muted-foreground">
             uzcode is freely distributed. The full docs are with the code,{" "}
             <a href={`${REPO_URL}/src/branch/master/docs`} className="text-primary-text hover:underline">
-              on git.uzcode.ai
+              on git.clusterlean.com
             </a>
             .
           </p>

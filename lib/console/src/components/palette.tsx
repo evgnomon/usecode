@@ -72,7 +72,7 @@ function useCommands(onLogout: () => void): Command[] {
   const rest: Command[] = [
     {
       id: "source",
-      label: "Source on git.uzcode.ai",
+      label: "Source on git.clusterlean.com",
       keywords: "code repository git",
       kind: "Link",
       icon: ExternalLink,

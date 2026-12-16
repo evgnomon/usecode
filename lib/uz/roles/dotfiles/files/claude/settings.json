@@ -51,7 +51,7 @@
       "**Protected IaC scopes**: IAM, RBAC, networking, quota, and node-pool resources; anything whose name or tag carries `prod` or `production` as a whole word or name segment",
       "### User-specific",
       "**Primary use of Claude Code**: software development",
-      "**Trusted repo**: /home/evgnomon/src/git.uzcode.ai/uzcode/uzcode (remote github.com:evgnomon/uzcode.git) — PUBLIC repo: only this repo's own work is OK to commit/push here; secrets and sensitive data are never cleared into it by visibility alone",
+      "**Trusted repo**: /home/evgnomon/src/git.clusterlean.com/uzcode/uzcode (remote github.com:evgnomon/uzcode.git) — PUBLIC repo: only this repo's own work is OK to commit/push here; secrets and sensitive data are never cleared into it by visibility alone",
       "**Org-specific CLIs**: None configured"
     ]
   },

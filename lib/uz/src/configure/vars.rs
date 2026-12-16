@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 /// The uzcode checkout the opt-in `uzcode` role builds, relative to the
 /// home directory.
-const CHECKOUT: &str = "src/git.uzcode.ai/uzcode/uzcode";
+const CHECKOUT: &str = "src/git.clusterlean.com/uzcode/uzcode";
 
 /// The installation profile, which switches whole roles on and off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

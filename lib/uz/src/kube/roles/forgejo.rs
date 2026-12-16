@@ -83,7 +83,7 @@
 //! limit, a new account can fork and open a pull request, but can't fill
 //! the volume.
 //!
-//! git.uzcode.ai doesn't host anyone's public repositories: a new one is
+//! git.clusterlean.com doesn't host anyone's public repositories: a new one is
 //! private (`FORCE_PRIVATE`), and only an admin makes one public, in an
 //! organization. Every account is private (`ALLOWED_USER_VISIBILITY_MODES`),
 //! admins too, so what an account owns is seen only by it, its
