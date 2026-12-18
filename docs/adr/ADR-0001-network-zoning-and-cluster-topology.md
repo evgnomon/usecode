@@ -6,7 +6,7 @@ Copyright (C) The uzcode Authors (see AUTHORS)
 # ADR-0001: Network zoning and cluster topology
 
 - **Status:** Proposed
-- **Date:** 2026-11-28 (revised 2026-11-28: role-based VM names; `dmz` renamed `ingress`, `app` renamed `worker`; amended 2026-11-28: public mail and DNS through `ingress`, see [Amendment 1](#amendment-1-public-mail-and-dns-through-the-ingress-zone))
+- **Date:** 2026-11-28 (revised 2026-11-28: role-based VM names; `dmz` renamed `ingress`, `app` renamed `worker`; amended 2026-11-28: public mail and DNS through `ingress`, see [Amendment 1](#amendment-1-public-mail-and-dns-through-the-ingress-zone); amended 2026-12-18: `workspace` and `ci` zones, CI in the cluster, see [Amendment 2](#amendment-2-workspace-and-ci-zones-ci-in-the-cluster))
 - **Deciders:** Platform team
 
 ## Context
@@ -57,6 +57,8 @@ We run **one Kubernetes cluster, `core`**, separated into zones by node pools, t
 | `control-plane` | `core` | `cp-1`, `cp-2`, `cp-3` | API server, etcd, scheduler, controller manager | Kubelets on all `core` nodes (via agent tunnels), `system` (admission webhooks) | `mgmt`, kubelets on all `core` nodes, `system` | Controls the whole cluster. Private, reachable only from `bastion` and the cluster's own nodes. |
 | `system` | `core` | `cp-1`, `cp-2`, `cp-3` (alongside `control-plane`) | GitOps agent, cert-manager, external-secrets, policy engine, mesh control plane, gateway controller, CoreDNS | `control-plane`, `egress` (Git, registry, secret store) | `control-plane` (webhooks), `worker` sidecars and `ingress` proxies (xDS config port only) | Holds the most powerful service accounts, so it shares nodes only with the control plane. |
 | `worker` | `core` | `worker-1`, `worker-2`, `worker-3` | The SaaS; the mail server (Stalwart) and the DNS server behind `ingress` (Amendment 1) | `worker` (mesh-authorized), `data`, `identity` (token validation), `egress` | `ingress`, `worker` | The product. Sees customer data, never raw internet traffic. |
+| `workspace` (Amendment 2) | `core` | `workspace-1` (`workspace` node pool, tainted, protected label) | Dev containers (`uz ws`): a root shell with sudo for each user, in a user namespace of its own | DNS (CoreDNS), `untrust`, the edge's public ports | Nothing over the pod network; its user through `kubectl port-forward`, which goes through `control-plane` | Users run whatever they like there. It must never become a way onto a node or into the product. |
+| `ci` (Amendment 2) | `core` | `ci-1` (`ci` node pool, tainted, protected label) | One throwaway Forgejo Actions runner pod per job | DNS (CoreDNS), `untrust`, the edge's public ports | Nothing | Jobs run whatever a push or pull request brings, so they get the same treatment as `workspace`. |
 | `staff` *(only if needed)* | `core` | `worker-1`, `worker-2`, `worker-3` (separate route or hostname) | Staff-only functions (cross-tenant support, impersonation, billing overrides) | `worker`, `data` | `mgmt` only, never `ingress` | Staff powers require the VPN plus phishing-resistant MFA; every action is logged to the audit log bucket. |
 | `identity` | — | Managed IdP | Customer and engineer login, token issuing | Nothing | `untrust` (login pages), `worker`, `corp` (admin console) | Whoever controls it can issue valid tokens. Managed gives MFA, passkeys and patching for free. |
 | `data` | — | Managed database | The SaaS database | Nothing | `worker`, via a private endpoint only | Holds what everything else protects. Never publicly reachable. |
@@ -68,6 +70,7 @@ Implicit flows, allowed explicitly but only on their specific ports:
 - Kubelets on all `core` nodes → API server on 6443.
 - `worker` sidecars and `ingress` proxies → `system` mesh config port.
 - Every VM → managed observability (logs, metrics) and the audit log bucket.
+- `workspace` and `ci` nodes → the API server on 6443 and the other nodes' flannel ports, and nothing else; their pods reach no node at all (Amendment 2).
 
 Everything not listed is denied.
 
@@ -79,8 +82,10 @@ Everything not listed is denied.
 | `ingress-1`, `ingress-2` | `ingress` | `core` | Envoy proxies, no API access |
 | `cp-1`, `cp-2`, `cp-3` | `control-plane` + `system` | `core` | API server, etcd, plus the `system` pods |
 | `worker-1`, `worker-2`, `worker-3` | `worker` | `core` | The SaaS |
+| `workspace-1` | `workspace` | `core` | Workspaces (Amendment 2) |
+| `ci-1` | `ci` | `core` | CI jobs (Amendment 2) |
 
-Total: **9 VMs**. VMs are named after their role. If `system` later moves to its own nodes, they become `sys-1`, `sys-2` (11 VMs).
+Total: **11 VMs**. VMs are named after their role. If `system` later moves to its own nodes, they become `sys-1`, `sys-2` (13 VMs).
 
 ### Key rules
 
@@ -114,7 +119,7 @@ Total: **9 VMs**. VMs are named after their role. If `system` later moves to its
 
 **Workloads**
 
-- Restricted Pod Security Standards in all application namespaces.
+- Restricted Pod Security Standards in all application namespaces. `workspace` and `ci` enforce `baseline` with user namespaces instead (Amendment 2).
 - `automountServiceAccountToken: false` unless needed; RBAC namespaced and minimal, especially for DaemonSets, CI/CD and GitOps.
 - Default-deny NetworkPolicies; mesh mTLS with per-service authorization.
 - gVisor for pods that handle untrusted input.
@@ -170,11 +175,12 @@ If the cluster runs on k3s, these defaults must change:
 | Configuration drift | Everything in Git, admission policies, periodic kube-bench runs |
 | Floods or exploits on the mail and DNS ports, which skip the WAF | Connection and rate limits at Envoy, Stalwart's per-address limits and blocking (it sees the client's address through the PROXY protocol), the DNS server's response rate limiting, gVisor for Stalwart and the DNS server |
 | Gateway API's experimental `TCPRoute` and `UDPRoute` change or go away | Pin the Gateway API and Envoy Gateway versions; mail and DNS are a handful of routes to move |
+| Kernel escape from a workspace or a CI job (Amendment 2) | User namespaces, Pod Security `baseline`, nodes of their own that reach only the API and flannel, their pods kept off every node by the host firewall; gVisor later (#30) |
 
 ## Open questions
 
 - Does the SaaS have staff-only powers? If yes, implement the `staff` zone.
-- Where does CI/CD run? Preferred: hosted runners that push to Git, with the GitOps agent pulling. Self-hosted runners must run on ephemeral VMs outside `core`.
+- ~~Where does CI/CD run?~~ Settled in Amendment 2: in `core`, in a `ci` zone of its own, one throwaway pod per job.
 - Which gateway: Envoy Gateway or an Istio ingress gateway?
 - Kubernetes distribution: k3s, Talos or another distribution?
 - Mail's implicit-TLS ports (465, 993, 995): terminate TLS at Envoy, or pass it through so TLS ends at Stalwart on every mail port and no mail key sits on `ingress`?
@@ -183,7 +189,7 @@ If the cluster runs on k3s, these defaults must change:
 ## Revisit when
 
 - Anyone outside the platform team needs admin or internal access: split `access` from `mgmt` onto its own VM.
-- We run untrusted or customer-supplied code: add a `sandbox` cluster or ephemeral VMs.
+- Customers, not only staff, get workspaces or CI, or CI runs pull requests from strangers: add a `sandbox` cluster or ephemeral VMs. Staff's untrusted code already runs in the `workspace` and `ci` zones (Amendment 2).
 - Compliance scope (e.g. PCI) requires a hard segmentation boundary: move `ingress` to standalone VMs or a separate cluster, and consider a separate cluster for `data`.
 - Partners need more access than ordinary users: add a `partner-edge` zone.
 
@@ -232,6 +238,126 @@ from the ingress proxies, the same as HTTP today.
   `UDPRoute`, and have to install its CRDs ourselves.
 - DNS clients' addresses are not passed on to the DNS server (see Open
   questions).
+
+## Amendment 2: workspace and ci zones, CI in the cluster
+
+- **Date:** 2026-12-18
+- **Status:** Proposed
+
+### Context
+
+The decision above assumes nothing in `core` runs code we haven't
+reviewed, and leaves CI open (hosted runners, or self-hosted ones on
+ephemeral VMs outside `core`). Two things now do run such code:
+
+- **Workspaces** (`uz ws`): a dev container for each user on the cluster,
+  a root shell with sudo by design. Users install and run whatever they
+  like there.
+- **CI jobs**: Forgejo Actions for the repositories on our own forge, which
+  run whatever a push or a pull request brings.
+
+Before this amendment a workspace was a pod in the `workspace` namespace
+with nothing around it: a mounted service account token, no NetworkPolicy,
+and any node to run on, next to the product. Every node's host firewall
+took whatever a pod sent, so a pod reached its node's SSH, kubelet,
+node-exporter and NodePorts, and the API through the `kubernetes` Service.
+One hop from a workspace or a job to a node is the escalation this ADR is
+built against: a node holds the kubelet's credentials, the secrets of
+every pod on it and its cloud identity.
+
+### Decision
+
+**Two more zones in `core`, `workspace` and `ci`,** built like `ingress`,
+with the untrusted code on nodes of their own and kept off every node's own
+ports.
+
+*Nodes.* Each zone has its own node pool (`workspace-1`, `ci-1` to start).
+The nodes carry the protected label
+`node-restriction.kubernetes.io/zone=<zone>` and register with the taint
+`uzcode.ai/zone=<zone>:NoExecute`. One `ValidatingAdmissionPolicy` covers
+every zone: a pod may tolerate a zone's taint only in a namespace labelled
+`uzcode.ai/zone=<zone>`, and only by value, and no pod outside
+`kube-system` may tolerate every `NoExecute` taint. So workspaces and jobs
+never share a node with the product, the system pods or etcd, and nothing
+else lands on theirs.
+
+*Pods.* Workspace and job pods mount no service account token, run in a
+user namespace of their own (`hostUsers: false`), so root in them is an
+unprivileged uid on the node, and their namespaces enforce Pod Security
+`baseline`: no host namespaces, hostPath, hostPort or privileged mode.
+`baseline`, not `restricted`, because root and sudo inside are the point
+of a workspace and of most CI images. The user namespace is what stands in
+for `restricted` there.
+
+*Network.* A default-deny NetworkPolicy in each namespace, both ways.
+Nothing comes in over the pod network (a user reaches a workspace with
+`kubectl port-forward`, which goes through the API server). Going out:
+DNS to CoreDNS, the internet except every private range, the pod and
+Service ranges, the link-local range and every node's address, and the
+edge's public ports (80, 443, Forgejo SSH). So a workspace or a job reaches
+our forge, the console and the registry through the edge like anyone on
+the internet, and nothing of the cluster. They go out through their nodes'
+own addresses, not `egress`: they need the whole internet (packages, git),
+which an allowlist can't hold, and their traffic shouldn't come from the
+fixed addresses third parties allowlist for the product.
+
+*Host firewall.* NetworkPolicy doesn't reliably cover a pod talking to its
+own node, so every node's host firewall drops new connections from these
+zones' pod ranges to its own addresses (NodePorts included), and drops
+what they send on to another node or to the metadata address. The other
+nodes take `workspace` and `ci` nodes on the API (controllers) and
+flannel only, not on the kubelet or node-exporter.
+
+**CI runs in the cluster, in `ci`, one throwaway pod per job.** A
+controller in `ci-system`, on the `worker` nodes, asks Forgejo for waiting
+jobs, registers an ephemeral runner for each (Forgejo deletes it once its
+one job is done), and starts a pod in `ci` that runs exactly that job. It
+removes the pod and its runner token afterwards, and kills a pod that runs
+past its pool's timeout. Only the controller holds the Forgejo token, and
+its service account can only make and delete pods and secrets in `ci`.
+
+- A runner holds no kubeconfig. A job pushes to Git and publishes releases
+  on the forge; deploys stay `uz kube sync` from a mesh member, through
+  `bastion`.
+- A job gets no registry login. Short-lived per-repository push tokens
+  were weighed and dropped: only a few repositories run jobs, and their
+  owners can push already, so the scoping would mostly guard us against
+  ourselves. The real gap is that the registry is on the public edge; an
+  internal edge that takes it off the internet is the fix (#64). Image
+  builds in jobs come with it (#63).
+
+Why not the open question's preferences:
+
+- **Hosted runners** would need a token for our forge and our registry
+  held outside, and pay for minutes; the forge is ours, so its CI can be
+  too.
+- **Ephemeral VMs per job** give a harder boundary than a pod, but need a
+  cloud API token in the controller and a minute or more of boot per job,
+  and are a second way to run things beside Kubernetes. A pod per job on
+  nodes of their own, with the host firewall, user namespaces and no
+  token, keeps one toolset (driver 4) and no extra standing VMs beyond
+  one small node (driver 3).
+
+### Consequences
+
+- A workspace or a job that gets root in its container is an unprivileged
+  uid on its node, with no token, no host access, and no path to any
+  node's ports, the metadata address or another namespace.
+- What stands between them and the node is the kernel they share with it.
+  A kernel escape lands on a `workspace` or `ci` node, whose kubelet can
+  only read the pods there (the Node authorizer) and which reaches only the
+  API and flannel. That is the boundary until gVisor or a VM sandbox comes
+  (#30).
+- Two more nodes, two more namespaces and one more controller to keep.
+- The isolation is more settings that can drift (labels, taints, the
+  admission policy, two NetworkPolicies, the host firewall's pod ranges).
+  A probe proves it on every `uz kube sync -C`: from a pod in each zone,
+  every node's own ports, NodePorts, the metadata address and every
+  Service but DNS and the edge are closed, and the internet and the edge
+  are open; and no pod there has a token, host access, or no policy.
+- CI jobs can't build or push container images until #63 and #64.
+- Deploys from CI aren't possible by design: a job's push lands in Git,
+  and a person runs `uz kube sync`.
 
 ## In uzcode
 
@@ -293,6 +419,35 @@ What that sets up:
   `UZ_PODS_LOCAL` and `UZ_PODS_FORWARD` in the `mangle` table, ahead of
   kube-router's accepts). The Hetzner CSI node plugin runs on the host
   network, so it still asks the metadata service which server it is on.
+- Workspaces (`uz ws up`) get Amendment 2's pod: no service account
+  token, `hostUsers: false`, the namespace at Pod Security `baseline`,
+  and the NetworkPolicy `workspaces` (DNS, the internet, the edge's 80, 443
+  and Forgejo SSH port; nothing of the cluster). `uz ws up` and
+  `uz kube sync` write the policy from the nodes the cluster has at the
+  time, so a new node is kept out from the next run on.
+- CI on Forgejo Actions with `uz ci`:
+
+  ```sh
+  uz ci enable                  # the controller, the namespaces and policies
+  uz ci up uzcode               # a pool for the uzcode organization's jobs
+  uz ci up ci-test --scope uzcode/ci-test --label debian=debian:trixie --max 1
+  uz ci ls                      # the pools, and the jobs running now
+  uz ci logs 301 -f             # follow a job's runner
+  uz ci check                   # prove the jobs can't reach the nodes
+  ```
+
+  `uz ci enable` makes `ci` and `ci-system`, a Forgejo account `uz-ci`
+  whose token only the controller (`uz ci serve`, a Deployment on the
+  untainted workers) holds, and the jobs' NetworkPolicy `ci-jobs`, the
+  same as the workspaces'. Each job runs in a pod of its own on the `ci`
+  nodes, in the image its pool gives its `runs-on` label, with the runner
+  binary copied in first, so any image with a shell will do. A pool sets
+  its scope (an organization or a repository), labels, `--max` jobs at a
+  time, `--cpu`, `--memory` and `--timeout`. Pools live in the user config
+  (`~/.config/uzcode/kube/<context>/ci.yaml`) first: `uz ci apply` delivers
+  them, `uz ci save` takes in what the cluster has, `uz ci down` removes
+  one, `uz ci disable [--purge]` all of it. `uz kube sync` keeps `ci-jobs`
+  up to date with the nodes.
 - No node's NodePorts (30000-32767) take the internet. kube-proxy sends a
   NodePort on to a pod before the host firewall's `INPUT` chain sees it,
   so ServiceLB's `LoadBalancer` would otherwise answer on its NodePorts to
@@ -433,6 +588,8 @@ Not done by uzcode (yet), and left to the managed services or to you:
 - Rate and connection limits at Envoy for the mail and DNS ports, and the
   resolvers' addresses for PowerDNS (it sees the Envoys').
 - gVisor, Falco/Tetragon and the mesh.
+- Image builds and registry pushes from CI jobs (#63), and the internal
+  edge that takes the registry off the internet (#64).
 - Default-deny network policies for your own namespaces, and for `obs`.
 - The kubelet from the controllers (and the node obs scrapes from) only:
   today every node reaches every other node's 10250 and 9100 (#39).
