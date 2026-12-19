@@ -1586,7 +1586,8 @@ pub fn main(args: &[String]) -> ExitCode {
         println!("Enter sends, Esc stops the model, Ctrl-Q quits (the sessions go on on their");
         println!("remotes). With --drive (UZ_DRIVE, drive: true), the sessions it opens");
         println!("run as `uz --drive`: they suggest what's next and follow a milestone, and");
-        println!("--drive-repo host/owner/name names the forge repo for them.");
+        println!("--drive-repo (a forge, host/owner or host/owner/name) says where milestones");
+        println!("come from.");
         return ExitCode::SUCCESS;
     }
     let mut urls = Vec::new();

@@ -185,9 +185,10 @@ fn print_usage() {
     println!("`--subagent-model` (fast, balanced, strong, same or a model) and");
     println!("`--subagent-effort` pick theirs, and `uz --no-subagents` keeps it all on one.");
     println!("`uz --drive` turns it around: uz drives. It suggests what to do next, from");
-    println!("the open milestones of your Forgejo repo and what it learned about you, and");
+    println!("the open milestones on your Forgejo and what it learned about you, and");
     println!("follows the milestone you pick issue by issue, a fresh context for each;");
-    println!("`--drive-repo host/owner/name` names the repo, else the origin of where you are.");
+    println!("`--drive-repo` is where milestones come from: a forge (every repo you can see),");
+    println!("host/owner or host/owner/name; else the origin of the repo you are in.");
     println!("Every flag can also be set as UZ_<FLAG> (UZ_NO_SHELL=1) or under `uz:` in");
     println!("config.yaml (no_shell: true); the command line wins, then the environment.");
     println!("It searches the web with Parallel, else Exa (their keys under search: in");

@@ -22,8 +22,10 @@
 //!   is open, a review turn closes the milestone or adds what's missing.
 //!   Esc stops the loop.
 //!
-//! The forge repo is `--drive-repo` (`UZ_DRIVE_REPO`, `drive_repo:`), like
-//! `git.clusterlean.com/uzcode/uzcode`, else the `origin` of the repo uz
+//! Where milestones come from is `--drive-repo` (`UZ_DRIVE_REPO`,
+//! `drive_repo:`): a whole forge (`git.clusterlean.com`, every repo the
+//! token sees), an owner on it (`git.clusterlean.com/uzcode`) or one repo
+//! (`git.clusterlean.com/uzcode/uzcode`); else the `origin` of the repo uz
 //! starts in. The token is `UZ_DRIVE_TOKEN`, else forgejo-cli's (`fj`).
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -41,9 +43,13 @@ pub static DRIVE: AtomicBool = AtomicBool::new(false);
 /// A "what next" turn is running, so its questions and answers are kept.
 static SUGGESTING: AtomicBool = AtomicBool::new(false);
 
-/// The milestone `drive follow` picked, for the loop to start on once the
-/// turn is over.
-static WANT: Mutex<Option<String>> = Mutex::new(None);
+/// The milestone `drive follow` picked, its repo and number, for the loop
+/// to start on once the turn is over.
+static WANT: Mutex<Option<(String, u64)>> = Mutex::new(None);
+
+/// The repo of the milestone the loop follows, for the `drive` tool's
+/// actions that name no repo.
+static FOLLOWING: Mutex<Option<String>> = Mutex::new(None);
 
 /// How many issues in a row may leave the open count where it was before
 /// a triage turn.
@@ -72,6 +78,8 @@ pub(super) struct Step {
 
 /// What the loop knows about the milestone it follows.
 struct Follow {
+    /// `owner/name`.
+    repo: String,
     id: u64,
     title: String,
     goal: String,
@@ -122,6 +130,7 @@ impl Drive {
     pub(super) fn stopped(&mut self) {
         take_want();
         self.suggest = false;
+        set_following(None);
         if let Some(follow) = self.follow.take() {
             note(&format!("stopped following \"{}\"", follow.title));
         }
@@ -129,21 +138,23 @@ impl Drive {
 
     /// The line to send next, if uz has one; else the user's turn.
     pub(super) async fn next(&mut self) -> Option<Step> {
-        if let Some(want) = take_want()
-            && let Err(err) = self.begin(&want).await
+        if let Some((repo, id)) = take_want()
+            && let Err(err) = self.begin(&repo, id).await
         {
-            note(&format!("can't follow \"{want}\": {err:#}"));
+            note(&format!("can't follow milestone {id} of {repo}: {err:#}"));
         }
         if self.follow.is_some() {
             match self.follow_step().await {
                 Ok(Some(step)) => return Some(step),
                 Ok(None) => {
                     self.follow = None;
+                    set_following(None);
                     self.suggest = true;
                 }
                 Err(err) => {
                     note(&format!("{err:#}"));
                     self.follow = None;
+                    set_following(None);
                     return None;
                 }
             }
@@ -160,16 +171,15 @@ impl Drive {
         })
     }
 
-    async fn begin(&mut self, want: &str) -> Result<()> {
+    async fn begin(&mut self, repo: &str, id: u64) -> Result<()> {
         let forge = forge()?;
-        let milestone = forge.milestone(want).await?;
-        let id = milestone["id"]
-            .as_u64()
-            .context("a milestone without an id")?;
-        let open = forge.open_issues(id).await?.len();
+        let milestone = forge.get(&format!("/repos/{repo}/milestones/{id}")).await?;
+        let open = forge.open_issues(repo, id).await?.len();
         let title = milestone["title"].as_str().unwrap_or_default().to_string();
-        note(&format!("following \"{title}\", {open} open"));
+        note(&format!("following \"{title}\" of {repo}, {open} open"));
+        set_following(Some(repo.to_string()));
         self.follow = Some(Follow {
+            repo: repo.to_string(),
             id,
             title,
             goal: milestone["description"]
@@ -194,7 +204,7 @@ impl Drive {
             return Ok(None);
         };
         if let Last::Issue(n) = f.last {
-            let issue = forge.issue(n).await?;
+            let issue = forge.issue(&f.repo, n).await?;
             if issue["state"] == "closed" {
                 note(&format!("#{n} closed"));
             } else {
@@ -208,7 +218,7 @@ impl Drive {
                 }
             }
         }
-        let mut open = forge.open_issues(f.id).await?;
+        let mut open = forge.open_issues(&f.repo, f.id).await?;
         if matches!(f.last, Last::Issue(_)) {
             f.counts.push(open.len());
         }
@@ -217,7 +227,7 @@ impl Drive {
             f.last = Last::Other;
             note(&format!("\"{}\" isn't getting smaller; triage", f.title));
             return Ok(Some(Step {
-                line: triage_prompt(&forge.repo(), f),
+                line: triage_prompt(forge.host(), f),
                 fresh: true,
                 suggesting: false,
             }));
@@ -231,7 +241,7 @@ impl Drive {
             f.last = Last::Other;
             note(&format!("nothing open in \"{}\"; review", f.title));
             return Ok(Some(Step {
-                line: review_prompt(&forge.repo(), f),
+                line: review_prompt(forge.host(), f),
                 fresh: true,
                 suggesting: false,
             }));
@@ -243,7 +253,7 @@ impl Drive {
             if f.skipped.contains(&n) {
                 continue;
             }
-            if !forge.blocked(n).await {
+            if !forge.blocked(&f.repo, n).await {
                 pick = Some(issue.clone());
                 break;
             }
@@ -262,7 +272,7 @@ impl Drive {
             return Ok(None);
         };
         let n = issue["number"].as_u64().unwrap_or_default();
-        let comments = forge.comments(n).await.unwrap_or_default();
+        let comments = forge.comments(&f.repo, n).await.unwrap_or_default();
         f.last = Last::Issue(n);
         note(&format!(
             "#{n} {} ({} open in \"{}\")",
@@ -271,7 +281,7 @@ impl Drive {
             f.title
         ));
         Ok(Some(Step {
-            line: issue_prompt(&forge.repo(), f, &issue, &comments),
+            line: issue_prompt(forge.host(), f, &issue, &comments),
             fresh: true,
             suggesting: false,
         }))
@@ -285,8 +295,16 @@ fn stuck(counts: &[usize], triaged: usize) -> bool {
     n >= triaged + STUCK_AFTER && n > STUCK_AFTER && counts[n - 1] >= counts[n - 1 - STUCK_AFTER]
 }
 
-fn take_want() -> Option<String> {
+fn take_want() -> Option<(String, u64)> {
     WANT.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+fn set_following(repo: Option<String>) {
+    *FOLLOWING.lock().unwrap_or_else(|e| e.into_inner()) = repo;
+}
+
+fn following() -> Option<String> {
+    FOLLOWING.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// A "what next" turn is starting (true) or over.
@@ -364,20 +382,21 @@ fn cut(text: &str, max: usize) -> String {
 /// `close_milestone`.
 pub(super) async fn tool(args: &Value) -> Result<String> {
     let arg = |k: &str| args[k].as_str().unwrap_or_default().trim().to_string();
+    let repo = Some(arg("repo")).filter(|r| !r.is_empty());
     match arg("action").as_str() {
         "follow" => {
             let want = arg("milestone");
             if want.is_empty() {
                 bail!("follow needs a milestone");
             }
-            let milestone = forge()?.milestone(&want).await?;
+            let (repo, milestone) = forge()?.milestone(repo.as_deref(), &want).await?;
             let title = milestone["title"].as_str().unwrap_or_default().to_string();
-            keep(&format!("followed milestone \"{title}\""));
-            *WANT.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(milestone["id"].as_u64().unwrap_or_default().to_string());
+            keep(&format!("followed milestone \"{title}\" of {repo}"));
+            let id = milestone["id"].as_u64().unwrap_or_default();
+            *WANT.lock().unwrap_or_else(|e| e.into_inner()) = Some((repo.clone(), id));
             Ok(format!(
-                "uz follows \"{title}\" once this turn is over: it clears the context and \
-                 starts on its first open issue. End your turn now."
+                "uz follows \"{title}\" of {repo} once this turn is over: it clears the \
+                 context and starts on its first open issue. End your turn now."
             ))
         }
         "remember" => {
@@ -393,10 +412,14 @@ pub(super) async fn tool(args: &Value) -> Result<String> {
             if title.is_empty() {
                 bail!("new_milestone needs a title");
             }
-            let made = forge()?.new_milestone(&title, &arg("description")).await?;
-            note(&format!("new milestone \"{title}\""));
+            let forge = forge()?;
+            let repo = forge.repo_for(repo).await?;
+            let made = forge
+                .new_milestone(&repo, &title, &arg("description"))
+                .await?;
+            note(&format!("new milestone \"{title}\" in {repo}"));
             Ok(format!(
-                "milestone {} \"{title}\" made",
+                "milestone {} \"{title}\" made in {repo}",
                 made["id"].as_u64().unwrap_or_default()
             ))
         }
@@ -406,22 +429,24 @@ pub(super) async fn tool(args: &Value) -> Result<String> {
                 .or_else(|| arg("issue").trim_start_matches('#').parse().ok())
                 .context("move_issue needs an issue number")?;
             let forge = forge()?;
-            let milestone = forge.milestone(&arg("milestone")).await?;
+            let repo = forge.repo_for(repo).await?;
+            let (_, milestone) = forge.milestone(Some(&repo), &arg("milestone")).await?;
             let id = milestone["id"].as_u64().unwrap_or_default();
-            forge.move_issue(issue, id).await?;
+            forge.move_issue(&repo, issue, id).await?;
             Ok(format!(
-                "#{issue} moved to \"{}\"",
+                "{repo}#{issue} moved to \"{}\"",
                 milestone["title"].as_str().unwrap_or_default()
             ))
         }
         "close_milestone" => {
             let forge = forge()?;
-            let milestone = forge.milestone(&arg("milestone")).await?;
+            let repo = repo.or_else(following);
+            let (repo, milestone) = forge.milestone(repo.as_deref(), &arg("milestone")).await?;
             let id = milestone["id"].as_u64().unwrap_or_default();
-            forge.close_milestone(id).await?;
+            forge.close_milestone(&repo, id).await?;
             let title = milestone["title"].as_str().unwrap_or_default();
-            note(&format!("closed milestone \"{title}\""));
-            Ok(format!("\"{title}\" closed"))
+            note(&format!("closed milestone \"{title}\" of {repo}"));
+            Ok(format!("\"{title}\" of {repo} closed"))
         }
         other => Err(anyhow!(
             "there is no drive action '{other}'; one of follow, remember, new_milestone, \
@@ -436,20 +461,24 @@ pub(super) fn tool_spec() -> Value {
     json!({"type": "function", "function": {
         "name": "drive",
         "description": "uz drives this session (`uz --drive`): it suggests what to do next \
-                        and follows a milestone of the forge repo issue by issue, clearing \
-                        the context between issues. follow starts the loop on a milestone \
-                        once this turn is over (call it when the user picked one, then end \
-                        your turn). remember keeps a short note on what the user likes, \
-                        wants or turned down, for later suggestions. new_milestone makes a \
-                        milestone (title, description with its goal), for work the current \
-                        goal doesn't need; move_issue moves an issue to a milestone; \
-                        close_milestone closes one whose goal is met.",
+                        and follows a milestone of the forge issue by issue, clearing the \
+                        context between issues. Milestones live in repos (owner/name) on \
+                        the forge. follow starts the loop on a milestone once this turn is \
+                        over (call it when the user picked one, then end your turn). \
+                        remember keeps a short note on what the user likes, wants or turned \
+                        down, for later suggestions. new_milestone makes a milestone (title, \
+                        description with its goal), for work the current goal doesn't need; \
+                        move_issue moves an issue to a milestone of its repo; \
+                        close_milestone closes one whose goal is met. Without repo, they act \
+                        on the repo of the milestone being followed.",
         "parameters": {"type": "object", "properties": {
             "action": {
                 "type": "string",
                 "enum": ["follow", "remember", "new_milestone", "move_issue", "close_milestone"],
                 "description": "what to do",
             },
+            "repo": string("owner/name of the repo the milestone or issue is in; needed when \
+                            a title is in more than one repo, or nothing is followed"),
             "milestone": string("the milestone's title or number, for follow, move_issue \
                                  and close_milestone"),
             "note": string("for remember, what to keep, in one line"),
@@ -465,13 +494,13 @@ async fn suggest_prompt(first: bool) -> String {
     let milestones = match forge() {
         Ok(forge) => match forge.milestones().await {
             Ok(list) => format!(
-                "Open milestones in {}, the last updated first:\n{}",
-                forge.repo(),
+                "Open milestones on {}, the last updated first:\n{}",
+                forge.scope(),
                 milestone_lines(list)
             ),
-            Err(err) => format!("The milestones of {} can't be read: {err:#}", forge.repo()),
+            Err(err) => format!("The milestones on {} can't be read: {err:#}", forge.scope()),
         },
-        Err(err) => format!("There is no forge repo to read milestones from: {err:#}"),
+        Err(err) => format!("There is no forge to read milestones from: {err:#}"),
     };
     let known = match known() {
         k if k.is_empty() => "Nothing yet: this is the first time.".to_string(),
@@ -492,22 +521,22 @@ async fn suggest_prompt(first: bool) -> String {
          ask_user once: the options are your picks, the best first, each a short line with \
          why; the last option is \"not now\". When you can't tell what they want, ask one or \
          two short questions instead, to find out. When they pick a milestone, call drive \
-         with action follow and end your turn: uz takes it from there. When they give you a \
-         task instead, do it. When they say \"not now\", end the turn with a word, nothing \
-         more. When you learn something that will hold (what they care about, what they \
-         never want), call drive remember."
+         with action follow, its repo and the milestone, and end your turn: uz takes it from \
+         there. When they give you a task instead, do it. When they say \"not now\", end the \
+         turn with a word, nothing more. When you learn something that will hold (what they \
+         care about, what they never want), call drive remember."
     )
 }
 
-fn milestone_lines(mut list: Vec<Value>) -> String {
+fn milestone_lines(mut list: Vec<(String, Value)>) -> String {
     if list.is_empty() {
         return "(none)".into();
     }
-    list.sort_by(|a, b| b["updated_at"].as_str().cmp(&a["updated_at"].as_str()));
+    list.sort_by(|(_, a), (_, b)| b["updated_at"].as_str().cmp(&a["updated_at"].as_str()));
     list.iter()
-        .map(|m| {
+        .map(|(repo, m)| {
             format!(
-                "- \"{}\" (number {}): {} open, {} closed, updated {}. {}",
+                "- {repo}: \"{}\" (number {}): {} open, {} closed, updated {}. {}",
                 m["title"].as_str().unwrap_or_default(),
                 m["id"].as_u64().unwrap_or_default(),
                 m["open_issues"].as_u64().unwrap_or_default(),
@@ -528,22 +557,24 @@ fn milestone_lines(mut list: Vec<Value>) -> String {
 }
 
 /// What every turn on a milestone starts with.
-fn milestone_head(repo: &str, f: &Follow) -> String {
+fn milestone_head(host: &str, f: &Follow) -> String {
     let goal = match f.goal.trim() {
         "" => "(the milestone has no description; its title is the goal)".to_string(),
         goal => cut(goal, 4000),
     };
     format!(
-        "[uz --drive] You are following the milestone \"{}\" (number {}) of {repo}. Its goal:\n\n{goal}\n\n",
-        f.title, f.id
+        "[uz --drive] You are following the milestone \"{}\" (number {}) of {host}/{}. Its \
+         issues are in that repo (fj -H {host} ... -r {}). Its goal:\n\n{goal}\n\n",
+        f.title, f.id, f.repo, f.repo
     )
 }
 
-fn issue_prompt(repo: &str, f: &Follow, issue: &Value, comments: &[Value]) -> String {
+fn issue_prompt(host: &str, f: &Follow, issue: &Value, comments: &[Value]) -> String {
     let n = issue["number"].as_u64().unwrap_or_default();
-    let mut text = milestone_head(repo, f);
+    let mut text = milestone_head(host, f);
     text.push_str(&format!(
-        "Work on issue #{n}: {}\n\n{}\n",
+        "Work on issue {}#{n}: {}\n\n{}\n",
+        f.repo,
         issue["title"].as_str().unwrap_or_default(),
         cut(issue["body"].as_str().unwrap_or_default().trim(), 8000)
     ));
@@ -570,53 +601,59 @@ fn issue_prompt(repo: &str, f: &Follow, issue: &Value, comments: &[Value]) -> St
     }
     text.push_str(&format!(
         "\nFinish it the way a task ends here: build, commit, push, and close the issue \
-         (Fixes #{n}), or comment on it what's done and what's left. Open a new issue in this \
-         milestone only when its goal needs it, and say which part of the goal; work the \
-         goal doesn't need goes in a follow-up milestone (drive new_milestone, then fj issue \
-         create --milestone, or drive move_issue). Ask the user only for a decision. When \
-         this issue is done, end your turn: uz clears the context and picks the next one.\n"
+         (Fixes {}#{n} from another repo, Fixes #{n} from its own), or comment on it what's \
+         done and what's left. Open a new issue in this milestone only when its goal needs \
+         it, and say which part of the goal; work the goal doesn't need goes in a follow-up \
+         milestone (drive new_milestone, then fj issue create -r {} --milestone, or drive \
+         move_issue). Ask the user only for a decision. When this issue is done, end your \
+         turn: uz clears the context and picks the next one.\n",
+        f.repo, f.repo
     ));
     text
 }
 
-fn triage_prompt(repo: &str, f: &Follow) -> String {
+fn triage_prompt(host: &str, f: &Follow) -> String {
     let counts: Vec<String> = f.counts.iter().map(|c| c.to_string()).collect();
     format!(
         "{}The open count of this milestone hasn't gone down over the last {STUCK_AFTER} \
          issues ({}). Triage it, without working on any issue: list its open issues \
-         (fj issue search -m \"{}\"), merge the ones that overlap, close the ones the goal \
-         doesn't need, and move what can wait to a follow-up milestone (drive new_milestone, \
-         drive move_issue). Leave only what the goal needs, each small enough to close in one \
-         session. Then end your turn with what you changed, in a few lines.",
-        milestone_head(repo, f),
+         (fj -H {host} issue search -r {} -m \"{}\"), merge the ones that overlap, close the \
+         ones the goal doesn't need, and move what can wait to a follow-up milestone (drive \
+         new_milestone, drive move_issue). Leave only what the goal needs, each small enough \
+         to close in one session. Then end your turn with what you changed, in a few lines.",
+        milestone_head(host, f),
         counts.join(" → "),
+        f.repo,
         f.title
     )
 }
 
-fn review_prompt(repo: &str, f: &Follow) -> String {
+fn review_prompt(host: &str, f: &Follow) -> String {
     format!(
         "{}Nothing is open in this milestone now. Review it: check its goal against the code \
-         and the closed issues (fj issue search -s closed -m \"{}\"). If the goal is met, close \
-         the milestone with drive close_milestone. If it isn't, open only the issues still \
-         missing, in this milestone (fj issue create --milestone \"{}\"), each small enough \
-         to close in one session. Then end your turn.",
-        milestone_head(repo, f),
+         and the closed issues (fj -H {host} issue search -r {} -s closed -m \"{}\"). If the \
+         goal is met, close the milestone with drive close_milestone. If it isn't, open only \
+         the issues still missing, in this milestone (fj -H {host} issue create -r {} \
+         --milestone \"{}\"), each small enough to close in one session. Then end your turn.",
+        milestone_head(host, f),
+        f.repo,
         f.title,
+        f.repo,
         f.title
     )
 }
 
-/// A repo on a Forgejo, with a token for its API.
+/// A Forgejo, with a token for its API, and the part of it `--drive` reads:
+/// all of it, one owner's repos or one repo.
 struct Forge {
     /// `https://git.example.com`.
     base: String,
-    owner: String,
-    name: String,
+    owner: Option<String>,
+    name: Option<String>,
     token: String,
 }
 
-/// The forge repo `--drive` reads and changes, found once.
+/// The forge `--drive` reads and changes, found once.
 fn forge() -> Result<&'static Forge> {
     static FORGE: OnceLock<std::result::Result<Forge, String>> = OnceLock::new();
     FORGE
@@ -626,15 +663,16 @@ fn forge() -> Result<&'static Forge> {
 }
 
 fn find_forge() -> Result<Forge> {
-    let repo = match crate::flag::value(None, "--drive-repo") {
-        Some(repo) => repo,
+    let scope = match crate::flag::value(None, "--drive-repo") {
+        Some(scope) => scope,
         None => origin().context(
-            "no forge repo: set --drive-repo (UZ_DRIVE_REPO, drive_repo: under uz:), \
-             or start uz in a repo whose origin is on a Forgejo",
+            "nowhere to take milestones from: set --drive-repo (UZ_DRIVE_REPO, drive_repo: \
+             under uz:) to a forge, an owner on it or a repo, or start uz in a repo whose \
+             origin is on a Forgejo",
         )?,
     };
     let (base, owner, name) =
-        parse_repo(&repo).with_context(|| format!("'{repo}' is not a forge repo"))?;
+        parse_scope(&scope).with_context(|| format!("'{scope}' is not on a forge"))?;
     let host = base.split("://").nth(1).unwrap_or(&base).to_string();
     let token = match std::env::var("UZ_DRIVE_TOKEN") {
         Ok(token) if !token.trim().is_empty() => token,
@@ -672,47 +710,62 @@ fn fj_token(host: &str) -> Option<String> {
     keys["hosts"][host]["token"].as_str().map(String::from)
 }
 
-/// The base URL, owner and name of a repo given as `host/owner/name`, an
-/// https URL, `git@host:owner/name.git` or `ssh://git@host:port/owner/name`.
-fn parse_repo(repo: &str) -> Option<(String, String, String)> {
-    let repo = repo.trim().trim_end_matches('/');
-    let repo = repo.strip_suffix(".git").unwrap_or(repo);
-    let (scheme, rest) = if let Some(rest) = repo.strip_prefix("https://") {
+/// The base URL, and the owner and name when given, of a forge written as
+/// `host`, `host/owner` or `host/owner/name`, as an https URL, as
+/// `git@host:owner/name.git` or as `ssh://git@host:port/owner/name`.
+type Scope = (String, Option<String>, Option<String>);
+
+fn parse_scope(scope: &str) -> Option<Scope> {
+    let scope = scope.trim().trim_end_matches('/');
+    let scope = scope.strip_suffix(".git").unwrap_or(scope);
+    let (scheme, rest) = if let Some(rest) = scope.strip_prefix("https://") {
         ("https", rest.to_string())
-    } else if let Some(rest) = repo.strip_prefix("http://") {
+    } else if let Some(rest) = scope.strip_prefix("http://") {
         ("http", rest.to_string())
-    } else if let Some(rest) = repo.strip_prefix("ssh://") {
+    } else if let Some(rest) = scope.strip_prefix("ssh://") {
         let rest = rest.split_once('@').map_or(rest, |(_, r)| r);
-        let (host, path) = rest.split_once('/')?;
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
         let host = host.split(':').next()?;
         ("https", format!("{host}/{path}"))
-    } else if let Some((user_host, path)) = repo.split_once(':')
+    } else if let Some((user_host, path)) = scope.split_once(':')
         && !path.starts_with('/')
         && user_host.contains('@')
     {
         let host = user_host.split_once('@')?.1;
         ("https", format!("{host}/{path}"))
     } else {
-        ("https", repo.to_string())
+        ("https", scope.to_string())
     };
-    let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
-    if parts.len() < 3 {
+    let mut parts = rest.split('/').filter(|p| !p.is_empty());
+    let host = parts.next()?;
+    // A host has a dot or a port, or is localhost: `uzcode/uzcode` is not one.
+    if !(host.contains('.') || host.contains(':') || host == "localhost") {
         return None;
     }
-    let (owner, name) = (parts[parts.len() - 2], parts[parts.len() - 1]);
-    let host = parts[..parts.len() - 2].join("/");
-    Some((
-        format!("{scheme}://{host}"),
-        owner.to_string(),
-        name.to_string(),
-    ))
+    let owner = parts.next().map(String::from);
+    let name = parts.next().map(String::from);
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((format!("{scheme}://{host}"), owner, name))
 }
 
 impl Forge {
-    /// `host/owner/name`.
-    fn repo(&self) -> String {
-        let host = self.base.split("://").nth(1).unwrap_or(&self.base);
-        format!("{host}/{}/{}", self.owner, self.name)
+    fn host(&self) -> &str {
+        self.base.split("://").nth(1).unwrap_or(&self.base)
+    }
+
+    /// What it reads: `host`, `host/owner` or `host/owner/name`.
+    fn scope(&self) -> String {
+        [
+            Some(self.host()),
+            self.owner.as_deref(),
+            self.name.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("/")
     }
 
     async fn call(
@@ -721,10 +774,7 @@ impl Forge {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value> {
-        let url = format!(
-            "{}/api/v1/repos/{}/{}{path}",
-            self.base, self.owner, self.name
-        );
+        let url = format!("{}/api/v1{path}", self.base);
         let what = format!("{method} {path}");
         let mut req = super::client()
             .request(method, url)
@@ -757,75 +807,175 @@ impl Forge {
         }
     }
 
-    async fn milestones(&self) -> Result<Vec<Value>> {
-        self.list("/milestones?state=open&limit=50").await
+    /// The repos it reads, `owner/name`: the one, or every one the token
+    /// sees (of the owner, if one is given) that has issues and isn't archived.
+    async fn repos(&self) -> Result<Vec<String>> {
+        if let (Some(owner), Some(name)) = (&self.owner, &self.name) {
+            return Ok(vec![format!("{owner}/{name}")]);
+        }
+        let mut repos = Vec::new();
+        for page in 1..=20 {
+            let found = self
+                .get(&format!("/repos/search?limit=50&page={page}"))
+                .await?;
+            let list = found["data"].as_array().cloned().unwrap_or_default();
+            for r in &list {
+                let owner = r["owner"]["login"].as_str().unwrap_or_default();
+                if r["archived"] == true
+                    || r["has_issues"] == false
+                    || self
+                        .owner
+                        .as_deref()
+                        .is_some_and(|o| !o.eq_ignore_ascii_case(owner))
+                {
+                    continue;
+                }
+                if let Some(full) = r["full_name"].as_str() {
+                    repos.push(full.to_string());
+                }
+            }
+            if list.len() < 50 {
+                break;
+            }
+        }
+        Ok(repos)
+    }
+
+    /// The repo an action names, else the one followed, else the only one.
+    async fn repo_for(&self, repo: Option<String>) -> Result<String> {
+        if let Some(repo) = repo.or_else(following) {
+            return Ok(repo);
+        }
+        match self.repos().await?.as_slice() {
+            [one] => Ok(one.clone()),
+            _ => bail!("which repo? give repo (owner/name)"),
+        }
+    }
+
+    /// The milestones of every repo it reads, with their repo; `state` is
+    /// open or all. A repo whose milestones can't be read is left out.
+    async fn milestones_in(&self, state: &str) -> Result<Vec<(String, Value)>> {
+        let repos = self.repos().await?;
+        let lists = futures_util::future::join_all(repos.iter().map(|repo| async move {
+            self.list(&format!("/repos/{repo}/milestones?state={state}&limit=50"))
+                .await
+        }))
+        .await;
+        Ok(repos
+            .into_iter()
+            .zip(lists)
+            .flat_map(|(repo, list)| {
+                list.unwrap_or_default()
+                    .into_iter()
+                    .map(move |m| (repo.clone(), m))
+            })
+            .collect())
+    }
+
+    async fn milestones(&self) -> Result<Vec<(String, Value)>> {
+        self.milestones_in("open").await
     }
 
     /// The milestone with this number, or this title (any case), or the one
-    /// title that holds it.
-    async fn milestone(&self, key: &str) -> Result<Value> {
+    /// title that holds it; in `repo` if given, else in any repo it reads.
+    async fn milestone(&self, repo: Option<&str>, key: &str) -> Result<(String, Value)> {
         let key = key.trim().trim_start_matches('#');
         if key.is_empty() {
             bail!("which milestone?");
         }
-        if let Ok(id) = key.parse::<u64>() {
-            return self.get(&format!("/milestones/{id}")).await;
+        if let (Some(repo), Ok(id)) = (repo, key.parse::<u64>()) {
+            let m = self.get(&format!("/repos/{repo}/milestones/{id}")).await?;
+            return Ok((repo.to_string(), m));
         }
-        let all = self.list("/milestones?state=all&limit=50").await?;
+        let all: Vec<(String, Value)> = match repo {
+            Some(repo) => self
+                .list(&format!("/repos/{repo}/milestones?state=all&limit=50"))
+                .await?
+                .into_iter()
+                .map(|m| (repo.to_string(), m))
+                .collect(),
+            None => self.milestones_in("all").await?,
+        };
         let title = |m: &Value| m["title"].as_str().unwrap_or_default().to_lowercase();
         let key = key.to_lowercase();
-        if let Some(m) = all.iter().find(|m| title(m) == key) {
-            return Ok(m.clone());
-        }
-        let near: Vec<&Value> = all.iter().filter(|m| title(m).contains(&key)).collect();
-        match near.as_slice() {
+        let id = key.parse::<u64>().ok();
+        let pick = |found: Vec<&(String, Value)>, what: &str| match found.as_slice() {
             [one] => Ok((*one).clone()),
-            [] => bail!("no milestone '{key}' in {}", self.repo()),
-            _ => bail!("more than one milestone holds '{key}'; give its number"),
+            [] => Err(None),
+            _ => Err(Some(anyhow!(
+                "more than one milestone {what} '{key}': give its repo, or its number"
+            ))),
+        };
+        let exact: Vec<_> = all
+            .iter()
+            .filter(|(_, m)| id.is_some_and(|id| m["id"] == id) || title(m) == key)
+            .collect();
+        match pick(exact, "is") {
+            Ok(m) => return Ok(m),
+            Err(Some(err)) => return Err(err),
+            Err(None) => {}
+        }
+        let near: Vec<_> = all
+            .iter()
+            .filter(|(_, m)| title(m).contains(&key))
+            .collect();
+        match pick(near, "holds") {
+            Ok(m) => Ok(m),
+            Err(Some(err)) => Err(err),
+            Err(None) => bail!("no milestone '{key}' on {}", self.scope()),
         }
     }
 
-    async fn open_issues(&self, milestone: u64) -> Result<Vec<Value>> {
+    async fn open_issues(&self, repo: &str, milestone: u64) -> Result<Vec<Value>> {
         self.list(&format!(
-            "/issues?state=open&type=issues&milestones={milestone}&limit=50"
+            "/repos/{repo}/issues?state=open&type=issues&milestones={milestone}&limit=50"
         ))
         .await
     }
 
-    async fn issue(&self, n: u64) -> Result<Value> {
-        self.get(&format!("/issues/{n}")).await
+    async fn issue(&self, repo: &str, n: u64) -> Result<Value> {
+        self.get(&format!("/repos/{repo}/issues/{n}")).await
     }
 
-    async fn comments(&self, n: u64) -> Result<Vec<Value>> {
-        self.list(&format!("/issues/{n}/comments")).await
+    async fn comments(&self, repo: &str, n: u64) -> Result<Vec<Value>> {
+        self.list(&format!("/repos/{repo}/issues/{n}/comments"))
+            .await
     }
 
     /// Whether an open issue blocks issue `n`; not when that can't be told.
-    async fn blocked(&self, n: u64) -> bool {
-        self.list(&format!("/issues/{n}/dependencies"))
+    async fn blocked(&self, repo: &str, n: u64) -> bool {
+        self.list(&format!("/repos/{repo}/issues/{n}/dependencies"))
             .await
             .map(|deps| deps.iter().any(|d| d["state"] == "open"))
             .unwrap_or(false)
     }
 
-    async fn new_milestone(&self, title: &str, description: &str) -> Result<Value> {
+    async fn new_milestone(&self, repo: &str, title: &str, description: &str) -> Result<Value> {
         let body = json!({"title": title, "description": description});
-        self.call(reqwest::Method::POST, "/milestones", Some(body))
-            .await
+        self.call(
+            reqwest::Method::POST,
+            &format!("/repos/{repo}/milestones"),
+            Some(body),
+        )
+        .await
     }
 
-    async fn move_issue(&self, n: u64, milestone: u64) -> Result<()> {
+    async fn move_issue(&self, repo: &str, n: u64, milestone: u64) -> Result<()> {
         let body = json!({"milestone": milestone});
-        self.call(reqwest::Method::PATCH, &format!("/issues/{n}"), Some(body))
-            .await
-            .map(drop)
+        self.call(
+            reqwest::Method::PATCH,
+            &format!("/repos/{repo}/issues/{n}"),
+            Some(body),
+        )
+        .await
+        .map(drop)
     }
 
-    async fn close_milestone(&self, id: u64) -> Result<()> {
+    async fn close_milestone(&self, repo: &str, id: u64) -> Result<()> {
         let body = json!({"state": "closed"});
         self.call(
             reqwest::Method::PATCH,
-            &format!("/milestones/{id}"),
+            &format!("/repos/{repo}/milestones/{id}"),
             Some(body),
         )
         .await
@@ -837,30 +987,39 @@ impl Forge {
 mod tests {
     use super::*;
 
-    fn parsed(repo: &str) -> Option<(String, String, String)> {
-        parse_repo(repo)
-    }
-
-    fn triple(base: &str, owner: &str, name: &str) -> Option<(String, String, String)> {
-        Some((base.into(), owner.into(), name.into()))
+    fn scope(base: &str, owner: Option<&str>, name: Option<&str>) -> Option<Scope> {
+        Some((base.into(), owner.map(String::from), name.map(String::from)))
     }
 
     #[test]
-    fn reads_every_way_a_repo_is_written() {
-        let want = triple("https://git.example.com", "uzcode", "uzcode");
-        assert_eq!(parsed("git.example.com/uzcode/uzcode"), want);
-        assert_eq!(parsed("https://git.example.com/uzcode/uzcode.git"), want);
-        assert_eq!(parsed("https://git.example.com/uzcode/uzcode/"), want);
-        assert_eq!(parsed("git@git.example.com:uzcode/uzcode.git"), want);
+    fn reads_every_way_a_forge_or_repo_is_written() {
+        let repo = scope("https://git.example.com", Some("uzcode"), Some("uzcode"));
+        assert_eq!(parse_scope("git.example.com/uzcode/uzcode"), repo);
         assert_eq!(
-            parsed("ssh://git@git.example.com:2222/uzcode/uzcode.git"),
-            want
+            parse_scope("https://git.example.com/uzcode/uzcode.git"),
+            repo
+        );
+        assert_eq!(parse_scope("https://git.example.com/uzcode/uzcode/"), repo);
+        assert_eq!(parse_scope("git@git.example.com:uzcode/uzcode.git"), repo);
+        assert_eq!(
+            parse_scope("ssh://git@git.example.com:2222/uzcode/uzcode.git"),
+            repo
         );
         assert_eq!(
-            parsed("http://localhost:3000/a/b"),
-            triple("http://localhost:3000", "a", "b")
+            parse_scope("http://localhost:3000/a/b"),
+            scope("http://localhost:3000", Some("a"), Some("b"))
         );
-        assert_eq!(parsed("uzcode/uzcode"), None);
+        // The whole forge, and one owner's repos on it.
+        assert_eq!(
+            parse_scope("git.example.com"),
+            scope("https://git.example.com", None, None)
+        );
+        assert_eq!(
+            parse_scope("https://git.example.com/rasanak"),
+            scope("https://git.example.com", Some("rasanak"), None)
+        );
+        assert_eq!(parse_scope("uzcode/uzcode"), None);
+        assert_eq!(parse_scope("git.example.com/a/b/c"), None);
     }
 
     #[test]
@@ -876,23 +1035,29 @@ mod tests {
         assert!(stuck(&[5, 6, 7, 8, 8, 8, 8], 4));
     }
 
-    /// Against a real forge: `UZ_DRIVE_REPO=host/owner/name cargo test --lib
+    /// Against a real forge: `UZ_DRIVE_REPO=git.example.com cargo test --lib
     /// drive::tests::live -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore]
     async fn live_reads_the_milestones_and_their_issues() {
         let forge = forge().expect("a forge");
+        let repos = forge.repos().await.expect("repos");
+        println!("repos: {}", repos.join(" "));
         let list = forge.milestones().await.expect("milestones");
-        assert!(!list.is_empty(), "no open milestones in {}", forge.repo());
-        let id = list[0]["id"].as_u64().unwrap();
-        let by_number = forge.milestone(&id.to_string()).await.expect("by number");
-        let title = by_number["title"].as_str().unwrap().to_string();
-        let by_title = forge
-            .milestone(&title.to_uppercase())
+        assert!(!list.is_empty(), "no open milestones on {}", forge.scope());
+        let (repo, first) = &list[0];
+        let id = first["id"].as_u64().unwrap();
+        let (_, by_number) = forge
+            .milestone(Some(repo), &id.to_string())
             .await
-            .expect("by title");
-        assert_eq!(by_title["id"], id);
-        let open = forge.open_issues(id).await.expect("issues");
+            .expect("by number");
+        let title = by_number["title"].as_str().unwrap().to_string();
+        let (found_in, by_title) = forge
+            .milestone(None, &title.to_uppercase())
+            .await
+            .expect("by title, in any repo");
+        assert_eq!((&found_in, &by_title["id"]), (repo, &json!(id)));
+        let open = forge.open_issues(repo, id).await.expect("issues");
         for issue in &open {
             assert_eq!(
                 issue["milestone"]["id"], id,
@@ -900,8 +1065,8 @@ mod tests {
             );
         }
         if let Some(n) = open.first().and_then(|i| i["number"].as_u64()) {
-            forge.blocked(n).await;
-            forge.comments(n).await.expect("comments");
+            forge.blocked(repo, n).await;
+            forge.comments(repo, n).await.expect("comments");
         }
         let prompt = suggest_prompt(true).await;
         assert!(prompt.contains(&title), "{prompt}");
