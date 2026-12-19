@@ -46,7 +46,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_rustls::client::TlsStream;
 use unicode_width::UnicodeWidthChar;
 
-const USAGE: &str = "usage: uz --tui [URL]";
+const USAGE: &str = "usage: uz --tui [--drive [--drive-repo REPO]] [URL]";
 const SIDEBAR: u16 = 28;
 const SPINNER: [char; 8] = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
 
@@ -651,6 +651,8 @@ struct App {
     /// to tell which one a click is on.
     sidebar: Rect,
     sidebar_offset: usize,
+    /// The sessions it opens run as `uz --drive`.
+    drive: Drive,
 }
 
 impl App {
@@ -831,6 +833,12 @@ impl App {
         };
         let tag = super::random_token(9).unwrap_or_default();
         msg["tag"] = json!(tag);
+        if self.drive.on {
+            msg["drive"] = json!(true);
+            if let Some(repo) = &self.drive.repo {
+                msg["drive_repo"] = json!(repo);
+            }
+        }
         let _ = tx.send(msg);
         self.pending = Some(tag);
         self.last_remote = Some(r);
@@ -1239,9 +1247,7 @@ impl App {
         if !self.tabs.is_empty() {
             state.select(Some(self.current));
         }
-        let block = Block::default()
-            .borders(Borders::RIGHT)
-            .border_style(dim);
+        let block = Block::default().borders(Borders::RIGHT).border_style(dim);
         self.sidebar = block.inner(area);
         let list = List::new(items)
             .block(block)
@@ -1578,20 +1584,38 @@ pub fn main(args: &[String]) -> ExitCode {
         println!("Ctrl-T opens one where you are (Ctrl-N on another remote), Ctrl-D closes it,");
         println!("Ctrl-Shift-T opens the one closed last again and Ctrl-Tab goes through them.");
         println!("Enter sends, Esc stops the model, Ctrl-Q quits (the sessions go on on their");
-        println!("remotes).");
+        println!("remotes). With --drive (UZ_DRIVE, drive: true), the sessions it opens");
+        println!("run as `uz --drive`: they suggest what's next and follow a milestone, and");
+        println!("--drive-repo host/owner/name names the forge repo for them.");
         return ExitCode::SUCCESS;
     }
-    let urls: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
-    if let Some(other) = args.iter().find(|a| a.starts_with('-') && *a != "--tui") {
-        eprintln!("uz --tui: unknown argument '{other}'\n{USAGE}");
-        return ExitCode::from(2);
+    let mut urls = Vec::new();
+    let mut drive_repo = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--tui" | "--drive" => {}
+            "--drive-repo" => drive_repo = rest.next().cloned(),
+            a if a.starts_with("--drive-repo=") => {
+                drive_repo = Some(a["--drive-repo=".len()..].to_string())
+            }
+            a if !a.starts_with('-') => urls.push(a),
+            other => {
+                eprintln!("uz --tui: unknown argument '{other}'\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
     }
+    let drive = Drive {
+        on: crate::flag::on(args, "--drive"),
+        repo: crate::flag::value(drive_repo, "--drive-repo"),
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .expect("tokio runtime");
-    match runtime.block_on(run(urls.first().map(|u| u.as_str()))) {
+    match runtime.block_on(run(urls.first().copied(), drive)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("uz --tui: {err:#}");
@@ -1600,7 +1624,14 @@ pub fn main(args: &[String]) -> ExitCode {
     }
 }
 
-async fn run(url: Option<&str>) -> Result<()> {
+/// `--drive` for the sessions this TUI opens, and its forge repo.
+#[derive(Default)]
+struct Drive {
+    on: bool,
+    repo: Option<String>,
+}
+
+async fn run(url: Option<&str>, drive: Drive) -> Result<()> {
     let identity = Arc::new(identity()?);
     let mut cfgs = read_remotes();
     let mut open_on_hello = None;
@@ -1647,6 +1678,7 @@ async fn run(url: Option<&str>) -> Result<()> {
         ui,
         sidebar: Rect::default(),
         sidebar_offset: 0,
+        drive,
     };
     for r in 0..app.remotes.len() {
         app.connect(r);

@@ -122,6 +122,12 @@ struct Hub {
     flags: Vec<String>,
 }
 
+/// What an `open` asks of `--drive`: on, and the forge repo.
+struct Drive<'a> {
+    on: bool,
+    repo: Option<&'a str>,
+}
+
 impl Hub {
     /// Sends `msg` to every TUI; with the sessions locked, so a TUI's
     /// `hello` and what it gets after line up.
@@ -299,6 +305,7 @@ impl Hub {
         dir: Option<&str>,
         checkout: Option<&str>,
         tag: &Value,
+        drive: Drive<'_>,
     ) -> Result<u64> {
         let checkout = checkout.filter(|c| !c.is_empty());
         if let Some(file) = checkout
@@ -317,8 +324,15 @@ impl Hub {
         let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
         let (out_r, out_w) = std::io::pipe()?;
         let mut command = tokio::process::Command::new(&self.exe);
+        command.args(&self.flags);
+        // A TUI with `--drive` asks for it, on top of the remote's flags.
+        if drive.on && !self.flags.iter().any(|f| f == "--drive") {
+            command.arg("--drive");
+        }
+        if let Some(repo) = drive.repo.filter(|r| !r.is_empty()) {
+            command.env("UZ_DRIVE_REPO", repo);
+        }
         command
-            .args(&self.flags)
             .current_dir(&dir)
             .env(crate::chat::headless::FD_VAR, "3")
             .env_remove("UZ_REMOTE")
@@ -716,7 +730,11 @@ async fn connection(
         match msg["op"].as_str() {
             Some("open") => {
                 let checkout = msg["checkout"].as_str();
-                if let Err(err) = hub.open(msg["dir"].as_str(), checkout, &msg["tag"]) {
+                let drive = Drive {
+                    on: msg["drive"].as_bool().unwrap_or(false),
+                    repo: msg["drive_repo"].as_str(),
+                };
+                if let Err(err) = hub.open(msg["dir"].as_str(), checkout, &msg["tag"], drive) {
                     let _ = own_tx.send(json!({"ev": "error", "message": format!("{err:#}")}));
                 } else if checkout.is_some() {
                     eprintln!("· {name} reopened a session");
