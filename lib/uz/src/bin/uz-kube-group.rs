@@ -148,6 +148,8 @@ fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<()> {
+    // The providers' and the releases' APIs go over rustls.
+    let _ = rustls_graviola::default_provider().install_default();
     let context = cli.context.map_or_else(current_context, Ok)?;
     match cli.command.unwrap_or(Command::Ls) {
         Command::Ls => ls(&context).await,
@@ -593,10 +595,19 @@ async fn remove(context: &str, name: &str, drain: bool) -> Result<()> {
             .await
             .map_err(|e| anyhow::anyhow!("listing {p}'s servers: {e}"))?;
         if let Some(server) = servers.iter().find(|s| s.name == name) {
-            provider
-                .delete_server(&credentials, &server.id)
-                .await
-                .map_err(|e| anyhow::anyhow!("deleting {name} at {p}: {e}"))?;
+            // UpCloud deletes a server only once it's stopped: it asks for
+            // the stop and says so (409); the delete is tried again.
+            let mut tries = 0;
+            loop {
+                match provider.delete_server(&credentials, &server.id).await {
+                    Ok(()) => break,
+                    Err(cloud::ProviderError::Api { status: 409, .. }) if tries < 60 => {
+                        tries += 1;
+                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    }
+                    Err(e) => bail!("deleting {name} at {p}: {e}"),
+                }
+            }
             println!("{name}: server deleted at {p}");
             return Ok(());
         }
