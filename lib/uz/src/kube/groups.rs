@@ -1,0 +1,950 @@
+// License-Identifier: HGL
+// Copyright (C) The uzcode Authors (see AUTHORS)
+
+//! Node groups (ADR-0002, #90): every node of a cluster is in a group, and a
+//! group keeps itself at its size.
+//!
+//! The groups live in the user config first,
+//! `~/.config/uzcode/kube/<context>/groups.yaml`. `uz kube group apply`
+//! checks them and delivers them to the [`CONFIG`] ConfigMap in
+//! [`NAMESPACE`], where the autoscaler reads them, with the providers'
+//! credentials in the [`TOKENS`] Secret; `uz kube group save` takes back
+//! what the cluster has. A group's nodes carry [`GROUP_LABEL`] and
+//! [`TEMPLATE_LABEL`], so `uz kube group` tells which are up to date.
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// Where the autoscaler runs, with the groups and the providers' tokens.
+pub const NAMESPACE: &str = "uz-autoscaler";
+/// The ConfigMap in [`NAMESPACE`] with the groups, key [`CONFIG_KEY`].
+pub const CONFIG: &str = "node-groups";
+pub const CONFIG_KEY: &str = "groups.json";
+/// The Secret in [`NAMESPACE`] with each provider's credentials, as JSON
+/// under the provider's name (`hetzner`, `upcloud`).
+pub const TOKENS: &str = "provider-tokens";
+/// What every object `uz kube group` makes carries.
+pub const MANAGED_BY: &str = "app.kubernetes.io/managed-by";
+pub const MANAGER: &str = "uz-kube-group";
+
+/// The group a node is in.
+pub const GROUP_LABEL: &str = "uzcode.ai/group";
+/// The hash of the group's template the node was made from.
+pub const TEMPLATE_LABEL: &str = "uzcode.ai/template";
+/// The provider a node runs on.
+pub const PROVIDER_LABEL: &str = "uzcode.ai/provider";
+/// The provider location a node runs in (`fsn1`, `de-fra1`).
+pub const REGION_LABEL: &str = "topology.kubernetes.io/region";
+
+pub const DEFAULT_IMAGE: &str = "debian-13";
+pub const DEFAULT_IDLE: &str = "30m";
+pub const DEFAULT_MAX_AGE: &str = "30d";
+/// How long a controller may be NotReady before it's replaced.
+pub const CONTROLLER_DEAD_AFTER: &str = "10m";
+/// How long any other node may be NotReady before it's replaced.
+pub const DEAD_AFTER: &str = "5m";
+
+/// What a group's nodes are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Controller,
+    Worker,
+    Ingress,
+    Bastion,
+}
+
+impl Role {
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Controller => "controller",
+            Role::Worker => "worker",
+            Role::Ingress => "ingress",
+            Role::Bastion => "bastion",
+        }
+    }
+}
+
+/// What a Floating IP is advertised for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Purpose {
+    /// The edge: web A records, MX, NS and glue (#100).
+    Ingress,
+    /// Your machines' WireGuard peers and allow-lists (#100, #111).
+    Bastion,
+    /// The Kubernetes API in kubeconfigs (#112).
+    Api,
+    /// The address chosen traffic leaves from (#113).
+    Egress,
+}
+
+impl Purpose {
+    pub fn name(self) -> &'static str {
+        match self {
+            Purpose::Ingress => "ingress",
+            Purpose::Bastion => "bastion",
+            Purpose::Api => "api",
+            Purpose::Egress => "egress",
+        }
+    }
+}
+
+/// One provider a group's nodes may come from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Offer {
+    /// `hetzner` or `upcloud`.
+    pub name: String,
+    /// The provider's server type: `cx23`, `2xCPU-4GB`.
+    pub server_type: String,
+    /// The provider's own locations, to spread across: `fsn1`, `de-fra1`.
+    pub locations: Vec<String>,
+}
+
+/// An address advertised outside the cluster, held by one of the group's
+/// nodes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloatingIp {
+    pub ip: String,
+    #[serde(rename = "for")]
+    pub purpose: Purpose,
+    pub provider: String,
+    /// Its home location; it can go anywhere in that location's network
+    /// zone (Hetzner) or zone (UpCloud).
+    pub location: String,
+}
+
+/// A group: what its nodes are, where they come from and how many.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    pub role: Role,
+    /// ADR-0001's zone (`worker`, `ci`, `workspace`, `ingress`); none for
+    /// controllers and the bastion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    /// In order of preference.
+    pub providers: Vec<Offer>,
+    #[serde(default = "default_image")]
+    pub image: String,
+    /// A fixed size, or `min` and `max` for a group that follows the load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+    /// How long a node stays idle before it goes (`min`/`max` groups).
+    #[serde(default = "default_idle")]
+    pub idle: String,
+    /// How long a node may be NotReady before it's replaced [default: 10m
+    /// for controllers, 5m for the rest].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dead_after: Option<String>,
+    /// Nodes older than this are rotated.
+    #[serde(default = "default_max_age")]
+    pub max_age: String,
+    /// When single-pod workloads may be moved on purpose, e.g. 02:00-05:00
+    /// (UTC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotate_window: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub floating_ips: Vec<FloatingIp>,
+    /// Controllers: who may reach the API besides the nodes and the
+    /// bastion (#60), as for `uz kube lock --from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_from: Option<Vec<String>>,
+}
+
+fn default_image() -> String {
+    DEFAULT_IMAGE.into()
+}
+
+fn default_idle() -> String {
+    DEFAULT_IDLE.into()
+}
+
+fn default_max_age() -> String {
+    DEFAULT_MAX_AGE.into()
+}
+
+impl Group {
+    /// How long a node of this group may be NotReady.
+    pub fn dead_after(&self) -> &str {
+        match (&self.dead_after, self.role) {
+            (Some(d), _) => d,
+            (None, Role::Controller) => CONTROLLER_DEAD_AFTER,
+            (None, _) => DEAD_AFTER,
+        }
+    }
+
+    /// Every `(provider, location)` the group may put a node in.
+    pub fn places(&self) -> BTreeSet<(String, String)> {
+        self.providers
+            .iter()
+            .flat_map(|o| o.locations.iter().map(|l| (o.name.clone(), l.clone())))
+            .collect()
+    }
+
+    /// The fewest nodes the group has: its size, or `min`.
+    pub fn floor(&self) -> u32 {
+        self.size.or(self.min).unwrap_or_default()
+    }
+
+    /// `3`, or `1-4` for a group that follows the load.
+    pub fn size_text(&self) -> String {
+        match (self.size, self.min, self.max) {
+            (Some(size), _, _) => size.to_string(),
+            (None, Some(min), Some(max)) => format!("{min}-{max}"),
+            _ => "?".into(),
+        }
+    }
+
+    /// A short hash of what a node is made from: the image and each
+    /// provider's server type and locations. A node whose
+    /// [`TEMPLATE_LABEL`] differs is out of date (#102).
+    pub fn template(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let template = json!({
+            "image": self.image,
+            "providers": self.providers,
+        });
+        Sha256::digest(template.to_string().as_bytes())
+            .iter()
+            .take(5)
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+}
+
+/// The groups by name.
+pub type Groups = BTreeMap<String, Group>;
+
+/// `30s`, `10m`, `2h`, `30d` or plain seconds, as seconds.
+pub fn parse_duration(text: &str) -> Result<u64> {
+    let text = text.trim();
+    let (digits, unit) = text.split_at(
+        text.find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len()),
+    );
+    let n: u64 = digits
+        .parse()
+        .with_context(|| format!("{text:?} is not a duration like 10m, 2h or 30d"))?;
+    let scale = match unit {
+        "" | "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86400,
+        _ => bail!("{text:?} is not a duration like 10m, 2h or 30d"),
+    };
+    Ok(n * scale)
+}
+
+/// `HH:MM-HH:MM`.
+fn check_window(text: &str) -> Result<()> {
+    let time = |t: &str| -> Option<()> {
+        let (h, m) = t.trim().split_once(':')?;
+        (h.len() == 2 && m.len() == 2 && h.parse::<u8>().ok()? < 24 && m.parse::<u8>().ok()? < 60)
+            .then_some(())
+    };
+    text.split_once('-')
+        .and_then(|(from, to)| time(from).and(time(to)))
+        .with_context(|| {
+            format!("rotate_window {text:?}: want HH:MM-HH:MM (UTC), e.g. 02:00-05:00")
+        })
+}
+
+/// A group name has to fit in a server and Node name with a suffix.
+pub fn check_name(name: &str) -> Result<()> {
+    let ok = !name.is_empty()
+        && name.len() <= 30
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-');
+    if !ok {
+        bail!("'{name}' can't be a group name: use up to 30 lowercase letters, digits and dashes");
+    }
+    Ok(())
+}
+
+fn provider(name: &str) -> Result<cloud::Provider> {
+    cloud::Provider::parse(name).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// Whether one group makes sense on its own.
+pub fn check_group(name: &str, group: &Group) -> Result<()> {
+    check_name(name)?;
+    let fail = |what: String| -> Result<()> { bail!("group {name}: {what}") };
+    if group.providers.is_empty() {
+        return fail("give it at least one provider under providers:".into());
+    }
+    let mut seen = BTreeSet::new();
+    for offer in &group.providers {
+        provider(&offer.name).with_context(|| format!("group {name}"))?;
+        if !seen.insert(offer.name.as_str()) {
+            return fail(format!("{} is listed twice under providers:", offer.name));
+        }
+        if offer.server_type.trim().is_empty() {
+            return fail(format!("{} has no server_type", offer.name));
+        }
+        if offer.locations.is_empty() {
+            return fail(format!("{} has no locations", offer.name));
+        }
+    }
+    match (group.size, group.min, group.max) {
+        (Some(0), _, _) => return fail("size has to be at least 1".into()),
+        (Some(_), None, None) => {}
+        (None, Some(min), Some(max)) if min <= max && max > 0 => {
+            if matches!(group.role, Role::Controller | Role::Bastion | Role::Ingress) {
+                return fail(format!(
+                    "a {} group has a fixed size: give it size:, not min: and max:",
+                    group.role.name()
+                ));
+            }
+        }
+        (None, Some(_), Some(_)) => {
+            return fail("min has to be at most max, and max at least 1".into());
+        }
+        _ => return fail("give it either size:, or both min: and max:".into()),
+    }
+    for (what, text) in [
+        ("idle", group.idle.as_str()),
+        ("max_age", group.max_age.as_str()),
+        ("dead_after", group.dead_after()),
+    ] {
+        parse_duration(text).with_context(|| format!("group {name}: {what}"))?;
+    }
+    if let Some(window) = &group.rotate_window {
+        check_window(window).with_context(|| format!("group {name}"))?;
+    }
+    let places = group.places();
+    let locations = places.len();
+    match group.role {
+        Role::Controller => {
+            let size = group.size.unwrap_or_default();
+            if size < 3 || size.is_multiple_of(2) {
+                return fail(
+                    "controllers keep etcd's quorum: give them an odd size of 3 or more".into(),
+                );
+            }
+            if locations < 3 {
+                return fail(format!(
+                    "controllers go one per location, so losing one never takes quorum: \
+                     give them at least 3 locations, not {locations}"
+                ));
+            }
+        }
+        Role::Ingress | Role::Bastion if group.size != Some(1) => {
+            return fail(format!(
+                "a {} group is a group of one: size: 1 (make a second group for a second copy)",
+                group.role.name()
+            ));
+        }
+        _ if group.floor() >= 2 && locations < 2 => {
+            return fail(format!(
+                "{} copies in one location go down together: give it at least 2 locations",
+                group.floor()
+            ));
+        }
+        _ => {}
+    }
+    if group.api_from.is_some() && group.role != Role::Controller {
+        return fail("api_from is for the controllers' group only".into());
+    }
+    for ip in &group.floating_ips {
+        let allowed = match ip.purpose {
+            Purpose::Api => group.role == Role::Controller,
+            Purpose::Bastion => group.role == Role::Bastion,
+            Purpose::Ingress => group.role == Role::Ingress,
+            Purpose::Egress => group.role == Role::Worker,
+        };
+        if !allowed {
+            return fail(format!(
+                "a Floating IP for {} doesn't go on a {} group",
+                ip.purpose.name(),
+                group.role.name()
+            ));
+        }
+        let home = provider(&ip.provider).with_context(|| format!("group {name}"))?;
+        let zone = home.network_zone(&ip.location);
+        for (p, location) in &places {
+            if *p != ip.provider || provider(p)?.network_zone(location) != zone {
+                return fail(format!(
+                    "Floating IP {} ({} {}) can only go to {} servers in {zone}, \
+                     and {p} {location} isn't there",
+                    ip.ip, ip.provider, ip.location, ip.provider
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the groups make sense together: each on its own, one
+/// controllers' group at most, no Floating IP in two places, and ingress
+/// groups that don't all sit in the same places.
+pub fn check_groups(groups: &Groups) -> Result<()> {
+    for (name, group) in groups {
+        check_group(name, group)?;
+    }
+    let controllers: Vec<&String> = groups
+        .iter()
+        .filter(|(_, g)| g.role == Role::Controller)
+        .map(|(n, _)| n)
+        .collect();
+    if controllers.len() > 1 {
+        bail!(
+            "one group of controllers per cluster, not {}: {}",
+            controllers.len(),
+            join(&controllers)
+        );
+    }
+    let mut ips: BTreeMap<&str, &str> = BTreeMap::new();
+    for (name, group) in groups {
+        for ip in &group.floating_ips {
+            if let Some(other) = ips.insert(ip.ip.as_str(), name.as_str()) {
+                bail!("Floating IP {} is in both {other} and {name}", ip.ip);
+            }
+        }
+    }
+    let ingress: Vec<(&String, BTreeSet<(String, String)>)> = groups
+        .iter()
+        .filter(|(_, g)| g.role == Role::Ingress)
+        .map(|(n, g)| (n, g.places()))
+        .collect();
+    if ingress.len() >= 2 && ingress.iter().all(|(_, p)| *p == ingress[0].1) {
+        bail!(
+            "the ingress groups ({}) all sit in the same places: put them in different \
+             locations or providers, so one going down leaves the edge served",
+            join(&ingress.iter().map(|(n, _)| *n).collect::<Vec<_>>())
+        );
+    }
+    Ok(())
+}
+
+/// What isn't wrong but should change: an ingress or bastion group without
+/// its Floating IP, whose address changes with its node until #100.
+pub fn warnings(groups: &Groups) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, group) in groups {
+        let wanted = match group.role {
+            Role::Ingress => Purpose::Ingress,
+            Role::Bastion => Purpose::Bastion,
+            _ => continue,
+        };
+        if !group.floating_ips.iter().any(|ip| ip.purpose == wanted) {
+            found.push(format!(
+                "group {name} has no Floating IP for {}: replacing its node changes its address",
+                wanted.name()
+            ));
+        }
+    }
+    found
+}
+
+fn join(names: &[&String]) -> String {
+    names
+        .iter()
+        .map(|n| n.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The groups' file in the user config for `context`.
+pub fn groups_path(home: &Path, context: &str) -> PathBuf {
+    home.join(".config/uzcode/kube")
+        .join(context.replace('/', "_"))
+        .join("groups.yaml")
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct GroupsFile {
+    #[serde(default)]
+    groups: Groups,
+}
+
+/// The groups in `path`, none when it isn't there.
+pub fn read_groups(path: &Path) -> Result<Groups> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Groups::new()),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let file: GroupsFile =
+        serde_yaml::from_str(&text).with_context(|| format!("reading {}", path.display()))?;
+    check_groups(&file.groups).with_context(|| format!("in {}", path.display()))?;
+    Ok(file.groups)
+}
+
+/// Writes `groups` to `path`.
+pub fn write_groups(path: &Path, groups: &Groups) -> Result<()> {
+    let body = serde_yaml::to_string(&GroupsFile {
+        groups: groups.clone(),
+    })?;
+    let text = format!(
+        "# The node groups of this cluster (ADR-0002): `uz kube group save` writes\n\
+         # this file, `uz kube group apply` delivers it to the cluster.\n{body}"
+    );
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+    }
+    std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+}
+
+/// The groups in the [`CONFIG`] ConfigMap, as `kubectl get -o json` gives
+/// it.
+pub fn groups_from_config(config: &Value) -> Result<Groups> {
+    match config["data"][CONFIG_KEY].as_str() {
+        Some(text) => serde_json::from_str(text)
+            .with_context(|| format!("reading the groups in {NAMESPACE}/{CONFIG}")),
+        None => Ok(Groups::new()),
+    }
+}
+
+/// The autoscaler's namespace, under Pod Security `restricted`.
+pub fn namespace() -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": {"name": NAMESPACE, "labels": {
+            "pod-security.kubernetes.io/enforce": "restricted",
+            "pod-security.kubernetes.io/enforce-version": "latest",
+        }},
+    })
+}
+
+/// The ConfigMap the autoscaler reads the groups from.
+pub fn groups_config(groups: &Groups) -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": CONFIG, "namespace": NAMESPACE, "labels": {MANAGED_BY: MANAGER}},
+        "data": {CONFIG_KEY: serde_json::to_string_pretty(groups).unwrap_or_default()},
+    })
+}
+
+/// The Secret with each provider's credentials, as the `cloud` crate takes
+/// them.
+pub fn tokens_secret(credentials: &BTreeMap<String, Value>) -> Value {
+    let data: BTreeMap<&String, String> = credentials
+        .iter()
+        .map(|(provider, creds)| {
+            use base64::Engine;
+            (
+                provider,
+                base64::engine::general_purpose::STANDARD.encode(creds.to_string()),
+            )
+        })
+        .collect();
+    json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "Opaque",
+        "metadata": {"name": TOKENS, "namespace": NAMESPACE, "labels": {MANAGED_BY: MANAGER}},
+        "data": data,
+    })
+}
+
+/// The providers the groups use.
+pub fn providers_used(groups: &Groups) -> BTreeSet<String> {
+    groups
+        .values()
+        .flat_map(|g| g.providers.iter().map(|o| o.name.clone()))
+        .collect()
+}
+
+/// A node as `uz kube group` lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupNode {
+    pub name: String,
+    pub group: Option<String>,
+    pub provider: Option<String>,
+    pub location: Option<String>,
+    pub ready: bool,
+    /// Seconds since the Node was made.
+    pub age: Option<u64>,
+    pub template: Option<String>,
+}
+
+/// The nodes in `kubectl get nodes -o json`, at `now` (seconds since the
+/// epoch).
+pub fn parse_group_nodes(nodes: &Value, now: i64) -> Vec<GroupNode> {
+    nodes["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|node| {
+            let label = |key: &str| node["metadata"]["labels"][key].as_str().map(str::to_string);
+            let ready = node["status"]["conditions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|c| c["type"] == "Ready" && c["status"] == "True");
+            let age = node["metadata"]["creationTimestamp"]
+                .as_str()
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .map(|t| (now - t.timestamp()).max(0) as u64);
+            GroupNode {
+                name: node["metadata"]["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                group: label(GROUP_LABEL),
+                provider: label(PROVIDER_LABEL),
+                location: label(REGION_LABEL),
+                ready,
+                age,
+                template: label(TEMPLATE_LABEL),
+            }
+        })
+        .collect()
+}
+
+/// `3d`, `5h`, `12m` or `40s`.
+pub fn age_text(seconds: u64) -> String {
+    match seconds {
+        s if s >= 86400 => format!("{}d", s / 86400),
+        s if s >= 3600 => format!("{}h", s / 3600),
+        s if s >= 60 => format!("{}m", s / 60),
+        s => format!("{s}s"),
+    }
+}
+
+/// Why a node of `group` is out of date, if it is: made from another
+/// template, or older than `max_age`.
+pub fn out_of_date(group: &Group, node: &GroupNode) -> Option<String> {
+    if node.template.as_deref() != Some(group.template().as_str()) {
+        return Some("template".into());
+    }
+    let max_age = parse_duration(&group.max_age).ok()?;
+    node.age
+        .filter(|age| *age > max_age)
+        .map(|_| format!("older than {}", group.max_age))
+}
+
+/// The lines of `uz kube group`: each group with its nodes, then the nodes
+/// in no group.
+pub fn report(groups: &Groups, nodes: &[GroupNode]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (name, group) in groups {
+        let members: Vec<&GroupNode> = nodes
+            .iter()
+            .filter(|n| n.group.as_deref() == Some(name))
+            .collect();
+        let places: Vec<String> = group
+            .places()
+            .iter()
+            .map(|(p, l)| format!("{p}:{l}"))
+            .collect();
+        let ips: Vec<String> = group
+            .floating_ips
+            .iter()
+            .map(|ip| format!("{} ({})", ip.ip, ip.purpose.name()))
+            .collect();
+        let mut head = format!(
+            "{name}: {}{}, size {}, {} node(s), template {}, in {}",
+            group.role.name(),
+            group
+                .zone
+                .as_deref()
+                .map(|z| format!(" in zone {z}"))
+                .unwrap_or_default(),
+            group.size_text(),
+            members.len(),
+            group.template(),
+            places.join(" ")
+        );
+        if !ips.is_empty() {
+            head.push_str(&format!(", Floating IPs {}", ips.join(" ")));
+        }
+        lines.push(head);
+        for node in members {
+            lines.push(format!(
+                "  {:20} {:8} {:9} {:10} {:>5}  {}",
+                node.name,
+                if node.ready { "Ready" } else { "NotReady" },
+                node.provider.as_deref().unwrap_or("-"),
+                node.location.as_deref().unwrap_or("-"),
+                node.age.map(age_text).unwrap_or_else(|| "-".into()),
+                out_of_date(group, node)
+                    .map(|why| format!("out of date ({why})"))
+                    .unwrap_or_else(|| "up to date".into()),
+            ));
+        }
+    }
+    let loose: Vec<&str> = nodes
+        .iter()
+        .filter(|n| n.group.as_ref().is_none_or(|g| !groups.contains_key(g)))
+        .map(|n| n.name.as_str())
+        .collect();
+    if !loose.is_empty() {
+        lines.push(format!("in no group: {}", loose.join(", ")));
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offer(name: &str, locations: &[&str]) -> Offer {
+        Offer {
+            name: name.into(),
+            server_type: "cx23".into(),
+            locations: locations.iter().map(|l| l.to_string()).collect(),
+        }
+    }
+
+    fn group(role: Role, size: u32, offers: Vec<Offer>) -> Group {
+        Group {
+            role,
+            zone: None,
+            providers: offers,
+            image: DEFAULT_IMAGE.into(),
+            size: Some(size),
+            min: None,
+            max: None,
+            idle: DEFAULT_IDLE.into(),
+            dead_after: None,
+            max_age: DEFAULT_MAX_AGE.into(),
+            rotate_window: None,
+            floating_ips: vec![],
+            api_from: None,
+        }
+    }
+
+    fn ip(addr: &str, purpose: Purpose, provider: &str, location: &str) -> FloatingIp {
+        FloatingIp {
+            ip: addr.into(),
+            purpose,
+            provider: provider.into(),
+            location: location.into(),
+        }
+    }
+
+    fn err(name: &str, g: &Group) -> String {
+        format!("{:#}", check_group(name, g).unwrap_err())
+    }
+
+    #[test]
+    fn controllers_go_one_per_location() {
+        let ok = group(
+            Role::Controller,
+            3,
+            vec![offer("hetzner", &["fsn1", "nbg1", "hel1"])],
+        );
+        check_group("controllers", &ok).unwrap();
+        assert_eq!(ok.dead_after(), "10m");
+        let two = group(
+            Role::Controller,
+            3,
+            vec![offer("hetzner", &["fsn1", "nbg1"])],
+        );
+        assert!(err("controllers", &two).contains("at least 3 locations"));
+        let even = group(
+            Role::Controller,
+            4,
+            vec![offer("hetzner", &["fsn1", "nbg1", "hel1"])],
+        );
+        assert!(err("controllers", &even).contains("odd size"));
+        // Spread across providers counts too.
+        let mixed = group(
+            Role::Controller,
+            3,
+            vec![
+                offer("hetzner", &["fsn1", "nbg1"]),
+                offer("upcloud", &["de-fra1"]),
+            ],
+        );
+        check_group("controllers", &mixed).unwrap();
+    }
+
+    #[test]
+    fn two_copies_need_two_locations() {
+        let mut workers = group(Role::Worker, 2, vec![offer("hetzner", &["nbg1"])]);
+        assert!(err("workers", &workers).contains("at least 2 locations"));
+        workers.providers[0].locations.push("fsn1".into());
+        check_group("workers", &workers).unwrap();
+        assert_eq!(workers.dead_after(), "5m");
+        let one = group(Role::Worker, 1, vec![offer("hetzner", &["nbg1"])]);
+        check_group("ws", &one).unwrap();
+    }
+
+    #[test]
+    fn sizes_are_fixed_or_follow_the_load() {
+        let mut ci = group(Role::Worker, 1, vec![offer("hetzner", &["nbg1", "fsn1"])]);
+        ci.size = None;
+        assert!(err("ci", &ci).contains("either size:"));
+        ci.min = Some(3);
+        ci.max = Some(1);
+        assert!(err("ci", &ci).contains("at most max"));
+        ci.min = Some(0);
+        ci.max = Some(4);
+        check_group("ci", &ci).unwrap();
+        assert_eq!(ci.size_text(), "0-4");
+        let mut bastion = group(Role::Bastion, 1, vec![offer("upcloud", &["dk-cph1"])]);
+        bastion.size = None;
+        bastion.min = Some(1);
+        bastion.max = Some(2);
+        assert!(err("bastion", &bastion).contains("fixed size"));
+    }
+
+    #[test]
+    fn floating_ips_must_reach_every_location() {
+        let mut ingress = group(Role::Ingress, 1, vec![offer("hetzner", &["fsn1", "nbg1"])]);
+        let alone = Groups::from([("ingress-a".to_string(), ingress.clone())]);
+        check_groups(&alone).unwrap();
+        assert!(warnings(&alone)[0].contains("no Floating IP for ingress"));
+        ingress
+            .floating_ips
+            .push(ip("1.2.3.4", Purpose::Ingress, "hetzner", "fsn1"));
+        check_group("ingress-a", &ingress).unwrap();
+        assert!(warnings(&Groups::from([("ingress-a".to_string(), ingress.clone())])).is_empty());
+        ingress.providers[0].locations.push("ash".into());
+        assert!(err("ingress-a", &ingress).contains("hetzner ash isn't there"));
+        let mut up = group(Role::Bastion, 1, vec![offer("upcloud", &["dk-cph1"])]);
+        up.floating_ips
+            .push(ip("5.6.7.8", Purpose::Bastion, "upcloud", "dk-cph1"));
+        check_group("bastion", &up).unwrap();
+        up.providers.push(offer("hetzner", &["fsn1"]));
+        assert!(err("bastion", &up).contains("can only go to upcloud servers"));
+    }
+
+    #[test]
+    fn floating_ips_go_on_their_role() {
+        let mut workers = group(Role::Worker, 2, vec![offer("hetzner", &["fsn1", "nbg1"])]);
+        workers
+            .floating_ips
+            .push(ip("1.2.3.4", Purpose::Egress, "hetzner", "fsn1"));
+        check_group("workers", &workers).unwrap();
+        workers.floating_ips[0].purpose = Purpose::Api;
+        assert!(err("workers", &workers).contains("for api doesn't go on a worker group"));
+        workers.floating_ips.clear();
+        workers.api_from = Some(vec!["home.example.net".into()]);
+        assert!(err("workers", &workers).contains("api_from"));
+    }
+
+    #[test]
+    fn ingress_groups_sit_apart() {
+        let mut a = group(Role::Ingress, 1, vec![offer("hetzner", &["fsn1"])]);
+        a.floating_ips
+            .push(ip("1.1.1.1", Purpose::Ingress, "hetzner", "fsn1"));
+        let mut b = a.clone();
+        b.floating_ips[0].ip = "2.2.2.2".into();
+        let mut groups = Groups::from([("ingress-a".into(), a), ("ingress-b".into(), b.clone())]);
+        assert!(format!("{:#}", check_groups(&groups).unwrap_err()).contains("same places"));
+        b.providers[0].locations = vec!["nbg1".into()];
+        groups.insert("ingress-b".into(), b.clone());
+        check_groups(&groups).unwrap();
+        b.floating_ips[0].ip = "1.1.1.1".into();
+        groups.insert("ingress-b".into(), b);
+        assert!(format!("{:#}", check_groups(&groups).unwrap_err()).contains("in both ingress-a"));
+    }
+
+    #[test]
+    fn durations_and_windows() {
+        assert_eq!(parse_duration("30d").unwrap(), 30 * 86400);
+        assert_eq!(parse_duration("10m").unwrap(), 600);
+        assert!(parse_duration("10w").is_err());
+        check_window("02:00-05:00").unwrap();
+        assert!(check_window("2-5").is_err());
+        assert!(check_window("25:00-05:00").is_err());
+    }
+
+    #[test]
+    fn the_file_round_trips_through_the_cluster() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = groups_path(dir.path(), "core");
+        assert!(path.ends_with(".config/uzcode/kube/core/groups.yaml"));
+        let mut workers = group(Role::Worker, 2, vec![offer("hetzner", &["fsn1", "nbg1"])]);
+        workers.zone = Some("worker".into());
+        let groups = Groups::from([("workers".to_string(), workers)]);
+        write_groups(&path, &groups).unwrap();
+        let read = read_groups(&path).unwrap();
+        assert_eq!(read, groups);
+        let config = groups_config(&read);
+        assert_eq!(groups_from_config(&config).unwrap(), groups);
+        // save after apply changes nothing.
+        let first = std::fs::read_to_string(&path).unwrap();
+        write_groups(&path, &groups_from_config(&config).unwrap()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
+        assert_eq!(
+            read_groups(&dir.path().join("none.yaml")).unwrap(),
+            Groups::new()
+        );
+    }
+
+    #[test]
+    fn defaults_fill_in() {
+        let yaml = "groups:\n  ws:\n    role: worker\n    zone: workspace\n    providers:\n      \
+                    - name: hetzner\n        server_type: cx23\n        locations: [nbg1]\n    size: 1\n";
+        let file: GroupsFile = serde_yaml::from_str(yaml).unwrap();
+        let ws = &file.groups["ws"];
+        assert_eq!(ws.image, "debian-13");
+        assert_eq!(ws.idle, "30m");
+        assert_eq!(ws.max_age, "30d");
+        check_groups(&file.groups).unwrap();
+    }
+
+    #[test]
+    fn templates_change_with_what_nodes_are_made_from() {
+        let a = group(Role::Worker, 1, vec![offer("hetzner", &["fsn1"])]);
+        let mut b = a.clone();
+        assert_eq!(a.template(), b.template());
+        assert_eq!(a.template().len(), 10);
+        b.size = Some(3);
+        assert_eq!(a.template(), b.template(), "the size isn't the template");
+        b.image = "debian-14".into();
+        assert_ne!(a.template(), b.template());
+    }
+
+    #[test]
+    fn nodes_are_listed_by_group() {
+        let workers = group(Role::Worker, 1, vec![offer("hetzner", &["fsn1"])]);
+        let template = workers.template();
+        let nodes = json!({"items": [
+            {"metadata": {"name": "workers-a1", "creationTimestamp": "2026-12-01T00:00:00Z",
+              "labels": {GROUP_LABEL: "workers", TEMPLATE_LABEL: template,
+                         PROVIDER_LABEL: "hetzner", REGION_LABEL: "fsn1"}},
+             "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
+            {"metadata": {"name": "workers-b2", "creationTimestamp": "2026-12-18T00:00:00Z",
+              "labels": {GROUP_LABEL: "workers", TEMPLATE_LABEL: "0000000000"}},
+             "status": {"conditions": [{"type": "Ready", "status": "False"}]}},
+            {"metadata": {"name": "cp-1", "creationTimestamp": "2026-11-01T00:00:00Z", "labels": {}},
+             "status": {}},
+        ]});
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T00:00:00Z")
+            .unwrap()
+            .timestamp();
+        let parsed = parse_group_nodes(&nodes, now);
+        assert_eq!(parsed[0].age, Some(18 * 86400));
+        assert!(parsed[0].ready && !parsed[1].ready);
+        let groups = Groups::from([("workers".to_string(), workers)]);
+        let lines = report(&groups, &parsed);
+        assert!(
+            lines[0].starts_with("workers: worker, size 1, 2 node(s)"),
+            "{lines:?}"
+        );
+        assert!(lines[1].contains("workers-a1") && lines[1].ends_with("up to date"));
+        assert!(lines[2].contains("NotReady") && lines[2].ends_with("out of date (template)"));
+        assert_eq!(lines[3], "in no group: cp-1");
+    }
+
+    #[test]
+    fn tokens_go_in_a_secret_as_json() {
+        let secret = tokens_secret(&BTreeMap::from([(
+            "hetzner".to_string(),
+            json!({"apiKey": "x"}),
+        )]));
+        assert_eq!(secret["metadata"]["name"], TOKENS);
+        use base64::Engine;
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(secret["data"]["hetzner"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(String::from_utf8(data).unwrap(), r#"{"apiKey":"x"}"#);
+    }
+}

@@ -5537,6 +5537,7 @@ dependencies = [
  "cbc 0.2.1",
  "chrono",
  "clap",
+ "cloud",
  "crossterm",
  "flate2",
  "futures-util",

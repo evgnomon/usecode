@@ -146,6 +146,10 @@ name = "uz-ci"
 path = "src/bin/uz-ci.rs"
 
 [[bin]]
+name = "uz-kube-group"
+path = "src/bin/uz-kube-group.rs"
+
+[[bin]]
 name = "uz-workspace"
 path = "src/bin/uz-workspace.rs"
 
@@ -157,6 +161,7 @@ path = "src/bin/uz-try.rs"
 aes = "0.9"
 ansible_vault = { path = "../ansible_vault" }
 repofqn = { path = "../repofqn" }
+cloud = { path = "../cloud" }
 anyhow.workspace = true
 base64 = "0.23"
 cbc = "0.2"

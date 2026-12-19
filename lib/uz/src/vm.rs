@@ -611,6 +611,25 @@ pub fn hetzner_token() -> Result<String> {
     Credentials::default().get("HCLOUD_TOKEN", "hetzner.prod")
 }
 
+/// A provider's credentials as the `cloud` crate takes them, found the
+/// way `uz vm` finds them: `{"apiKey": ...}` from `HCLOUD_TOKEN` or
+/// `hetzner.prod`, `UPCLOUD_TOKEN` or `upcloud.prod`; else UpCloud's API
+/// user, `{"username": ..., "password": ...}`.
+pub fn cloud_credentials(provider: &str) -> Result<Value> {
+    let mut creds = Credentials::default();
+    match provider {
+        "hetzner" => Ok(serde_json::json!({"apiKey": creds.get("HCLOUD_TOKEN", "hetzner.prod")?})),
+        "upcloud" => match creds.find("UPCLOUD_TOKEN", "upcloud.prod")? {
+            Some(token) => Ok(serde_json::json!({"apiKey": token})),
+            None => Ok(serde_json::json!({
+                "username": creds.get("UPCLOUD_USERNAME", "upcloud.prod.username")?,
+                "password": creds.get("UPCLOUD_PASSWORD", "upcloud.prod.password")?,
+            })),
+        },
+        other => bail!("unknown provider {other:?}"),
+    }
+}
+
 /// Every server of the Hetzner Cloud project `token` belongs to.
 pub fn hetzner_servers(token: &str) -> Result<Vec<HetznerServer>> {
     let api = Api {

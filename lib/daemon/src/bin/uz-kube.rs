@@ -143,6 +143,12 @@ starts it, and keeps it running.
                               cluster: each node, namespace and the
                               busiest pods, next to what they request;
                               `uz kube usage -h`
+  group [ls|check|apply|save] the node groups (ADR-0002): every node in a
+                              group that keeps itself at its size. They
+                              live in ~/.config/uzcode/kube/<context>/
+                              groups.yaml; apply delivers them to the
+                              cluster, save takes them back.
+                              `uz kube group -h`
 
 HOST is an inventory name or any ssh destination ([USER@]HOST or an alias
 from ~/.ssh/config). The daemon has to be on it: `uz daemon install HOST`.
@@ -180,7 +186,7 @@ fn run(args: &[String]) -> Result<()> {
             println!("{USAGE}");
             Ok(())
         }
-        // sync, logs and usage answer -h themselves.
+        // sync, logs, usage and group answer -h themselves.
         "enable" | "connect" | "status" | "disable" | "lock" | "unlock" | "remove" | "replace"
         | "traefik"
             if wants_help(rest) =>
@@ -202,13 +208,14 @@ fn run(args: &[String]) -> Result<()> {
         "sync" => hand_over("uz-kube-sync", rest),
         "logs" => hand_over("uz-kube-logs", rest),
         "usage" => hand_over("uz-kube-usage", rest),
+        "group" => hand_over("uz-kube-group", rest),
         other => bail!("{USAGE}\n\nunknown command {other:?}"),
     }
 }
 
-/// Hands over to `program` (`uz-kube-sync`, `uz-kube-logs`, `uz-kube-usage`), found
-/// next to this executable or on PATH. It only returns when that cannot be
-/// run.
+/// Hands over to `program` (`uz-kube-sync`, `uz-kube-logs`, `uz-kube-usage`,
+/// `uz-kube-group`), found next to this executable or on PATH. It only
+/// returns when that cannot be run.
 fn hand_over(program: &str, args: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let beside = std::env::current_exe()
