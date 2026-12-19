@@ -97,6 +97,8 @@ Examples:
                                      API, the kubelets or etcd
   uz kube sync -C -t isolation       prove the workspaces, CI jobs and the
                                      internet reach no node
+  uz kube sync -C -t ha              prove replacing any one node leaves
+                                     every workload with two copies served
   uz kube sync -t forgejo -e forgejo_host=git.example.com
                                      try a setting once before keeping it
 

@@ -756,6 +756,7 @@ mod tests {
             robot: false,
             needs_label: false,
             needs_provider: false,
+            needs_region: false,
             taints: Vec::new(),
             ingress: false,
         }

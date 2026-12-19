@@ -86,6 +86,7 @@ use crate::kube::cluster::{
 };
 use crate::kube::oci::{self, Repo};
 use crate::kube::roles::console::{registry_auth, registry_login};
+use crate::kube::roles::ha;
 use crate::kube::{apply, files_dir, get_json, helm, kubectl, var};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -385,13 +386,23 @@ impl Settings {
         }))
     }
 
-    /// The chart values: the controller on the controllers.
+    /// The chart values: two copies of the controller on two controllers,
+    /// one of which a drain may take at a time.
     pub fn values(&self) -> Value {
+        let labels = json!({
+            "control-plane": "envoy-gateway",
+            "app.kubernetes.io/instance": RELEASE,
+        });
         json!({
-            "deployment": {"pod": {
-                "nodeSelector": {CONTROL_PLANE: "true"},
-                "tolerations": [{"key": CRITICAL_ADDONS, "operator": "Exists"}],
-            }},
+            "deployment": {
+                "replicas": 2,
+                "pod": {
+                    "nodeSelector": {CONTROL_PLANE: "true"},
+                    "tolerations": [{"key": CRITICAL_ADDONS, "operator": "Exists"}],
+                    "topologySpreadConstraints": ha::spread(&labels),
+                },
+            },
+            "podDisruptionBudget": {"maxUnavailable": 1},
         })
     }
 
@@ -1914,6 +1925,20 @@ mod tests {
         assert_eq!(
             v["deployment"]["pod"]["tolerations"][0]["key"],
             CRITICAL_ADDONS
+        );
+    }
+
+    #[test]
+    fn two_controllers_on_two_nodes_with_a_budget() {
+        let v = settings(false, false).values();
+        assert_eq!(v["deployment"]["replicas"], 2);
+        assert_eq!(v["podDisruptionBudget"]["maxUnavailable"], 1);
+        let tsc = &v["deployment"]["pod"]["topologySpreadConstraints"];
+        assert_eq!(tsc[0]["topologyKey"], ha::HOST_KEY);
+        assert_eq!(tsc[0]["whenUnsatisfiable"], "DoNotSchedule");
+        assert_eq!(
+            tsc[0]["labelSelector"]["matchLabels"]["control-plane"],
+            "envoy-gateway"
         );
     }
 

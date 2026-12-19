@@ -11,6 +11,7 @@ pub mod control_plane;
 pub mod dns;
 pub mod envoy_gateway;
 pub mod forgejo;
+pub mod ha;
 pub mod hcloud_csi;
 pub mod isolation;
 pub mod mail;

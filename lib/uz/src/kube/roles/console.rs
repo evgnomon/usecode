@@ -81,6 +81,7 @@ use crate::configure::vars::Vars;
 use crate::kube::cluster::{CONTROL_PLANE, Cluster};
 use crate::kube::roles::envoy_gateway::{self, ISSUER, Leftovers, Site, forget_traefik};
 use crate::kube::roles::forgejo::{bytes, check_resolves, dns, volume_workers};
+use crate::kube::roles::ha;
 use crate::kube::roles::hcloud_csi::{DRIVER, GENERIC_CLASS, PROVIDER, PROVIDER_KEY};
 use crate::kube::roles::registry::{AUTH_SECRET, NAMESPACE as REGISTRY_NAMESPACE};
 use crate::kube::{apply, get_json, kubectl, restricted_container, restricted_pod, unset, var};
@@ -426,13 +427,8 @@ impl Settings {
                         // hosts through the API and the daemons' relay only.
                         "automountServiceAccountToken": false,
                         "securityContext": restricted_pod(UID),
-                        // One per node where there are enough of them.
-                        "topologySpreadConstraints": [{
-                            "maxSkew": 1,
-                            "topologyKey": "kubernetes.io/hostname",
-                            "whenUnsatisfiable": "ScheduleAnyway",
-                            "labelSelector": {"matchLabels": {"app": NAME}},
-                        }],
+                        // Never two on one node, and across locations.
+                        "topologySpreadConstraints": ha::spread(&json!({"app": NAME})),
                         "containers": [{
                             "name": NAME,
                             "image": self.image,
@@ -482,7 +478,17 @@ impl Settings {
         });
         let [site, api_site] = self.sites(&api_host);
         let items = [
-            vec![claim, db, db_service, api, api_service, console, service],
+            vec![
+                claim,
+                db,
+                db_service,
+                api,
+                api_service,
+                ha::pdb(API, NAMESPACE, &json!({"app": API})),
+                console,
+                service,
+                ha::pdb(NAME, NAMESPACE, &json!({"app": NAME})),
+            ],
             site.objects(),
             api_site.objects(),
         ]
@@ -570,12 +576,7 @@ impl Settings {
                                 {"key": CONTROL_PLANE, "operator": "DoesNotExist"},
                             ]}]
                         }}},
-                        "topologySpreadConstraints": [{
-                            "maxSkew": 1,
-                            "topologyKey": "kubernetes.io/hostname",
-                            "whenUnsatisfiable": "ScheduleAnyway",
-                            "labelSelector": {"matchLabels": {"app": API}},
-                        }],
+                        "topologySpreadConstraints": ha::spread(&json!({"app": API})),
                         "securityContext": restricted_pod(API_UID),
                         // No Kubernetes API token: the hosts come to the API
                         // (the daemons' outbound relay), never the other way.
@@ -1495,6 +1496,16 @@ mod tests {
         }
         let db = &item(&m, "Deployment", DB)["spec"]["template"]["spec"];
         assert_eq!(db["securityContext"]["runAsUser"], DB_UID);
+    }
+
+    #[test]
+    fn two_copies_on_two_nodes_with_budgets() {
+        let s = settings();
+        let m = s.manifest(&s.size, None, None);
+        let found = ha::findings(&m, &m);
+        assert!(found.problems.is_empty(), "{:?}", found.problems);
+        assert_eq!(found.ok, 2);
+        assert_eq!(found.single, [format!("{NAMESPACE}/deployment/{DB}")]);
     }
 
     #[test]

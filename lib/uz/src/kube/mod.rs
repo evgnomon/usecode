@@ -47,6 +47,7 @@ pub fn plan(cluster: &Arc<Cluster>, vars: &Vars) -> Result<Plan> {
     roles::ci::tasks(&mut plan, cluster, vars)?;
     roles::control_plane::tasks(&mut plan, cluster);
     roles::isolation::tasks(&mut plan, cluster, vars)?;
+    roles::ha::tasks(&mut plan, cluster);
     Ok(plan)
 }
 
@@ -92,6 +93,35 @@ pub async fn apply(ctx: &Ctx, cluster: &Cluster, manifest: &str) -> Result<Outco
     Ok(Outcome::changed(
         out.stdout.lines().any(|l| !l.ends_with(" unchanged")),
     ))
+}
+
+/// Server-side apply of `manifest` as the field manager `uz`, which may
+/// hold only some of an object's fields: those of an object something else
+/// owns (k3s's CoreDNS) that are ours to set. The fields named here are
+/// taken over from whoever set them before.
+pub async fn apply_server_side(ctx: &Ctx, cluster: &Cluster, manifest: &str) -> Result<Outcome> {
+    const SSA: [&str; 3] = ["--server-side", "--field-manager=uz", "--force-conflicts"];
+    let diff = kubectl(ctx, cluster)
+        .args(["diff", "-f", "-"])
+        .args(SSA)
+        .stdin(manifest)
+        .any_code()
+        .read_only()
+        .output()
+        .await?;
+    if diff.code > 1 {
+        bail!("kubectl diff failed: {}", diff.stderr.trim());
+    }
+    if diff.code == 0 || ctx.check() {
+        return Ok(Outcome::changed(diff.code == 1));
+    }
+    kubectl(ctx, cluster)
+        .args(["apply", "-f", "-"])
+        .args(SSA)
+        .stdin(manifest)
+        .output()
+        .await?;
+    Ok(Outcome::Changed)
 }
 
 /// A pod's securityContext under Pod Security `restricted`, which a

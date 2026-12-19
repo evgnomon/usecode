@@ -26,7 +26,9 @@
 //!
 //! A node's location is its `hetzner-location` label, which everything else
 //! reads. A node without it is looked up once in the Hetzner Cloud API (its
-//! server by name, else by IP) and gets the label.
+//! server by name, else by IP) and gets the label. Each node also gets its
+//! location as `topology.kubernetes.io/region`, which pods are spread
+//! across locations by (see [`ha`](super::ha)).
 //! The token is the one `uz vm` uses (`HCLOUD_TOKEN`, else `hetzner.prod` in
 //! the secrets), else the one already in kube-system/hcloud. It goes
 //! straight into the cluster: it is never written to a file.
@@ -36,6 +38,7 @@ use crate::configure::engine::{Outcome, Plan, Task};
 use crate::configure::modules::copy;
 use crate::configure::vars::Vars;
 use crate::kube::cluster::{Cluster, DEFAULT_CLASS, Node, Taint, ZONE_INGRESS, ZONE_LABEL};
+use crate::kube::roles::ha::REGION_KEY;
 use crate::kube::{apply, files_dir, get_json, helm, helm_repo, kubectl, var};
 use crate::vm::{self, HetznerServer};
 use anyhow::{Result, anyhow, bail};
@@ -111,6 +114,9 @@ pub struct HNode {
     /// It had no `provider` label; the API knows it as a server of the
     /// project, so it gets `provider=hetzner`.
     pub needs_provider: bool,
+    /// Its `topology.kubernetes.io/region` isn't its location, which the
+    /// scheduler spreads pods across locations by.
+    pub needs_region: bool,
     pub taints: Vec<Taint>,
     /// In the ingress zone, where only the edge's Envoys run: no volume
     /// is ever used there.
@@ -132,6 +138,9 @@ impl HNode {
         }
         if let (true, Some(loc)) = (self.needs_label, &self.location) {
             labels.push(format!("{LOCATION_LABEL}={loc}"));
+        }
+        if let (true, Some(loc)) = (self.needs_region, &self.location) {
+            labels.push(format!("{REGION_KEY}={loc}"));
         }
         labels
     }
@@ -258,6 +267,7 @@ impl Layout {
                 control_plane: n.control_plane,
                 needs_label: source == Source::Api,
                 needs_provider: found.is_some(),
+                needs_region: location.is_some() && n.label(REGION_KEY) != location.as_deref(),
                 location,
                 source,
                 robot,
@@ -653,17 +663,17 @@ pub fn tasks(plan: &mut Plan, cluster: &Arc<Cluster>, vars: &Vars) -> Result<Arc
             "hcloud_csi/labels",
             "Label Hetzner Cloud nodes with the provider and their location",
         )
-        .tags(&["storage"])
+        .tags(&["storage", "ha"])
         .after(["hcloud_csi/report"])
         .when(
             !to_label.is_empty(),
-            "every Hetzner Cloud node has its provider and hetzner-location labels",
+            "every Hetzner Cloud node has its provider, hetzner-location and region labels",
         )
         .run(move |ctx| async move {
             let mut outcome = Outcome::Ok;
             for (node, labels) in to_label {
                 let step = kubectl(&ctx, &c)
-                    .args(["label", "node", &node])
+                    .args(["label", "node", &node, "--overwrite"])
                     .args(labels)
                     .run_step()
                     .await?;
@@ -1465,12 +1475,38 @@ mod tests {
         assert!(w3.needs_provider && w3.needs_label);
         assert_eq!(
             w3.missing_labels(),
-            ["provider=hetzner", "hetzner-location=fsn1"]
+            [
+                "provider=hetzner",
+                "hetzner-location=fsn1",
+                "topology.kubernetes.io/region=fsn1"
+            ]
         );
         assert_eq!(l.classes["fsn1"], ["worker-3"]);
         assert_eq!(l.others, ["worker-4", "upcloud-1"], "not by name alone");
         let cp = l.nodes.iter().find(|n| n.name == "cp-1").unwrap();
-        assert!(cp.missing_labels().is_empty());
+        assert_eq!(cp.missing_labels(), ["topology.kubernetes.io/region=nbg1"]);
+    }
+
+    #[test]
+    fn a_node_with_its_region_needs_no_label() {
+        let c = cluster(vec![node(
+            "cp-1",
+            true,
+            &[(LOCATION_LABEL, "hel1"), (REGION_KEY, "hel1")],
+        )]);
+        let l = Layout::new(&c, Settings::default(), api_unused);
+        assert!(l.nodes[0].missing_labels().is_empty());
+        // A wrong one is put right.
+        let c = cluster(vec![node(
+            "cp-1",
+            true,
+            &[(LOCATION_LABEL, "hel1"), (REGION_KEY, "eu-central")],
+        )]);
+        let l = Layout::new(&c, Settings::default(), api_unused);
+        assert_eq!(
+            l.nodes[0].missing_labels(),
+            ["topology.kubernetes.io/region=hel1"]
+        );
     }
 
     #[test]
