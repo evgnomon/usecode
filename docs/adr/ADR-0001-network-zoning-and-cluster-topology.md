@@ -529,7 +529,11 @@ What that sets up:
   `api_from` = the bastions that pass 6443 on (none means the nodes only),
   and controllers that join later take the founder's. `uz kube lock`
   does the same for a cluster founded before, or after a new bastion
-  (`--from` adds more sources; `uz kube unlock` opens it again).
+  (`--from` adds more sources; `uz kube unlock` opens it again). The
+  list lives in the user config, as `api_from` of the controllers' group
+  (ADR-0002, #60): `lock` keeps it there, and `lock`, `enable --control`
+  and `replace` deliver it from there, so a new controller comes up
+  locked even when no controller is left to copy it from.
 - The host firewall lets the nodes in by role: every node takes the
   others on the kubelet (10250), node-exporter (9100, for obs) and
   flannel (UDP 8472, 51820, 51821); a controller takes them on 6443 too,

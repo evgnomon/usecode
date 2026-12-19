@@ -25,6 +25,7 @@ pub mod inventory;
 pub mod iptables;
 pub mod keys;
 pub mod kube;
+pub mod kube_groups;
 pub mod net;
 pub mod register;
 pub mod relay;

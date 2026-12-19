@@ -24,6 +24,7 @@ use uz_daemon::error::{Context, Result};
 use uz_daemon::flags::{usage_of, wants_help};
 use uz_daemon::inventory::{self, Inventory, KUBE_CONTROLLER, KUBE_WORKER};
 use uz_daemon::kube::{self, Settings};
+use uz_daemon::kube_groups;
 use uz_daemon::remote::{Target, inventory_host};
 use uz_daemon::setup::BINARY_PATH;
 use uz_daemon::{bail, err};
@@ -117,11 +118,20 @@ starts it, and keeps it running.
                               --from sources reach it. A new cluster is
                               locked from the start; this is for one
                               founded before, or after a new bastion.
-                              The list replaces the last one
+                              The list is kept as api_from in the
+                              controllers' group (~/.config/uzcode/kube/
+                              <context>/groups.yaml, and the cluster's
+                              copy), and enable --control and replace
+                              give new controllers the same. Without
+                              --from, lock delivers the group's list
       --from SOURCE           also an address, CIDR or host name (its
-                              public address); repeatable
+                              public address); repeatable. The list
+                              replaces the kept one
+      --save                  keep the list CONTROLLER has in the
+                              controllers' group, changing nothing on it
   unlock CONTROLLER [CONTROLLER...]
-                              open the API to anyone again
+                              open the API to anyone again (api_from:
+                              [0.0.0.0/0, ::/0] in the group)
   traefik off CONTROLLER [CONTROLLER...]
                               turn k3s's own Traefik off on a cluster
                               founded without hardening, so Envoy Gateway
@@ -371,20 +381,21 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
     let no_traefik = founded && nodes[0].settings.no_traefik;
 
     // A new cluster's API is closed to the internet from the first boot:
-    // the nodes and the bastions reach it, nobody else (ADR-0001). New
-    // controllers of a cluster follow the founder.
-    let api_from = if founded {
-        nodes[0].settings.api_from.clone()
+    // the nodes and the bastions reach it, nobody else (ADR-0001). The
+    // controllers of a running cluster take the controllers' group's
+    // allow-list (#60), or follow the founder when there's no group.
+    let stored = if founded {
+        api_store(&nodes.iter().collect::<Vec<_>>()).and_then(|s| s.group)
     } else {
-        let mut bastions = Vec::new();
-        for node in &nodes {
-            for addr in api_bastions(&node.public)? {
-                if !bastions.contains(&addr) {
-                    bastions.push(addr);
-                }
-            }
+        None
+    };
+    let publics: Vec<&str> = nodes.iter().map(|n| n.public.as_str()).collect();
+    let api_from = match &stored {
+        Some(group) => {
+            kube_groups::deliverable(group.api_from.as_deref(), &api_bastions_of(&publics)?)
         }
-        Some(bastions)
+        None if founded => nodes[0].settings.api_from.clone(),
+        None => Some(api_bastions_of(&publics)?),
     };
 
     let ha = nodes.len() > 1;
@@ -414,7 +425,7 @@ fn enable_control(names: &[&str], flags: &[(&str, &str)]) -> Result<()> {
         s.zone.clear();
         s.hardened = hardened;
         s.no_traefik = no_traefik && !hardened;
-        if s.api_from.is_none() {
+        if stored.is_some() || s.api_from.is_none() {
             s.api_from = api_from.clone();
         }
         if let Some(v) = flag(flags, "--version") {
@@ -1210,12 +1221,14 @@ fn disable(args: &[String]) -> Result<()> {
 /// downloads k3s and its images first.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(600);
 
-const LOCK_USAGE: &str = "usage: uz kube lock CONTROLLER [CONTROLLER...] [--from SOURCE]...";
+const LOCK_USAGE: &str =
+    "usage: uz kube lock CONTROLLER [CONTROLLER...] [--from SOURCE]... | --save";
 
-/// Close the API of `names` to everyone but the nodes and the `--from`
-/// sources, or (`open`) give it back to anyone.
+/// Close the API of `names` to everyone but the nodes, the bastions and
+/// the `--from` sources (else the controllers' group's), or (`open`) give
+/// it back to anyone; or (`--save`) keep what they have in the group.
 fn lock(args: &[String], open: bool) -> Result<()> {
-    let (names, flags) = parse(args, &["--from"], &[])?;
+    let (names, flags) = parse(args, &["--from"], &["--save"])?;
     if names.is_empty() {
         bail!(
             "{}",
@@ -1226,29 +1239,55 @@ fn lock(args: &[String], open: bool) -> Result<()> {
             }
         );
     }
+    let given_from = flag(&flags, "--from").is_some();
+    let save = flag(&flags, "--save").is_some();
+    if open && (given_from || save) {
+        bail!("unlock opens the API to anyone; --from and --save are for lock");
+    }
+    if save && given_from {
+        bail!("--save keeps the list the controllers have; --from gives them a new one");
+    }
+
+    // Every one first, so nothing changes unless each is a controller.
+    let mut nodes = Vec::new();
+    for name in &names {
+        let node = node_for(name)?;
+        if !node.settings.enabled || node.settings.agent {
+            bail!("{name} is not a Kubernetes controller; only controllers serve the API");
+        }
+        nodes.push(node);
+    }
+    let publics: Vec<&str> = nodes.iter().map(|n| n.public.as_str()).collect();
     // The bastions are always let in: they're the way to the API.
-    let mut sources = Vec::new();
-    if !open {
-        for name in &names {
-            for addr in api_bastions(&public_address(name)?)? {
-                if !sources.contains(&addr) {
-                    sources.push(addr);
-                }
-            }
-        }
-        if sources.is_empty() {
-            eprintln!("note: {NO_BASTION}");
-        }
+    let bastions = api_bastions_of(&publics)?;
+    let store = api_store(&nodes.iter().collect::<Vec<_>>());
+    if save {
+        return save_api_from(&nodes, &bastions, store);
     }
-    for (_, from) in flags.iter().filter(|(f, _)| *f == "--from") {
-        let addr = source_address(from)?;
-        if !sources.contains(&addr) {
-            sources.push(addr);
+    if !open && bastions.is_empty() {
+        eprintln!("note: {NO_BASTION}");
+    }
+    let mut from = Vec::new();
+    for (_, source) in flags.iter().filter(|(f, _)| *f == "--from") {
+        let addr = source_address(source)?;
+        if !from.contains(&addr) {
+            from.push(addr);
         }
     }
-    if open && flag(&flags, "--from").is_some() {
-        bail!("unlock opens the API to anyone; --from is for lock");
-    }
+    // What the controllers' group keeps (#60): the --from sources when
+    // given, else what it has (but a lock closes an API it says is open).
+    let stored: Option<Vec<String>> = if open {
+        Some(kube_groups::OPEN.iter().map(|s| s.to_string()).collect())
+    } else if given_from {
+        kube_groups::storable(Some(&from), &bastions)
+    } else {
+        store
+            .as_ref()
+            .and_then(|s| s.group.as_ref())
+            .and_then(|g| g.api_from.clone())
+            .filter(|f| !kube_groups::is_open(f))
+    };
+    let api_from = kube_groups::deliverable(stored.as_deref(), &bastions);
 
     // Which nodes are controllers, so every node lets the others in by
     // role: etcd for the controllers only (ADR-0001, "Nodes").
@@ -1256,7 +1295,7 @@ fn lock(args: &[String], open: bool) -> Result<()> {
     // only.
     // And the pods of those, which no node lets in at all.
     let (control, untrusted, untrusted_pods): (Vec<String>, Vec<String>, Vec<String>) =
-        match kube_nodes(&Target::reach(names[0])?) {
+        match kube_nodes(&nodes[0].target) {
             Ok(nodes) => (
                 nodes
                     .iter()
@@ -1298,22 +1337,20 @@ fn lock(args: &[String], open: bool) -> Result<()> {
         }
     };
 
-    for name in &names {
-        let target = Target::reach(name)?;
-        let mut settings = read_settings(&target)?;
-        if !settings.enabled || settings.agent {
-            bail!("{name} is not a Kubernetes controller; only controllers serve the API");
-        }
-        settings.api_from = if open { None } else { Some(sources.clone()) };
-        roles(&mut settings);
+    for node in &mut nodes {
+        let name = &node.name;
+        let settings = &mut node.settings;
+        settings.api_from = api_from.clone();
+        roles(settings);
         settings.validate()?;
-        deliver(&target, name, &settings)?;
+        deliver(&node.target, name, settings)?;
         match &settings.api_from {
             None => println!("{name}: Kubernetes API open to anyone"),
             Some(s) if s.is_empty() => println!("{name}: Kubernetes API for the nodes only"),
             Some(s) => println!("{name}: Kubernetes API for the nodes and {}", s.join(", ")),
         }
     }
+    keep_api_from(store, stored.as_deref(), &nodes[0]);
 
     // The rest of the cluster - its workers, and controllers not named -
     // learns the roles too.
@@ -1365,6 +1402,219 @@ fn api_bastions(public: &str) -> Result<Vec<String>> {
         return Ok(Vec::new());
     };
     inv.bastions_to(public, kube::API_PORT)
+}
+
+/// The bastions that pass on the API of any of the controllers at
+/// `publics`.
+fn api_bastions_of(publics: &[&str]) -> Result<Vec<String>> {
+    let mut bastions = Vec::new();
+    for public in publics {
+        for addr in api_bastions(public)? {
+            if !bastions.contains(&addr) {
+                bastions.push(addr);
+            }
+        }
+    }
+    Ok(bastions)
+}
+
+/// Where a cluster's API allow-list lives in the user config (#60): its
+/// kubeconfig context's groups.yaml, and the controllers' group there.
+struct ApiStore {
+    context: String,
+    path: PathBuf,
+    group: Option<kube_groups::Controllers>,
+}
+
+/// What the cluster of `nodes` is known by: their names and addresses,
+/// the controllers they know of and join, and the inventory hosts at
+/// those, by name and public address.
+fn cluster_ids(nodes: &[&Node]) -> Vec<String> {
+    fn add(ids: &mut Vec<String>, id: &str) {
+        if !id.is_empty() && !ids.iter().any(|i| i == id) {
+            ids.push(id.to_string());
+        }
+    }
+    let mut ids = Vec::new();
+    let mut known = Vec::new();
+    for node in nodes {
+        add(&mut ids, &node.name);
+        add(&mut ids, &node.public);
+        add(&mut ids, &node.cluster);
+        known.extend(node.settings.controllers.iter().flatten().cloned());
+        known.extend(server_address(&node.settings.server));
+    }
+    for addr in known {
+        if ids.contains(&addr) {
+            continue;
+        }
+        add(&mut ids, &addr);
+        if let Some(name) = inventory_name_at(&addr) {
+            add(&mut ids, &name);
+            if let Ok(public) = public_address(&name) {
+                add(&mut ids, &public);
+            }
+        }
+    }
+    ids
+}
+
+/// The groups of the cluster of `nodes`, by the kubeconfig context that
+/// points at one of its controllers; none without one. A groups file that
+/// can't be read is a note, and the hosts' own lists go on.
+fn api_store(nodes: &[&Node]) -> Option<ApiStore> {
+    let kubeconfig: Value = fs::read_to_string(local_kubeconfig().ok()?)
+        .ok()
+        .and_then(|body| serde_yaml::from_str(&body).ok())?;
+    let context = kube_groups::context_for(&kubeconfig, &cluster_ids(nodes))?;
+    let home = std::env::var_os("HOME")?;
+    let path = kube_groups::groups_path(std::path::Path::new(&home), &context);
+    let group = match kube_groups::read(&path) {
+        Ok(group) => group,
+        Err(e) => {
+            eprintln!("note: {e}; going by the controllers' own API allow-list");
+            None
+        }
+    };
+    Some(ApiStore {
+        context,
+        path,
+        group,
+    })
+}
+
+/// Keep the API's allow-list `from` (the group's `api_from`) in the
+/// controllers' group: in groups.yaml, and in the cluster's copy of the
+/// groups when it has one, so `uz kube group save` keeps it too. The
+/// controllers have it by now, so a failure here is a note.
+fn keep_api_from(store: Option<ApiStore>, from: Option<&[String]>, via: &Node) {
+    let Some(store) = store else {
+        eprintln!(
+            "note: no kubeconfig context points at this cluster, so no controllers' group \
+             keeps the API's allow-list and the controllers hold the only copy; `uz kube \
+             connect {}` makes one",
+            via.name
+        );
+        return;
+    };
+    let Some(group) = &store.group else {
+        eprintln!(
+            "note: {} has no controllers' group to keep the API's allow-list in, so the \
+             controllers hold the only copy (`uz kube group -h`)",
+            store.path.display()
+        );
+        return;
+    };
+    match kube_groups::write(&store.path, from) {
+        Ok(true) => println!(
+            "kept in {} (group {}, api_from)",
+            store.path.display(),
+            group.name
+        ),
+        Ok(false) => println!(
+            "{} has it already (group {})",
+            store.path.display(),
+            group.name
+        ),
+        Err(e) => eprintln!("note: {e}"),
+    }
+    match sync_cluster_groups(&via.target, from) {
+        Ok(true) => println!(
+            "and in {}'s copy ({}/{})",
+            store.context,
+            kube_groups::NAMESPACE,
+            kube_groups::CONFIG
+        ),
+        Ok(false) => {}
+        Err(e) => eprintln!(
+            "note: {}/{} on {} keeps the old allow-list: {e}",
+            kube_groups::NAMESPACE,
+            kube_groups::CONFIG,
+            store.context
+        ),
+    }
+}
+
+/// Set the controllers' `api_from` in the groups `uz kube group apply`
+/// delivered to the cluster, through the controller `via`. Whether it
+/// changed; nothing to do when the cluster has none.
+fn sync_cluster_groups(via: &Target, from: Option<&[String]>) -> Result<bool> {
+    let out = kubectl(
+        via,
+        &[
+            "-n",
+            kube_groups::NAMESPACE,
+            "get",
+            "configmap",
+            kube_groups::CONFIG,
+            "--ignore-not-found",
+            "-o",
+            "json",
+        ],
+    )?;
+    if out.trim().is_empty() {
+        return Ok(false);
+    }
+    let config: serde_json::Value = serde_json::from_str(&out).ctx("parse the ConfigMap")?;
+    let Some(groups) = config["data"][kube_groups::CONFIG_KEY].as_str() else {
+        return Ok(false);
+    };
+    let Some(new) = kube_groups::config_with_api_from(groups, from)? else {
+        return Ok(false);
+    };
+    let patch = serde_json::json!({"data": {kube_groups::CONFIG_KEY: new}}).to_string();
+    kubectl(
+        via,
+        &[
+            "-n",
+            kube_groups::NAMESPACE,
+            "patch",
+            "configmap",
+            kube_groups::CONFIG,
+            "--type",
+            "merge",
+            "-p",
+            &patch,
+        ],
+    )?;
+    Ok(true)
+}
+
+/// `uz kube lock --save`: keep the allow-list the controllers have in the
+/// controllers' group, changing nothing on them.
+fn save_api_from(nodes: &[Node], bastions: &[String], store: Option<ApiStore>) -> Result<()> {
+    let first = &nodes[0];
+    let have = first.settings.api_from.as_deref();
+    for node in &nodes[1..] {
+        if node.settings.api_from.as_deref() != have {
+            eprintln!(
+                "note: {} and {} differ in who reaches the API; keeping {}'s (`uz kube lock` \
+                 them all to make them the same)",
+                first.name, node.name, first.name
+            );
+        }
+    }
+    let stored = kube_groups::storable(have, bastions);
+    match &stored {
+        Some(s) if kube_groups::is_open(s) => {
+            println!("{}: Kubernetes API open to anyone", first.name)
+        }
+        None => println!(
+            "{}: Kubernetes API for the nodes and the bastions",
+            first.name
+        ),
+        Some(s) => println!(
+            "{}: Kubernetes API for the nodes, the bastions and {}",
+            first.name,
+            s.join(", ")
+        ),
+    }
+    let keeps = store.as_ref().is_some_and(|s| s.group.is_some());
+    keep_api_from(store, stored.as_deref(), first);
+    if !keeps {
+        bail!("the allow-list wasn't kept anywhere (see the note above)");
+    }
+    Ok(())
 }
 
 /// How to get a bastion, for when there is none.
@@ -1672,6 +1922,25 @@ fn replace(args: &[String]) -> Result<()> {
         t => t.to_string(),
     };
 
+    // A new controller is locked the way the controllers' group says
+    // (#60), else the way the one it joins through is.
+    let api_from = if control {
+        let members: Vec<&Node> = rest
+            .iter()
+            .filter(|n| !n.settings.agent)
+            .chain(old.node.as_ref())
+            .collect();
+        match api_store(&members).and_then(|s| s.group) {
+            Some(group) => {
+                let bastions = api_bastions(&new.public)?;
+                kube_groups::deliverable(group.api_from.as_deref(), &bastions)
+            }
+            None => via.settings.api_from.clone(),
+        }
+    } else {
+        None
+    };
+
     let mut everyone: Vec<String> = rest.iter().map(|n| n.cluster.clone()).collect();
     everyone.push(old.cluster.clone());
     new.settings = Settings {
@@ -1685,12 +1954,7 @@ fn replace(args: &[String]) -> Result<()> {
         } else {
             Vec::new()
         },
-        // A new controller is locked the way the one it joins through is.
-        api_from: if control {
-            via.settings.api_from.clone()
-        } else {
-            None
-        },
+        api_from,
         // The cluster is hardened or not as a whole; the new node takes
         // the old one's zone.
         hardened: via.settings.hardened,

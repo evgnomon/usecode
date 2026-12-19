@@ -1,0 +1,393 @@
+// License-Identifier: HGL
+// Copyright (C) The uzcode Authors (see AUTHORS)
+
+//! The Kubernetes API's allow-list in the user config (#60): the
+//! `api_from` of the controllers' group (ADR-0002) in
+//! `~/.config/uzcode/kube/<context>/groups.yaml`, which `uz kube group`
+//! owns (`uz::kube::groups`). `uz kube lock` writes it there, and `lock`,
+//! `enable` and `replace` deliver it from there, so a new controller of a
+//! locked cluster comes up locked, and no host holds the only copy.
+//!
+//! The field holds who reaches the API besides the nodes and the bastions
+//! that pass it on (those come from the inventory, so a new bastion is let
+//! in without touching it): left out, nobody else; `[0.0.0.0/0, ::/0]`
+//! ([`OPEN`], what `uz kube unlock` writes), anyone.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_yaml::{Mapping, Value};
+
+use crate::error::{Context, Result};
+
+/// What `api_from` says for an API open to anyone.
+pub const OPEN: [&str; 2] = ["0.0.0.0/0", "::/0"];
+
+/// The ConfigMap `uz kube group apply` delivers the groups to, and its
+/// key (`uz::kube::groups::{NAMESPACE, CONFIG, CONFIG_KEY}`).
+pub const NAMESPACE: &str = "uz-autoscaler";
+pub const CONFIG: &str = "node-groups";
+pub const CONFIG_KEY: &str = "groups.json";
+
+const HEADER: &str = "# The node groups of this cluster (ADR-0002): `uz kube group save` writes\n\
+                      # this file, `uz kube group apply` delivers it to the cluster.\n";
+
+/// The groups' file of the kubeconfig context `context`.
+pub fn groups_path(home: &Path, context: &str) -> PathBuf {
+    home.join(".config/uzcode/kube")
+        .join(context.replace('/', "_"))
+        .join("groups.yaml")
+}
+
+/// Whether `from` is [`OPEN`]: anyone reaches the API.
+pub fn is_open(from: &[String]) -> bool {
+    OPEN.iter().all(|o| from.iter().any(|f| f == o))
+}
+
+/// What a controller's `api_from` (in /etc/uz/kube.toml) is, given the
+/// group's field and the bastions that pass the API on: `None` (anyone)
+/// for [`OPEN`], else the bastions and the field's sources.
+pub fn deliverable(stored: Option<&[String]>, bastions: &[String]) -> Option<Vec<String>> {
+    let stored = stored.unwrap_or_default();
+    if is_open(stored) {
+        return None;
+    }
+    let mut sources = bastions.to_vec();
+    for source in stored {
+        if !sources.contains(source) {
+            sources.push(source.clone());
+        }
+    }
+    Some(sources)
+}
+
+/// What the group's field is for a controller whose `api_from` is
+/// `host`, the other way round: [`OPEN`] for anyone, else its sources but
+/// the bastions, and left out when that leaves none.
+pub fn storable(host: Option<&[String]>, bastions: &[String]) -> Option<Vec<String>> {
+    let Some(host) = host else {
+        return Some(OPEN.iter().map(|s| s.to_string()).collect());
+    };
+    let extra: Vec<String> = host
+        .iter()
+        .filter(|s| !bastions.contains(s))
+        .cloned()
+        .collect();
+    (!extra.is_empty()).then_some(extra)
+}
+
+/// The controllers' group in a groups file, as read by [`read`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Controllers {
+    /// The group's name.
+    pub name: String,
+    /// Its `api_from`.
+    pub api_from: Option<Vec<String>>,
+}
+
+/// The groups' mapping of a groups file's text.
+fn groups_of(doc: &Value) -> Option<&Mapping> {
+    doc.get("groups").and_then(Value::as_mapping)
+}
+
+/// The name of the group whose role is controller.
+fn controllers_name(groups: &Mapping) -> Option<String> {
+    groups
+        .iter()
+        .find(|(_, g)| g.get("role").and_then(Value::as_str) == Some("controller"))
+        .and_then(|(n, _)| n.as_str().map(str::to_string))
+}
+
+fn api_from_of(group: &Value) -> Result<Option<Vec<String>>> {
+    match group.get("api_from") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Sequence(items)) => items
+            .iter()
+            .map(|i| {
+                i.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| err!("api_from holds addresses and CIDRs, not {i:?}"))
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(Some),
+        Some(other) => bail!("api_from is a list of addresses and CIDRs, not {other:?}"),
+    }
+}
+
+/// The controllers' group in the groups file's `text`, if it has one.
+pub fn parse(text: &str) -> Result<Option<Controllers>> {
+    let doc: Value = serde_yaml::from_str(text).ctx("parse the groups")?;
+    let Some(groups) = groups_of(&doc) else {
+        return Ok(None);
+    };
+    let Some(name) = controllers_name(groups) else {
+        return Ok(None);
+    };
+    let api_from = api_from_of(&groups[name.as_str()]).with_ctx(|| format!("group {name}"))?;
+    Ok(Some(Controllers { name, api_from }))
+}
+
+/// The controllers' group in the groups file at `path`; none when there is
+/// no file or no such group.
+pub fn read(path: &Path) -> Result<Option<Controllers>> {
+    match fs::read_to_string(path) {
+        Ok(text) => parse(&text).with_ctx(|| format!("in {}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => bail!("read {}: {e}", path.display()),
+    }
+}
+
+/// `text` with the controllers' `api_from` set to `from` (left out for
+/// `None`), keeping the rest; none when it has no controllers' group.
+pub fn with_api_from(text: &str, from: Option<&[String]>) -> Result<Option<String>> {
+    let mut doc: Value = serde_yaml::from_str(text).ctx("parse the groups")?;
+    let Some(name) = groups_of(&doc).and_then(controllers_name) else {
+        return Ok(None);
+    };
+    let group = doc
+        .get_mut("groups")
+        .and_then(|g| g.get_mut(name.as_str()))
+        .and_then(Value::as_mapping_mut)
+        .ok_or_else(|| err!("group {name} is not a mapping"))?;
+    match from {
+        Some(from) => {
+            let list = from.iter().map(|s| Value::from(s.as_str())).collect();
+            group.insert("api_from".into(), Value::Sequence(list));
+        }
+        None => {
+            group.remove("api_from");
+        }
+    }
+    let body = serde_yaml::to_string(&doc).ctx("encode the groups")?;
+    Ok(Some(format!("{HEADER}{body}")))
+}
+
+/// Set the controllers' `api_from` in the groups file at `path`. Whether
+/// it changed; an error when there is no controllers' group to keep it.
+pub fn write(path: &Path, from: Option<&[String]>) -> Result<bool> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            bail!("{} has no node groups", path.display())
+        }
+        Err(e) => bail!("read {}: {e}", path.display()),
+    };
+    if parse(&text)?.is_some_and(|c| c.api_from.as_deref() == from) {
+        return Ok(false);
+    }
+    let Some(new) = with_api_from(&text, from)? else {
+        bail!("{} has no controllers' group", path.display());
+    };
+    fs::write(path, new).with_ctx(|| format!("write {}", path.display()))?;
+    Ok(true)
+}
+
+/// The groups in the ConfigMap's `groups.json` with the controllers'
+/// `api_from` set to `from`; none when it has no controllers' group or
+/// has that already.
+pub fn config_with_api_from(json: &str, from: Option<&[String]>) -> Result<Option<String>> {
+    let mut groups: serde_json::Value = serde_json::from_str(json).ctx("parse the groups")?;
+    let Some(group) = groups.as_object_mut().and_then(|all| {
+        all.values_mut()
+            .find(|g| g["role"] == "controller")
+            .and_then(serde_json::Value::as_object_mut)
+    }) else {
+        return Ok(None);
+    };
+    let want = from.map(|f| serde_json::json!(f));
+    if group.get("api_from") == want.as_ref() {
+        return Ok(None);
+    }
+    match want {
+        Some(list) => group.insert("api_from".into(), list),
+        None => group.remove("api_from"),
+    };
+    Ok(Some(
+        serde_json::to_string_pretty(&groups).ctx("encode the groups")?,
+    ))
+}
+
+/// The address in an API URL like `https://[2001:db8::1]:6443`.
+fn server_host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    let host = match rest.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
+        _ => rest,
+    };
+    Some(host.trim_start_matches('[').trim_end_matches(']'))
+}
+
+/// The kubeconfig context of a cluster: the one whose server is at one of
+/// `ids` (the controllers' addresses), else the one named like one of
+/// them (`uz kube connect`'s default), the current one first.
+pub fn context_for(kubeconfig: &Value, ids: &[String]) -> Option<String> {
+    let has = |s: &str| ids.iter().any(|i| i == s);
+    let server_of = |cluster: &str| {
+        kubeconfig
+            .get("clusters")?
+            .as_sequence()?
+            .iter()
+            .find(|c| c.get("name").and_then(Value::as_str) == Some(cluster))?
+            .get("cluster")?
+            .get("server")?
+            .as_str()
+    };
+    let current = kubeconfig.get("current-context").and_then(Value::as_str);
+    let mut contexts: Vec<(&str, &str)> = kubeconfig
+        .get("contexts")
+        .and_then(Value::as_sequence)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let name = c.get("name")?.as_str()?;
+            let cluster = c.get("context")?.get("cluster")?.as_str()?;
+            Some((name, cluster))
+        })
+        .collect();
+    contexts.sort_by_key(|(name, _)| Some(*name) != current);
+    contexts
+        .iter()
+        .find(|(_, cluster)| server_of(cluster).and_then(server_host).is_some_and(has))
+        .or_else(|| contexts.iter().find(|(name, _)| has(name)))
+        .map(|(name, _)| name.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    const GROUPS: &str = "# a comment\ngroups:\n  bastion:\n    role: bastion\n    size: 1\n  \
+                          controllers:\n    role: controller\n    size: 3\n    max_age: 30d\n";
+
+    #[test]
+    fn the_bastions_are_always_in_and_open_is_anyone() {
+        let bastions = strings(&["81.27.109.188"]);
+        assert_eq!(deliverable(None, &bastions), Some(bastions.clone()));
+        assert_eq!(
+            deliverable(
+                Some(&strings(&["198.51.100.9", "81.27.109.188"])),
+                &bastions
+            ),
+            Some(strings(&["81.27.109.188", "198.51.100.9"]))
+        );
+        assert_eq!(deliverable(Some(&strings(&OPEN)), &bastions), None);
+        assert_eq!(deliverable(None, &[]), Some(Vec::new()));
+    }
+
+    #[test]
+    fn what_a_host_has_is_stored_without_the_bastions() {
+        let bastions = strings(&["81.27.109.188"]);
+        assert_eq!(storable(Some(&bastions), &bastions), None);
+        assert_eq!(
+            storable(
+                Some(&strings(&["81.27.109.188", "198.51.100.0/24"])),
+                &bastions
+            ),
+            Some(strings(&["198.51.100.0/24"]))
+        );
+        assert_eq!(storable(None, &bastions), Some(strings(&OPEN)));
+        // And back again.
+        for host in [
+            None,
+            Some(strings(&["81.27.109.188"])),
+            Some(strings(&["81.27.109.188", "2001:db8::/32"])),
+        ] {
+            let stored = storable(host.as_deref(), &bastions);
+            assert_eq!(deliverable(stored.as_deref(), &bastions), host);
+        }
+    }
+
+    #[test]
+    fn the_controllers_group_keeps_the_list() {
+        assert_eq!(
+            parse(GROUPS).unwrap(),
+            Some(Controllers {
+                name: "controllers".into(),
+                api_from: None
+            })
+        );
+        let from = strings(&["198.51.100.9"]);
+        let text = with_api_from(GROUPS, Some(&from)).unwrap().unwrap();
+        assert!(text.starts_with("# The node groups"));
+        assert_eq!(parse(&text).unwrap().unwrap().api_from, Some(from));
+        // The rest is kept.
+        let doc: Value = serde_yaml::from_str(&text).unwrap();
+        assert_eq!(doc["groups"]["controllers"]["max_age"], "30d");
+        assert_eq!(doc["groups"]["bastion"]["role"], "bastion");
+        assert!(doc["groups"]["bastion"].get("api_from").is_none());
+        // Left out again.
+        let text = with_api_from(&text, None).unwrap().unwrap();
+        assert!(!text.contains("api_from"));
+    }
+
+    #[test]
+    fn no_controllers_group_keeps_nothing() {
+        let text = "groups:\n  workers:\n    role: worker\n";
+        assert_eq!(parse(text).unwrap(), None);
+        assert_eq!(with_api_from(text, Some(&strings(&OPEN))).unwrap(), None);
+        assert!(parse("groups:\n  c:\n    role: controller\n    api_from: x\n").is_err());
+    }
+
+    #[test]
+    fn writing_says_whether_it_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("groups.yaml");
+        assert!(write(&path, None).is_err());
+        fs::write(&path, GROUPS).unwrap();
+        assert!(!write(&path, None).unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), GROUPS);
+        let from = strings(&["198.51.100.9"]);
+        assert!(write(&path, Some(&from)).unwrap());
+        assert!(!write(&path, Some(&from)).unwrap());
+        assert_eq!(read(&path).unwrap().unwrap().api_from, Some(from));
+        assert_eq!(read(&dir.path().join("none.yaml")).unwrap(), None);
+    }
+
+    #[test]
+    fn the_clusters_copy_follows() {
+        let json = r#"{"controllers": {"role": "controller", "size": 3}, "w": {"role": "worker"}}"#;
+        let from = strings(&["198.51.100.9"]);
+        let new = config_with_api_from(json, Some(&from)).unwrap().unwrap();
+        let groups: serde_json::Value = serde_json::from_str(&new).unwrap();
+        assert_eq!(
+            groups["controllers"]["api_from"],
+            serde_json::json!(["198.51.100.9"])
+        );
+        assert!(groups["w"].get("api_from").is_none());
+        assert_eq!(config_with_api_from(&new, Some(&from)).unwrap(), None);
+        assert_eq!(config_with_api_from(json, None).unwrap(), None);
+        let back = config_with_api_from(&new, None).unwrap().unwrap();
+        assert!(!back.contains("api_from"));
+    }
+
+    #[test]
+    fn the_context_is_the_one_at_a_controller() {
+        let config: Value = serde_yaml::from_str(
+            "current-context: work\n\
+             clusters:\n- name: work\n  cluster: {server: https://192.0.2.1:6443}\n\
+             - name: core\n  cluster: {server: https://2.31.0.145:6443}\n\
+             - name: v6\n  cluster: {server: \"https://[2001:db8::1]:6443\"}\n\
+             contexts:\n- name: work\n  context: {cluster: work, user: work}\n\
+             - name: core\n  context: {cluster: core, user: core}\n\
+             - name: edge\n  context: {cluster: v6, user: v6}\n",
+        )
+        .unwrap();
+        let find = |ids: &[&str]| context_for(&config, &strings(ids));
+        assert_eq!(find(&["10.0.0.2", "2.31.0.145"]).as_deref(), Some("core"));
+        assert_eq!(find(&["2001:db8::1"]).as_deref(), Some("edge"));
+        assert_eq!(find(&["cp-9", "core"]).as_deref(), Some("core"));
+        assert_eq!(find(&["203.0.113.1"]), None);
+    }
+
+    #[test]
+    fn groups_live_by_context() {
+        assert_eq!(
+            groups_path(Path::new("/home/u"), "a/b"),
+            PathBuf::from("/home/u/.config/uzcode/kube/a_b/groups.yaml")
+        );
+    }
+}

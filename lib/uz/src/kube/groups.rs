@@ -153,7 +153,9 @@ pub struct Group {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub floating_ips: Vec<FloatingIp>,
     /// Controllers: who may reach the API besides the nodes and the
-    /// bastion (#60), as for `uz kube lock --from`.
+    /// bastion (#60), as for `uz kube lock --from`: addresses and CIDRs,
+    /// `[0.0.0.0/0, ::/0]` for anyone. `uz kube lock` keeps it here;
+    /// `lock`, `enable` and `replace` deliver it to the controllers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_from: Option<Vec<String>>,
 }
@@ -354,6 +356,19 @@ pub fn check_group(name: &str, group: &Group) -> Result<()> {
     }
     if group.api_from.is_some() && group.role != Role::Controller {
         return fail("api_from is for the controllers' group only".into());
+    }
+    for source in group.api_from.iter().flatten() {
+        let (addr, bits) = source.split_once('/').unwrap_or((source, ""));
+        let ok = addr.parse::<std::net::IpAddr>().is_ok_and(|ip| {
+            let max = if ip.is_ipv4() { 32 } else { 128 };
+            bits.is_empty() || bits.parse::<u8>().is_ok_and(|b| b <= max)
+        });
+        if !ok {
+            return fail(format!(
+                "api_from {source:?} is not an IP address or CIDR (uz kube lock --from \
+                 resolves host names)"
+            ));
+        }
     }
     for ip in &group.floating_ips {
         let allowed = match ip.purpose {
@@ -826,6 +841,22 @@ mod tests {
         workers.floating_ips.clear();
         workers.api_from = Some(vec!["home.example.net".into()]);
         assert!(err("workers", &workers).contains("api_from"));
+    }
+
+    #[test]
+    fn api_from_holds_addresses() {
+        let places = &["fsn1", "nbg1", "hel1"];
+        let mut controllers = group(Role::Controller, 3, vec![offer("hetzner", places)]);
+        controllers.api_from = Some(vec![
+            "198.51.100.9".into(),
+            "0.0.0.0/0".into(),
+            "::/0".into(),
+        ]);
+        check_group("controllers", &controllers).unwrap();
+        for bad in ["home.example.net", "10.0.0.0/33", "2001:db8::/129"] {
+            controllers.api_from = Some(vec![bad.into()]);
+            assert!(err("controllers", &controllers).contains("not an IP address or CIDR"));
+        }
     }
 
     #[test]
