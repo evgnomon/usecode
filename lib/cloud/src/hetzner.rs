@@ -9,9 +9,9 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    Auth, Call, FloatingIp, Labels, Price, ProviderResult, Server, ServerSpec, Volume, api_base,
-    auth, bad_request, call, existing_ssh_key, field, items, merged, opt_str, ssh_key_ids,
-    ssh_key_name, text, truthy,
+    Auth, Call, FloatingIp, Labels, Price, ProviderError, ProviderResult, Server, ServerSpec,
+    Volume, api_base, auth, bad_request, call, existing_ssh_key, field, items, merged, opt_str,
+    ssh_key_ids, ssh_key_name, text, truthy,
 };
 
 const PROVIDER: &str = "hetzner";
@@ -349,6 +349,42 @@ pub async fn list_images(credentials: &Value) -> ProviderResult<Vec<Value>> {
         .collect()
 }
 
+/// Wait for the action a request started (`{"action": {"id", "status"}}`)
+/// to finish, so the next request on the same resource isn't refused as
+/// `locked`: an assign shows in the Floating IP before it's done.
+async fn finish(auth: &Auth, started: &Value) -> ProviderResult<()> {
+    let Some(id) = started.pointer("/action/id").map(text) else {
+        return Ok(());
+    };
+    let mut status = started
+        .pointer("/action/status")
+        .map(text)
+        .unwrap_or_default();
+    for _ in 0..120 {
+        match status.as_str() {
+            "success" => return Ok(()),
+            "error" => {
+                return Err(ProviderError::Api {
+                    provider: PROVIDER,
+                    status: 500,
+                    code: None,
+                    detail: format!("action {id} failed"),
+                });
+            }
+            _ => {}
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let body = get(auth, &format!("/actions/{id}"), &[]).await?;
+        status = body.pointer("/action/status").map(text).unwrap_or_default();
+    }
+    Err(ProviderError::Api {
+        provider: PROVIDER,
+        status: 504,
+        code: None,
+        detail: format!("action {id} still running after a minute"),
+    })
+}
+
 /// Hetzner wants a server id as a number in a request body.
 fn numeric_id(id: &str) -> ProviderResult<Value> {
     id.parse::<u64>()
@@ -360,14 +396,14 @@ pub async fn power_off(credentials: &Value, server_id: &str) -> ProviderResult<(
     let auth = auth(PROVIDER, credentials)?;
     // A server that is gone is as off as it gets; one already off takes
     // the action as a no-op.
-    post(
+    let started = post(
         &auth,
         &format!("/servers/{server_id}/actions/poweroff"),
         None,
         &[201, 404],
     )
-    .await
-    .map(|_| ())
+    .await?;
+    finish(&auth, &started).await
 }
 
 pub async fn delete_server(credentials: &Value, server_id: &str) -> ProviderResult<()> {
@@ -419,26 +455,26 @@ pub async fn assign_floating_ip(
 ) -> ProviderResult<()> {
     let auth = auth(PROVIDER, credentials)?;
     let body = json!({"server": numeric_id(server_id)?});
-    post(
+    let started = post(
         &auth,
         &format!("/floating_ips/{ip_id}/actions/assign"),
         Some(&body),
         &[201],
     )
-    .await
-    .map(|_| ())
+    .await?;
+    finish(&auth, &started).await
 }
 
 pub async fn unassign_floating_ip(credentials: &Value, ip_id: &str) -> ProviderResult<()> {
     let auth = auth(PROVIDER, credentials)?;
-    post(
+    let started = post(
         &auth,
         &format!("/floating_ips/{ip_id}/actions/unassign"),
         None,
         &[201],
     )
-    .await
-    .map(|_| ())
+    .await?;
+    finish(&auth, &started).await
 }
 
 pub async fn list_volumes(credentials: &Value) -> ProviderResult<Vec<Volume>> {

@@ -16,7 +16,8 @@
 //! The Floating IP: `UZ_CLOUD_TEST_HETZNER_FLOATING_IP` or
 //! `UZ_CLOUD_TEST_UPCLOUD_FLOATING_IP`, an address set aside for this test.
 //! Without one, the test reserves one and tells you its address to set for
-//! the next run; nothing here deletes a Floating IP.
+//! the next run (on Hetzner it's found again by its label); nothing here
+//! deletes a Floating IP.
 //!
 //! Where: Hetzner's two servers go to `fsn1` and `nbg1` (one network zone,
 //! two locations), UpCloud's both to `UZ_CLOUD_TEST_UPCLOUD_ZONE` (default
@@ -122,6 +123,14 @@ async fn floating_ip(
             .unwrap_or_else(|| panic!("{var}={address} is not a Floating IP of this account")));
     }
     let labels: Labels = [("uzcode-test".to_string(), "cloud".to_string())].into();
+    // The one an earlier run reserved (Hetzner keeps labels on it).
+    if let Some(ip) = ips
+        .into_iter()
+        .find(|ip| ip.server.is_none() && labels.iter().all(|(k, v)| ip.labels.get(k) == Some(v)))
+    {
+        println!("  using Floating IP {} from an earlier run", ip.ip);
+        return Ok(ip);
+    }
     let ip = provider
         .create_floating_ip(creds, location, "uzcode-cloud-test", &labels)
         .await?;

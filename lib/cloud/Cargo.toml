@@ -22,7 +22,9 @@ reqwest = { workspace = true, features = ["json", "query", "rustls-no-provider",
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true
+# Waiting for a provider's actions, on the caller's runtime.
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 rustls-graviola = "0.4"
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
