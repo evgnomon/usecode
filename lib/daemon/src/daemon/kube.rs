@@ -94,6 +94,11 @@ pub struct Kube {
     to_note: Vec<(&'static str, &'static str)>,
     /// Whether waiting for k3s to note it was logged already.
     waiting: bool,
+    /// The node's name, once its settings are read.
+    node: String,
+    /// Whether the host is a controller, which places the servers that
+    /// joined ([`admit`]).
+    controller: bool,
 }
 
 impl Module for Kube {
@@ -108,6 +113,8 @@ impl Module for Kube {
             self.to_note.clear();
 
             let settings = Settings::load(kube::SETTINGS_PATH)?;
+            self.node = node_name(&settings);
+            self.controller = settings.enabled && !settings.agent;
             if settings.enabled {
                 run(&settings)?;
                 // A firewall that is off, or can't be read, locks
@@ -132,7 +139,7 @@ impl Module for Kube {
         }
         if !self.to_note.is_empty() {
             let said = said(&self.to_note);
-            match note(&self.to_note) {
+            match note(&self.node, &self.to_note) {
                 Ok(node) => {
                     eprintln!("kube: node {node} says {said}");
                     self.to_note.clear();
@@ -143,6 +150,9 @@ impl Module for Kube {
                 }
                 Err(_) => {}
             }
+        }
+        if self.controller && SERVER.active() {
+            admit()?;
         }
         Ok(())
     }
@@ -247,25 +257,154 @@ fn harden(settings: &Settings) -> Result<bool> {
 /// Put the annotations `notes` on this host's node; its name, as k3s
 /// names it, on success. With the kubelet's own credentials, which a
 /// worker has too and which may change its own Node and no other.
-fn note(notes: &[(&str, &str)]) -> Result<String> {
-    let node = fs::read_to_string("/proc/sys/kernel/hostname")
-        .ctx("read the hostname")?
+fn note(node: &str, notes: &[(&str, &str)]) -> Result<String> {
+    let mut args = vec!["annotate".to_string(), "--overwrite".into(), "node".into()];
+    args.push(node.to_string());
+    args.extend(notes.iter().map(|(key, state)| format!("{key}={state}")));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    kubectl(KUBELET_KUBECONFIG, &args)?;
+    Ok(node.to_string())
+}
+
+/// The name this host's node has: the one its settings give it, else
+/// the hostname, as k3s names it.
+fn node_name(settings: &Settings) -> String {
+    if !settings.node_name.is_empty() {
+        return settings.node_name.clone();
+    }
+    fs::read_to_string("/proc/sys/kernel/hostname")
+        .unwrap_or_default()
         .trim()
-        .to_lowercase();
+        .to_lowercase()
+}
+
+/// `k3s kubectl` with `kubeconfig`: its output, or what it said went
+/// wrong.
+fn kubectl(kubeconfig: &str, args: &[&str]) -> Result<String> {
     let out = Command::new(K3S_BIN)
-        .args(["kubectl", "--kubeconfig", KUBELET_KUBECONFIG])
-        .args(["annotate", "--overwrite", "node", &node])
-        .args(notes.iter().map(|(key, state)| format!("{key}={state}")))
+        .args([
+            "kubectl",
+            "--kubeconfig",
+            kubeconfig,
+            "--request-timeout=15s",
+        ])
+        .args(args)
         .stdin(Stdio::null())
         .output()
         .ctx("run k3s kubectl")?;
     if !out.status.success() {
         bail!(
-            "k3s kubectl annotate node {node}: {}",
+            "k3s kubectl {}: {}",
+            args.first().copied().unwrap_or_default(),
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    Ok(node)
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
+}
+
+/// The join records on a controller (the admin's kubeconfig reads
+/// kube-system's Secrets); none elsewhere.
+fn join_records() -> Result<Vec<kube::JoinRecord>> {
+    if !Path::new(kube::KUBECONFIG_PATH).exists() {
+        return Ok(Vec::new());
+    }
+    let label = kube::JOIN_LABEL;
+    let out = kubectl(
+        kube::KUBECONFIG_PATH,
+        &[
+            "-n",
+            "kube-system",
+            "get",
+            "secrets",
+            "-l",
+            label,
+            "-o",
+            "json",
+        ],
+    )?;
+    let secrets = serde_json::from_str(&out).ctx("parse the join records")?;
+    Ok(kube::join_records(&secrets))
+}
+
+/// The cluster's nodes as this node sees them (#92), read with the
+/// kubelet's credentials, which may list the Nodes; on a controller, with
+/// the servers on their way in ([`kube::JoinRecord`]) too. `None` while
+/// the host is no node, or k3s doesn't answer.
+pub fn live_members(settings: &Settings) -> Option<kube::Members> {
+    if !settings.enabled || !Path::new(KUBELET_KUBECONFIG).exists() {
+        return None;
+    }
+    let out = kubectl(KUBELET_KUBECONFIG, &["get", "nodes", "-o", "json"]).ok()?;
+    let nodes = serde_json::from_str(&out).ok()?;
+    let joins = if settings.agent {
+        Vec::new()
+    } else {
+        join_records().unwrap_or_default()
+    };
+    Some(kube::members(&nodes, &joins, &node_name(settings), now()))
+}
+
+/// On a controller: put each server that joined in its zone, as `uz kube
+/// enable --zone` does (the zone label is the admin's, ServiceLB answers
+/// on the ingress nodes alone), then delete its join record, which is
+/// its token, so nobody joins with it again. Records nobody used in time
+/// go too. Every controller does it; whichever is first wins, the rest
+/// find nothing to do.
+fn admit() -> Result<()> {
+    let records = join_records()?;
+    if records.is_empty() {
+        return Ok(());
+    }
+    let out = kubectl(kube::KUBECONFIG_PATH, &["get", "nodes", "-o", "json"])?;
+    let nodes = serde_json::from_str(&out).ctx("parse the nodes")?;
+    let admin = |args: &[&str]| kubectl(kube::KUBECONFIG_PATH, args);
+    for step in kube::admissions(&records, &nodes, now()) {
+        match step {
+            kube::Admit::Place { node, zone, secret } => {
+                if !zone.is_empty() {
+                    let label = format!("{}={zone}", kube::ZONE_LABEL);
+                    admin(&["label", "node", &node, &label, "--overwrite"])?;
+                }
+                if zone == kube::ZONE_INGRESS {
+                    let lb = format!("{}=true", kube::ENABLE_LB_LABEL);
+                    admin(&["label", "node", &node, &lb, "--overwrite"])?;
+                }
+                admin(&[
+                    "-n",
+                    "kube-system",
+                    "delete",
+                    "secret",
+                    &secret,
+                    "--ignore-not-found",
+                ])?;
+                let zone = if zone.is_empty() {
+                    "no zone".into()
+                } else {
+                    format!("zone {zone}")
+                };
+                eprintln!("kube: node {node} joined; in {zone}, its join token deleted");
+            }
+            kube::Admit::Expire { node, secret } => {
+                admin(&[
+                    "-n",
+                    "kube-system",
+                    "delete",
+                    "secret",
+                    &secret,
+                    "--ignore-not-found",
+                ])?;
+                eprintln!("kube: {node} didn't join in time; its join token deleted");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What `notes` say, for the log: "its SSH is locked, its API is open".

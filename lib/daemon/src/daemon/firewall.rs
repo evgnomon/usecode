@@ -77,6 +77,9 @@ pub struct Firewall {
     resolved: BTreeMap<String, Vec<String>>,
     /// Whether the settings kept the rules on stop when last read.
     keep: bool,
+    /// The cluster's nodes when they were last read (#92); kept while k3s
+    /// doesn't answer, so a hiccup doesn't lock the other nodes out.
+    members: Option<kube::Members>,
 }
 
 impl Module for Firewall {
@@ -89,14 +92,20 @@ impl Module for Firewall {
         self.keep = settings.kept_on_stop();
         let cfg = Config::load(config::DEFAULT_PATH)?;
         self.resolve(&settings.names(&cfg));
-        let stamp = Stamp::now(self.resolved.clone());
+        let delivered = kube::Settings::load(kube::SETTINGS_PATH)?;
+        self.follow(&delivered);
+        let stamp = Stamp::now(self.resolved.clone(), self.members.clone());
         if !force && self.converged.as_ref() == Some(&stamp) {
             return Ok(());
         }
         self.converged = None;
 
-        // The pod guard goes with k3s, firewall on or off.
-        let kube = kube::Settings::load(kube::SETTINGS_PATH)?;
+        // The pod guard goes with k3s, firewall on or off. The nodes are
+        // the ones `uz kube` delivered and the ones the cluster has now.
+        let kube = match &self.members {
+            Some(members) => delivered.with_members(members),
+            None => delivered,
+        };
         if !kube.untrusted_pods.is_empty() {
             fw::prepare()?;
         }
@@ -168,6 +177,31 @@ impl Module for Firewall {
 }
 
 impl Firewall {
+    /// Read the cluster's nodes again, saying who came and who went.
+    fn follow(&mut self, kube: &kube::Settings) {
+        if !kube.enabled {
+            self.members = None;
+            return;
+        }
+        let Some(now) = crate::daemon::kube::live_members(kube) else {
+            return;
+        };
+        let before = self
+            .members
+            .as_ref()
+            .map(|m| m.peers.clone())
+            .unwrap_or_default();
+        let came: Vec<&String> = now.peers.iter().filter(|p| !before.contains(p)).collect();
+        let went: Vec<&String> = before.iter().filter(|p| !now.peers.contains(p)).collect();
+        if !came.is_empty() && self.members.is_some() {
+            eprintln!("firewall: the cluster's nodes let in: {}", join(&came));
+        }
+        if !went.is_empty() {
+            eprintln!("firewall: no longer nodes of the cluster: {}", join(&went));
+        }
+        self.members = Some(now);
+    }
+
     /// Look `names` up again, keeping the last answer of one that has
     /// none now, and forgetting names no longer asked for.
     fn resolve(&mut self, names: &[String]) {
@@ -198,6 +232,14 @@ impl Firewall {
             }
         }
     }
+}
+
+fn join(items: &[&String]) -> String {
+    items
+        .iter()
+        .map(|s| s.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Sources as the journal tells them: a name with the addresses it has.
@@ -240,13 +282,17 @@ fn enabled(unit: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// When the files the firewall depends on last changed, and what the
-/// names among its sources resolved to.
+/// When the files the firewall depends on last changed, what the names
+/// among its sources resolved to, and the cluster's nodes.
 #[derive(PartialEq, Eq)]
-struct Stamp([Option<SystemTime>; 3], BTreeMap<String, Vec<String>>);
+struct Stamp(
+    [Option<SystemTime>; 3],
+    BTreeMap<String, Vec<String>>,
+    Option<kube::Members>,
+);
 
 impl Stamp {
-    fn now(resolved: BTreeMap<String, Vec<String>>) -> Stamp {
+    fn now(resolved: BTreeMap<String, Vec<String>>, members: Option<kube::Members>) -> Stamp {
         let mtime = |p: &str| fs::metadata(p).and_then(|m| m.modified()).ok();
         Stamp(
             [
@@ -255,6 +301,7 @@ impl Stamp {
                 mtime(kube::SETTINGS_PATH),
             ],
             resolved,
+            members,
         )
     }
 }

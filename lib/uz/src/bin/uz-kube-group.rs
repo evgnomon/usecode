@@ -14,6 +14,7 @@ use uz::kube::groups::{
     self, CONFIG, Groups, NAMESPACE, check_groups, groups_from_config, groups_path,
     parse_group_nodes, providers_used, read_groups, report, write_groups,
 };
+use uz::kube::join::{self, JOIN_ADDRESS_ANNOTATION, Release, Token};
 use uz::kube::remote::{kubectl, kubectl_stdin};
 
 /// Node groups: every node of the cluster in a group that keeps itself at
@@ -52,6 +53,44 @@ enum Command {
     Save,
     /// Check the groups in the user config, touching nothing.
     Check,
+    /// Make a new node of GROUP: a server that joins the cluster by itself
+    /// on first boot. Its user-data installs uzcoded and hands it a join
+    /// bundle (a one-hour, single-use token, a controller, its zone, group
+    /// and location labels, and the group's Floating IPs); the
+    /// controllers let the server in by its address until its node is
+    /// there, then put it in its zone and delete the token. Workers and
+    /// ingress only; the autoscaler does the same on its own (#93).
+    Add {
+        /// The group, as in groups.yaml.
+        group: String,
+        /// One of the group's providers [default: its first].
+        #[arg(long)]
+        provider: Option<String>,
+        /// One of the provider's locations in the group [default: the one
+        /// with the fewest of the group's nodes].
+        #[arg(long)]
+        location: Option<String>,
+        /// The server's and node's name [default: GROUP-xxxxxx].
+        #[arg(long)]
+        name: Option<String>,
+        /// The uzcoded release the server installs, e.g. v0.4.5 [default:
+        /// this uz's, else the latest].
+        #[arg(long, value_name = "TAG")]
+        release: Option<String>,
+        /// Return once the server is made, without waiting for its node.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// Take a node of a group away for good: drain it (PDBs respected),
+    /// delete its Node, and delete its server at its provider. The group
+    /// isn't told to be smaller, so the autoscaler makes another.
+    Remove {
+        /// The node, as `kubectl get nodes` names it.
+        node: String,
+        /// Delete it without draining it first.
+        #[arg(long)]
+        no_drain: bool,
+    },
 }
 
 const EXAMPLES: &str = "\
@@ -60,6 +99,9 @@ Examples:
   uz kube group check           is groups.yaml right?
   uz kube group apply           deliver it to the cluster
   uz kube group save            take back what the cluster has
+  uz kube group add ci          one more node of ci, joining on first boot
+  uz kube group add workers --provider upcloud --location de-fra1
+  uz kube group remove ci-3f9a1c   drain it, delete its node and server
 
 A group in groups.yaml:
 
@@ -112,6 +154,22 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Apply { no_tokens } => apply(&context, no_tokens).await,
         Command::Save => save(&context).await,
         Command::Check => check(&context),
+        Command::Add {
+            group,
+            provider,
+            location,
+            name,
+            release,
+            no_wait,
+        } => {
+            let at = Place {
+                provider: provider.as_deref(),
+                location: location.as_deref(),
+                name,
+            };
+            add(&context, &group, at, release.as_deref(), !no_wait).await
+        }
+        Command::Remove { node, no_drain } => remove(&context, &node, !no_drain).await,
     }
 }
 
@@ -239,6 +297,308 @@ async fn save(context: &str) -> Result<()> {
         "{} group(s) of {context} in {}",
         groups.len(),
         path.display()
+    );
+    Ok(())
+}
+
+/// Where `add` puts the new node, and what it calls it.
+struct Place<'a> {
+    provider: Option<&'a str>,
+    location: Option<&'a str>,
+    name: Option<String>,
+}
+
+/// How long `add` waits for the new node to be Ready in its zone.
+const JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+fn epoch() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
+}
+
+async fn add(
+    context: &str,
+    group_name: &str,
+    at: Place<'_>,
+    release: Option<&str>,
+    wait: bool,
+) -> Result<()> {
+    let groups = match cluster_groups(context).await? {
+        Some(groups) => groups,
+        None => read_groups(&path(context)?)?,
+    };
+    let group = groups.get(group_name).with_context(|| {
+        format!(
+            "{context} has no group {group_name}; the groups are: {}",
+            groups.keys().cloned().collect::<Vec<_>>().join(", ")
+        )
+    })?;
+    join::joins_as_agent(group_name, group)?;
+
+    let nodes: Value =
+        serde_json::from_str(&kubectl(context, &["get", "nodes", "-o", "json"]).await?)
+            .context("reading the cluster's nodes")?;
+    let now = chrono::Utc::now().timestamp();
+    let members = parse_group_nodes(&nodes, now);
+    let (offer, location) = join::place(group, at.provider, at.location, |p, l| {
+        members
+            .iter()
+            .filter(|n| n.group.as_deref() == Some(group_name))
+            .filter(|n| n.provider.as_deref() == Some(p) && n.location.as_deref() == Some(l))
+            .count()
+    })?;
+    let name = match at.name {
+        Some(name) => name,
+        None => format!("{group_name}-{}", join::random_text(6)?),
+    };
+    let fits = name.len() <= 63
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !fits {
+        bail!("{name:?} can't name a server and a node: up to 63 lowercase letters, digits and -");
+    }
+    if members.iter().any(|n| n.name == name) {
+        bail!("{context} has a node called {name} already");
+    }
+    let cluster = join::cluster(&nodes)?;
+    let cacerts = kubectl(context, &["get", "--raw", "/cacerts"]).await?;
+    let ca_hash = join::ca_hash(cacerts.as_bytes());
+    let release = Release::fetch(release).await?;
+    let credentials = uz::vm::cloud_credentials(&offer.name)?;
+    let provider = cloud::Provider::parse(&offer.name).map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    let node = join::Node {
+        name: name.clone(),
+        group_name,
+        group,
+        provider: &offer.name,
+        location: &location,
+    };
+    let token = Token::new()?;
+    let bundle = join::bundle(&node, &cluster, &token.k3s(&ca_hash))?;
+    let user_data = join::user_data(&bundle, &release);
+    let record = join::record(&token, &node, epoch());
+    kubectl_stdin(context, &["create", "-f", "-"], &record.to_string())
+        .await
+        .context("making the join token")?;
+    let secret = token.secret_name();
+    let forget = || async {
+        let _ = kubectl(
+            context,
+            &[
+                "-n",
+                "kube-system",
+                "delete",
+                "secret",
+                &secret,
+                "--ignore-not-found",
+            ],
+        )
+        .await;
+    };
+
+    let ssh_public_key = home()
+        .ok()
+        .and_then(|h| std::fs::read_to_string(h.join(".ssh/id_ed25519.pub")).ok())
+        .map(|k| k.trim().to_string());
+    let spec = cloud::ServerSpec {
+        provider: offer.name.clone(),
+        name: name.clone(),
+        server_type: offer.server_type.clone(),
+        image: group.image.clone(),
+        location: Some(location.clone()),
+        ssh_public_key,
+        user_data: Some(user_data),
+        labels: [
+            ("uzcode-group".to_string(), group_name.to_string()),
+            ("uzcode-template".to_string(), group.template()),
+        ]
+        .into(),
+        ..cloud::ServerSpec::default()
+    };
+    println!(
+        "making {name}: {} {} in {location}, uzcoded {}, joining {}",
+        offer.name, offer.server_type, release.tag, cluster.server
+    );
+    let started = std::time::Instant::now();
+    let server = match provider.create_server(&credentials, &spec).await {
+        Ok(server) => server,
+        Err(e) => {
+            forget().await;
+            bail!("making {name} on {}: {e}", offer.name);
+        }
+    };
+    let addresses: Vec<String> = server
+        .public_ip4
+        .iter()
+        .chain(&server.public_ip6)
+        .map(|a| a.split('/').next().unwrap_or(a).to_string())
+        .filter(|a| a.parse::<std::net::IpAddr>().is_ok())
+        .collect();
+    if addresses.is_empty() {
+        eprintln!(
+            "warning: {} gave {name} no address yet; the controllers won't let it in \
+             until its join record has one ({JOIN_ADDRESS_ANNOTATION})",
+            offer.name
+        );
+    } else {
+        let note = format!("{JOIN_ADDRESS_ANNOTATION}={}", addresses.join(","));
+        kubectl(
+            context,
+            &[
+                "-n",
+                "kube-system",
+                "annotate",
+                "secret",
+                &secret,
+                &note,
+                "--overwrite",
+            ],
+        )
+        .await
+        .context("writing the server's address on its join record")?;
+    }
+    println!(
+        "{name} is made ({}); it joins on first boot",
+        if addresses.is_empty() {
+            "no address yet".to_string()
+        } else {
+            addresses.join(", ")
+        }
+    );
+    if !wait {
+        println!("follow it with: kubectl get node {name} -w");
+        return Ok(());
+    }
+    let zone = node.zone().to_string();
+    loop {
+        if started.elapsed() > JOIN_TIMEOUT {
+            bail!(
+                "{name} isn't a Ready node in {} after {} minutes; ssh root@{} and \
+                 journalctl -u uzcode -u k3s-agent",
+                if zone.is_empty() {
+                    "the cluster"
+                } else {
+                    &zone
+                },
+                JOIN_TIMEOUT.as_secs() / 60,
+                addresses.first().map(String::as_str).unwrap_or("?")
+            );
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        let out = kubectl(
+            context,
+            &["get", "node", &name, "--ignore-not-found", "-o", "json"],
+        )
+        .await;
+        let Ok(out) = out else { continue };
+        if out.trim().is_empty() {
+            continue;
+        }
+        let Ok(n) = serde_json::from_str::<Value>(&out) else {
+            continue;
+        };
+        let ready = n["status"]["conditions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|c| c["type"] == "Ready" && c["status"] == "True");
+        let placed = zone.is_empty()
+            || n["metadata"]["labels"]["node-restriction.kubernetes.io/zone"].as_str()
+                == Some(&zone);
+        if ready && placed {
+            let secs = started.elapsed().as_secs();
+            println!(
+                "{name} is a Ready node{} {}m{:02}s after it was made",
+                if zone.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in zone {zone}")
+                },
+                secs / 60,
+                secs % 60
+            );
+            return Ok(());
+        }
+    }
+}
+
+async fn remove(context: &str, name: &str, drain: bool) -> Result<()> {
+    let out = kubectl(
+        context,
+        &["get", "node", name, "--ignore-not-found", "-o", "json"],
+    )
+    .await?;
+    let node: Option<Value> = (!out.trim().is_empty())
+        .then(|| serde_json::from_str(&out))
+        .transpose()
+        .context("reading the node")?;
+    let label = |key: &str| {
+        node.as_ref()
+            .and_then(|n| n["metadata"]["labels"][key].as_str())
+            .map(str::to_string)
+    };
+    if label("node-role.kubernetes.io/control-plane").is_some() {
+        bail!("{name} is a controller: `uz kube remove {name}` takes it out of etcd first (#101)");
+    }
+    let provider_name = label(groups::PROVIDER_LABEL);
+    if node.is_some() {
+        if drain {
+            println!("draining {name}");
+            kubectl(
+                context,
+                &[
+                    "drain",
+                    name,
+                    "--ignore-daemonsets",
+                    "--delete-emptydir-data",
+                    "--timeout=10m",
+                ],
+            )
+            .await
+            .with_context(|| format!("draining {name} (--no-drain skips it)"))?;
+        }
+        kubectl(context, &["delete", "node", name, "--wait=false"]).await?;
+        println!("{name}: node deleted");
+    }
+    // The node says its provider; one that's gone already is looked for
+    // at every provider the groups use.
+    let providers: Vec<String> = match provider_name {
+        Some(p) => vec![p],
+        None => match cluster_groups(context).await? {
+            Some(groups) => providers_used(&groups).into_iter().collect(),
+            None => vec!["hetzner".into(), "upcloud".into()],
+        },
+    };
+    for p in &providers {
+        let Ok(provider) = cloud::Provider::parse(p) else {
+            continue;
+        };
+        let credentials = uz::vm::cloud_credentials(p)?;
+        let servers = provider
+            .list_servers(&credentials)
+            .await
+            .map_err(|e| anyhow::anyhow!("listing {p}'s servers: {e}"))?;
+        if let Some(server) = servers.iter().find(|s| s.name == name) {
+            provider
+                .delete_server(&credentials, &server.id)
+                .await
+                .map_err(|e| anyhow::anyhow!("deleting {name} at {p}: {e}"))?;
+            println!("{name}: server deleted at {p}");
+            return Ok(());
+        }
+    }
+    if node.is_none() {
+        bail!("{context} has no node {name}, and no provider a server called that");
+    }
+    eprintln!(
+        "note: no server called {name} at {}",
+        providers.join(" or ")
     );
     Ok(())
 }

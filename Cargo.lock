@@ -5576,6 +5576,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "toml",
  "unicode-width",
  "zeroize",
 ]

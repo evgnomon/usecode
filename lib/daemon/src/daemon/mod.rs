@@ -19,6 +19,7 @@
 //! logged the same way. Adding a feature is adding a module here, not a
 //! new service or a new binary.
 
+pub mod address;
 pub mod callhome;
 pub mod control;
 pub mod firewall;
@@ -58,6 +59,7 @@ pub trait Module {
 fn modules() -> Vec<Box<dyn Module>> {
     vec![
         Box::new(mesh::Mesh::default()),
+        Box::new(address::Address::default()),
         Box::new(firewall::Firewall::default()),
         Box::new(ssh::Ssh::default()),
         Box::new(kube::Kube::default()),

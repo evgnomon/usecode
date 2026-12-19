@@ -13,6 +13,7 @@
 pub mod cloudflare;
 pub mod cluster;
 pub mod groups;
+pub mod join;
 pub mod oci;
 pub mod probe;
 pub mod remote;

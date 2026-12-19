@@ -153,11 +153,13 @@ starts it, and keeps it running.
                               cluster: each node, namespace and the
                               busiest pods, next to what they request;
                               `uz kube usage -h`
-  group [ls|check|apply|save] the node groups (ADR-0002): every node in a
+  group [ls|check|apply|save|add]
+                              the node groups (ADR-0002): every node in a
                               group that keeps itself at its size. They
                               live in ~/.config/uzcode/kube/<context>/
                               groups.yaml; apply delivers them to the
-                              cluster, save takes them back.
+                              cluster, save takes them back, add makes a
+                              node that joins by itself on first boot.
                               `uz kube group -h`
 
 HOST is an inventory name or any ssh destination ([USER@]HOST or an alias

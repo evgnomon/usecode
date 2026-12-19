@@ -21,6 +21,10 @@
 //! And calling home: the [`crate::callhome::Settings`] `uz daemon register`
 //! hands a host, a one-time token to register with uzcode.ai.
 //!
+//! And the host's own addresses: the [`crate::address::Settings`] with the
+//! Floating IPs of its group, which the join bundle of a group's node
+//! carries (`uz kube group add`, #91) along with its Kubernetes settings.
+//!
 //! The file can hold a private key: it only ever sits in 0700
 //! directories, and is removed again once join has run.
 
@@ -55,6 +59,10 @@ pub struct Bundle {
     /// `uz daemon register` delivered them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callhome: Option<callhome::Settings>,
+    /// The Floating IPs of the host's group, which it answers on, when its
+    /// join bundle gave them (`uz kube group add`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<crate::address::Settings>,
 }
 
 impl Bundle {
@@ -148,6 +156,38 @@ fn config_header(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `uz kube group add` puts in a new server's user-data
+    /// (`uz::kube::join::bundle`, whose test checks the same shape).
+    #[test]
+    fn a_groups_join_bundle_decodes() {
+        let text = r#"host = "ci-3f9a1c"
+
+[kube]
+enabled = true
+agent = true
+server = "https://2.31.7.49:6443"
+token = "K10abc::abcdef.0123456789abcdef"
+version = "v1.36.5+k3s1"
+peers = ["2.31.0.145", "2.31.7.49"]
+controllers = ["2.31.0.145", "2.31.7.49"]
+hardened = true
+zone = "ci"
+node_name = "ci-3f9a1c"
+labels = ["uzcode.ai/group=ci", "uzcode.ai/template=0a1b2c3d4e", "uzcode.ai/provider=hetzner", "topology.kubernetes.io/region=fsn1", "topology.kubernetes.io/zone=fsn1"]
+
+[address]
+floating_ips = ["203.0.113.7"]
+"#;
+        let bundle: Bundle = toml::from_str(text).unwrap();
+        let kube = bundle.kube.unwrap();
+        kube.validate().unwrap();
+        assert!(kube.agent && kube.hardened);
+        assert_eq!(kube.node_name, "ci-3f9a1c");
+        assert_eq!(kube.labels.len(), 5);
+        assert_eq!(kube.controllers.unwrap().len(), 2);
+        assert_eq!(bundle.address.unwrap().floating_ips, ["203.0.113.7"]);
+    }
 
     #[test]
     fn a_mesh_bundle_without_a_firewall_section_still_decodes() {

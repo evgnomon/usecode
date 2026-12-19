@@ -12,6 +12,7 @@
 #[macro_use]
 pub mod error;
 
+pub mod address;
 pub mod app;
 pub mod apply;
 pub mod bundle;

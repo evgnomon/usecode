@@ -81,6 +81,9 @@ pub fn join(bundle_path: &str) -> Result<()> {
     if let Some(s) = &bundle.callhome {
         changed |= callhome::accept(s).ctx("callhome")?;
     }
+    if let Some(s) = &bundle.address {
+        changed |= crate::address::accept(s).ctx("address")?;
+    }
 
     if !changed {
         println!("{}: already up to date", bundle.host);

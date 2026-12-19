@@ -173,6 +173,255 @@ pub struct Settings {
     /// pod talking to its host, so this is the host's own wall.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub untrusted_pods: Vec<String>,
+    /// The name the node registers under (k3s's `node-name`); the
+    /// hostname when empty. A node of a group (ADR-0002) is named by
+    /// whoever made its server, and its join record says so.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub node_name: String,
+    /// Labels the node registers with (k3s's `node-label`), as
+    /// `key=value`: a group's node says its group, template, provider and
+    /// location ([`GROUP_LABEL`], [`REGION_LABEL`], ...). Only what a
+    /// kubelet may set on itself: nothing under kubernetes.io or k8s.io but
+    /// the topology labels. Its zone ([`ZONE_LABEL`]) is the admin's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+}
+
+/// The group a node is in, the hash of the group's template it was made
+/// from, and the provider it runs on (ADR-0002; `uz::kube::groups`).
+pub const GROUP_LABEL: &str = "uzcode.ai/group";
+pub const TEMPLATE_LABEL: &str = "uzcode.ai/template";
+pub const PROVIDER_LABEL: &str = "uzcode.ai/provider";
+/// The provider location a node runs in (`fsn1`, `de-fra1`), and the
+/// place within it, for placement (#105).
+pub const REGION_LABEL: &str = "topology.kubernetes.io/region";
+pub const TOPOLOGY_ZONE_LABEL: &str = "topology.kubernetes.io/zone";
+
+/// Labels under these domains a kubelet may set on its own node: the
+/// NodeRestriction plugin refuses any other kubernetes.io or k8s.io label,
+/// and the kubelet won't start with one.
+const KUBELET_LABELS: [&str; 5] = [
+    "topology.kubernetes.io/region",
+    "topology.kubernetes.io/zone",
+    "kubernetes.io/arch",
+    "kubernetes.io/os",
+    "node.kubernetes.io/instance-type",
+];
+
+/// Whether a kubelet may give its own node the label `key`.
+fn kubelet_may_set(key: &str) -> bool {
+    let domain = key.split_once('/').map(|(d, _)| d).unwrap_or_default();
+    let restricted = ["kubernetes.io", "k8s.io"]
+        .iter()
+        .any(|d| domain == *d || domain.ends_with(&format!(".{d}")));
+    !restricted
+        || KUBELET_LABELS.contains(&key)
+        || domain == "kubelet.kubernetes.io"
+        || domain == "node.kubernetes.io"
+}
+
+/// The label a server's join record carries ([`JoinRecord`]): the name of
+/// the node it lets join. On a bootstrap token's Secret in kube-system, so
+/// the record and the token are one thing, gone together.
+pub const JOIN_LABEL: &str = "uzcode.ai/join";
+/// The join record's annotations: the server's addresses (comma
+/// separated), the zone its node goes in, and when it expires (seconds
+/// since the epoch; the token's own `expiration` says the same to k3s).
+pub const JOIN_ADDRESS_ANNOTATION: &str = "uzcode.ai/address";
+pub const JOIN_ZONE_ANNOTATION: &str = "uzcode.ai/zone";
+pub const JOIN_EXPIRES_ANNOTATION: &str = "uzcode.ai/expires";
+
+/// The label k3s gives a controller's node. A kubelet can't set it on
+/// itself, so it says who is a controller.
+pub const CONTROL_PLANE_LABEL: &str = "node-role.kubernetes.io/control-plane";
+
+/// A server on its way into the cluster (#91): whoever made it (`uz kube
+/// group add`, the autoscaler) made a bootstrap token for it, single use
+/// and short-lived, and wrote down where the server is and which zone its
+/// node goes in. The controllers let it in by that address until its node
+/// is there, then put the node in its zone and delete the record, which
+/// is the token: nobody joins with it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinRecord {
+    /// The bootstrap token's Secret, in kube-system.
+    pub secret: String,
+    pub node: String,
+    pub addresses: Vec<String>,
+    pub zone: String,
+    /// Seconds since the epoch; 0 for never (a record we didn't write).
+    pub expires: u64,
+}
+
+impl JoinRecord {
+    pub fn expired(&self, now: u64) -> bool {
+        self.expires != 0 && self.expires <= now
+    }
+}
+
+/// The join records in `kubectl get secrets -n kube-system -l
+/// uzcode.ai/join -o json`.
+pub fn join_records(secrets: &serde_json::Value) -> Vec<JoinRecord> {
+    let items = secrets["items"].as_array().cloned().unwrap_or_default();
+    items
+        .iter()
+        .filter_map(|s| {
+            let meta = &s["metadata"];
+            let node = meta["labels"][JOIN_LABEL].as_str()?.to_string();
+            let note = |key: &str| meta["annotations"][key].as_str().unwrap_or_default();
+            Some(JoinRecord {
+                secret: meta["name"].as_str()?.to_string(),
+                node,
+                addresses: note(JOIN_ADDRESS_ANNOTATION)
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|a| a.parse::<IpAddr>().is_ok())
+                    .map(str::to_string)
+                    .collect(),
+                zone: note(JOIN_ZONE_ANNOTATION).to_string(),
+                expires: note(JOIN_EXPIRES_ANNOTATION).parse().unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+/// The cluster's nodes as the firewall sees them (#92): who to let in,
+/// read from the Nodes (and, on a controller, the join records) instead of
+/// a list delivered by hand, so a node that joins by itself is let in by
+/// every other one, and one that's gone is let go.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Members {
+    /// Every other node's addresses, and the servers on their way in.
+    pub peers: Vec<String>,
+    /// Which of them are controllers.
+    pub controllers: Vec<String>,
+    /// Which of them are in an untrusted zone ([`UNTRUSTED_ZONES`]).
+    pub untrusted: Vec<String>,
+    /// The pod ranges of the nodes in an untrusted zone.
+    pub untrusted_pods: Vec<String>,
+}
+
+/// The [`Members`] in `kubectl get nodes -o json` and the join records
+/// `joins` (those not yet expired at `now`), leaving out the addresses of
+/// the node called `own` (but not its pods, when it's untrusted). A node is untrusted when its zone label, its zone taint (which
+/// it registers with, before it has the label) or its join record says an
+/// untrusted zone.
+pub fn members(nodes: &serde_json::Value, joins: &[JoinRecord], own: &str, now: u64) -> Members {
+    let mut m = Members::default();
+    let push = |list: &mut Vec<String>, item: &str| {
+        if !list.iter().any(|i| i == item) {
+            list.push(item.to_string());
+        }
+    };
+    let items = nodes["items"].as_array().cloned().unwrap_or_default();
+    for node in &items {
+        let name = node["metadata"]["name"].as_str().unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        // The node's own pods are guarded like any other's, but it doesn't
+        // let itself in.
+        let itself = name == own;
+        let labels = &node["metadata"]["labels"];
+        let controller = labels[CONTROL_PLANE_LABEL].as_str() == Some("true");
+        let taint_zone = node["spec"]["taints"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|t| t["key"].as_str() == Some(ZONE_TAINT_KEY))
+            .and_then(|t| t["value"].as_str());
+        let record_zone = joins
+            .iter()
+            .find(|j| j.node == name)
+            .map(|j| j.zone.as_str());
+        let untrusted = [labels[ZONE_LABEL].as_str(), taint_zone, record_zone]
+            .iter()
+            .flatten()
+            .any(|z| UNTRUSTED_ZONES.contains(z));
+        let addresses = node["status"]["addresses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| matches!(a["type"].as_str(), Some("InternalIP" | "ExternalIP")))
+            .filter_map(|a| a["address"].as_str())
+            .filter(|a| a.parse::<IpAddr>().is_ok());
+        for addr in addresses.filter(|_| !itself) {
+            push(&mut m.peers, addr);
+            if controller {
+                push(&mut m.controllers, addr);
+            }
+            if untrusted {
+                push(&mut m.untrusted, addr);
+            }
+        }
+        if untrusted {
+            let ranges = node["spec"]["podCIDRs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(std::iter::once(&node["spec"]["podCIDR"]))
+                .filter_map(|r| r.as_str())
+                .filter(|r| parse_cidr(r).is_ok())
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            for range in ranges {
+                push(&mut m.untrusted_pods, &range);
+            }
+        }
+    }
+    for join in joins.iter().filter(|j| !j.expired(now) && j.node != own) {
+        for addr in &join.addresses {
+            push(&mut m.peers, addr);
+            if UNTRUSTED_ZONES.contains(&join.zone.as_str()) {
+                push(&mut m.untrusted, addr);
+            }
+        }
+    }
+    m
+}
+
+/// What a controller does about a join record ([`admissions`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Admit {
+    /// The node is there: put it in its zone (none for an empty one) and
+    /// delete the record, which is its token.
+    Place {
+        node: String,
+        zone: String,
+        secret: String,
+    },
+    /// Nobody joined with it in time: delete it.
+    Expire { node: String, secret: String },
+}
+
+/// What to do about each join record, given the Nodes in `kubectl get
+/// nodes -o json`, at `now`. A record whose node isn't there and that
+/// hasn't expired waits.
+pub fn admissions(records: &[JoinRecord], nodes: &serde_json::Value, now: u64) -> Vec<Admit> {
+    let names: Vec<&str> = nodes["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n["metadata"]["name"].as_str())
+        .collect();
+    records
+        .iter()
+        .filter_map(|r| {
+            if names.contains(&r.node.as_str()) {
+                Some(Admit::Place {
+                    node: r.node.clone(),
+                    zone: r.zone.clone(),
+                    secret: r.secret.clone(),
+                })
+            } else if r.expired(now) {
+                Some(Admit::Expire {
+                    node: r.node.clone(),
+                    secret: r.secret.clone(),
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 /// The zones a worker can be in (ADR-0001): `ingress` runs the edge
@@ -516,7 +765,50 @@ impl Settings {
         if !self.zone.is_empty() && !self.agent {
             bail!("only a worker is put in a zone; the controllers are a zone of their own");
         }
+        for label in &self.labels {
+            let Some((key, _)) = label.split_once('=') else {
+                bail!("label {label:?} should look like key=value");
+            };
+            if key.is_empty() || !kubelet_may_set(key) {
+                bail!(
+                    "label {label:?} is not one a node may set on itself (nothing under \
+                     kubernetes.io or k8s.io but the topology labels); the admin sets it"
+                );
+            }
+        }
+        if self
+            .node_name
+            .contains(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.'))
+        {
+            bail!("node_name {:?} is not a node name", self.node_name);
+        }
         Ok(())
+    }
+
+    /// These settings with the cluster's [`Members`] added: the nodes it
+    /// has now, besides the ones `uz kube` delivered. Nothing changes
+    /// while the node isn't one, or the cluster said nothing.
+    pub fn with_members(&self, m: &Members) -> Settings {
+        let mut s = self.clone();
+        if !s.enabled || *m == Members::default() {
+            return s;
+        }
+        let add = |list: &mut Vec<String>, items: &[String]| {
+            for item in items {
+                if !list.contains(item) {
+                    list.push(item.clone());
+                }
+            }
+        };
+        add(&mut s.peers, &m.peers);
+        add(&mut s.untrusted, &m.untrusted);
+        add(&mut s.untrusted_pods, &m.untrusted_pods);
+        // The cluster always knows its controllers, so the nodes are let in
+        // by role from now on, even where `uz kube` never said which.
+        if !m.controllers.is_empty() {
+            add(s.controllers.get_or_insert_with(Vec::new), &m.controllers);
+        }
+        s
     }
 }
 
@@ -539,6 +831,17 @@ pub fn k3s_config(settings: &Settings, cfg: &Config) -> Result<String> {
     }
     if !settings.token.is_empty() {
         set("token", settings.token.as_str().into());
+    }
+    if !settings.node_name.is_empty() {
+        set("node-name", settings.node_name.as_str().into());
+    }
+    if !settings.labels.is_empty() {
+        set(
+            "node-label",
+            serde_yaml::Value::Sequence(
+                settings.labels.iter().map(|l| l.as_str().into()).collect(),
+            ),
+        );
     }
 
     // A worker serves no API, so it has no certificate to name.
@@ -896,6 +1199,171 @@ mod tests {
             .collect();
         assert!(!rules.iter().any(|r| r.contains("6443")), "{rules:?}");
         assert!(rules.contains(&"-s 10.10.0.2 -j ACCEPT".to_string()));
+    }
+
+    #[test]
+    fn a_groups_node_registers_with_its_name_and_labels() {
+        let settings = Settings {
+            enabled: true,
+            agent: true,
+            server: "https://2.31.0.145:6443".into(),
+            token: "K10abc::abcdef.0123456789abcdef".into(),
+            zone: ZONE_CI.into(),
+            node_name: "ci-3f9a1c".into(),
+            labels: vec![
+                format!("{GROUP_LABEL}=ci"),
+                format!("{REGION_LABEL}=fsn1"),
+                format!("{TOPOLOGY_ZONE_LABEL}=fsn1"),
+            ],
+            ..Settings::default()
+        };
+        settings.validate().unwrap();
+        let yaml = k3s_config(&settings, &Config::default()).unwrap();
+        assert!(yaml.contains("node-name: ci-3f9a1c"), "{yaml}");
+        assert!(yaml.contains("- uzcode.ai/group=ci"), "{yaml}");
+        assert!(
+            yaml.contains("- topology.kubernetes.io/region=fsn1"),
+            "{yaml}"
+        );
+        assert!(yaml.contains("uzcode.ai/zone=ci:NoExecute"), "{yaml}");
+        let round = Settings::parse(&settings.encode().unwrap()).unwrap();
+        assert_eq!(round, settings);
+
+        // Its zone is the admin's, and the kubelet won't start with it.
+        for bad in [
+            format!("{ZONE_LABEL}=worker"),
+            "node-role.kubernetes.io/control-plane=true".into(),
+            "nolabel".into(),
+        ] {
+            let s = Settings {
+                labels: vec![bad.clone()],
+                ..settings.clone()
+            };
+            assert!(s.validate().is_err(), "{bad}");
+        }
+    }
+
+    fn node(name: &str, ip: &str, labels: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "metadata": {"name": name, "labels": labels},
+            "spec": {"podCIDR": format!("10.42.{}.0/24", &ip[ip.len() - 1..])},
+            "status": {"addresses": [
+                {"type": "InternalIP", "address": ip},
+                {"type": "Hostname", "address": name},
+            ]},
+        })
+    }
+
+    fn record(node: &str, addresses: &str, zone: &str, expires: u64) -> serde_json::Value {
+        serde_json::json!({"metadata": {
+            "name": format!("bootstrap-token-{}", &node[..3]),
+            "labels": {JOIN_LABEL: node},
+            "annotations": {
+                JOIN_ADDRESS_ANNOTATION: addresses,
+                JOIN_ZONE_ANNOTATION: zone,
+                JOIN_EXPIRES_ANNOTATION: expires.to_string(),
+            },
+        }})
+    }
+
+    #[test]
+    fn the_nodes_and_the_servers_on_their_way_in_are_the_members() {
+        let nodes = serde_json::json!({"items": [
+            node("cp-1", "10.0.0.1", serde_json::json!({CONTROL_PLANE_LABEL: "true"})),
+            node("worker-1", "10.0.0.2", serde_json::json!({ZONE_LABEL: "worker"})),
+            node("ci-1", "10.0.0.3", serde_json::json!({ZONE_LABEL: "ci"})),
+            // Joined, not labelled yet: its record says ci.
+            node("ci-new", "10.0.0.4", serde_json::json!({})),
+            node("me", "10.0.0.9", serde_json::json!({ZONE_LABEL: "workspace"})),
+        ]});
+        let secrets = serde_json::json!({"items": [
+            record("ci-new", "10.0.0.4", "ci", 2000),
+            record("wor-on-the-way", "10.0.0.5, 2001:db8::5, junk", "worker", 2000),
+            record("old-gone", "10.0.0.6", "worker", 500),
+            // Not ours: no join label.
+            {"metadata": {"name": "bootstrap-token-zzzzzz"}},
+        ]});
+        let joins = join_records(&secrets);
+        assert_eq!(joins.len(), 3);
+        assert_eq!(joins[1].addresses, ["10.0.0.5", "2001:db8::5"]);
+
+        let m = members(&nodes, &joins, "me", 1000);
+        assert_eq!(
+            m.peers,
+            [
+                "10.0.0.1",
+                "10.0.0.2",
+                "10.0.0.3",
+                "10.0.0.4",
+                "10.0.0.5",
+                "2001:db8::5"
+            ]
+        );
+        assert_eq!(m.controllers, ["10.0.0.1"]);
+        assert_eq!(m.untrusted, ["10.0.0.3", "10.0.0.4"]);
+        assert_eq!(
+            m.untrusted_pods,
+            ["10.42.3.0/24", "10.42.4.0/24", "10.42.9.0/24"]
+        );
+
+        // A controller of a locked cluster lets the joining server reach
+        // its API, and the untrusted one the API and flannel only.
+        let ctrl = Settings {
+            enabled: true,
+            api_from: Some(vec![]),
+            controllers: Some(vec![]),
+            ..Settings::default()
+        }
+        .with_members(&m);
+        let rules: Vec<String> = inbound_rules(&ctrl, true)
+            .iter()
+            .map(|r| r.join(" "))
+            .collect();
+        assert!(rules.contains(&"-s 10.0.0.5 -p tcp --dport 6443 -j ACCEPT".to_string()));
+        assert!(rules.contains(&"-s 10.0.0.1 -p tcp --dport 2379:2380 -j ACCEPT".to_string()));
+        assert!(!rules.contains(&"-s 10.0.0.5 -p tcp --dport 2379:2380 -j ACCEPT".to_string()));
+        assert!(
+            !rules
+                .iter()
+                .any(|r| r.starts_with("-s 10.0.0.4 -p tcp --dport 10250"))
+        );
+        assert!(!rules.iter().any(|r| r.contains("10.0.0.6")), "{rules:?}");
+
+        // Nothing heard, nothing changed; a node that isn't one, the same.
+        let worker = Settings {
+            enabled: true,
+            agent: true,
+            server: "https://10.0.0.1:6443".into(),
+            token: "t".into(),
+            ..Settings::default()
+        };
+        assert_eq!(worker.with_members(&Members::default()), worker);
+        assert_eq!(Settings::default().with_members(&m), Settings::default());
+    }
+
+    #[test]
+    fn a_joined_node_is_placed_and_a_stale_record_dropped() {
+        let nodes =
+            serde_json::json!({"items": [node("ci-new", "10.0.0.4", serde_json::json!({}))]});
+        let joins = join_records(&serde_json::json!({"items": [
+            record("ci-new", "10.0.0.4", "ci", 2000),
+            record("wor-waiting", "10.0.0.5", "worker", 2000),
+            record("old-gone", "10.0.0.6", "worker", 500),
+        ]}));
+        assert_eq!(
+            admissions(&joins, &nodes, 1000),
+            [
+                Admit::Place {
+                    node: "ci-new".into(),
+                    zone: "ci".into(),
+                    secret: "bootstrap-token-ci-".into(),
+                },
+                Admit::Expire {
+                    node: "old-gone".into(),
+                    secret: "bootstrap-token-old".into(),
+                },
+            ]
+        );
     }
 
     #[test]
