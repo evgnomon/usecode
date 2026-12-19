@@ -50,6 +50,7 @@ General rules for working in the uzcode project.
 
 # Answering me
 * Finish the task yourself: don't end with what's left for me; do what's needed and drop what can be ignored, without mentioning it; what can wait goes into an issue.
+* Never hand me commands to run, in a reply or an issue. When something stops you (a credential you can't reach, a missing tool, a step only done by hand today), build the capability to do it yourself and use it: find another source you already have access to (the cluster's own Secrets, the inventory, the user config), write the script, the `uz` command or the test that does it. Each blocker is a capability to add so you can take more work from me. Ask me only for what no capability can give you: a decision, or a physical thing like a hardware key.
 * When I ask what's open, at risk or left to do, list only what is: a gap, an exposure, something that needs me. Leave out what already works as designed, and reassurance like "if X happens, Y handles it". If nothing is open, say so in one line.
 
 # Working directory
