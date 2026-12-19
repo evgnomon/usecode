@@ -438,6 +438,14 @@ async fn add(
         .iter()
         .chain(&server.public_ip6)
         .map(|a| a.split('/').next().unwrap_or(a).to_string())
+        // Hetzner gives the /64; the server takes its ::1.
+        .map(|a| {
+            if a.ends_with("::") {
+                format!("{a}1")
+            } else {
+                a
+            }
+        })
         .filter(|a| a.parse::<std::net::IpAddr>().is_ok())
         .collect();
     if addresses.is_empty() {

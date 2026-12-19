@@ -35,6 +35,7 @@ use std::collections::BTreeMap;
 use crate::kube::groups::{
     GROUP_LABEL, Group, Offer, PROVIDER_LABEL, REGION_LABEL, Role, TEMPLATE_LABEL,
 };
+use crate::kube::roles::hcloud_csi;
 
 /// The join record's label and annotations (`uz_daemon::kube::JOIN_*`).
 pub const JOIN_LABEL: &str = "uzcode.ai/join";
@@ -259,15 +260,22 @@ impl Node<'_> {
         self.group.zone.as_deref().unwrap_or_default()
     }
 
-    /// The labels it registers with.
+    /// The labels it registers with: its group's, and the provider and
+    /// location labels `uz kube sync` gives a node made by hand (the
+    /// Hetzner CSI driver's node pods go where `provider=hetzner` is).
     pub fn labels(&self) -> Vec<String> {
-        vec![
+        let mut labels = vec![
             format!("{GROUP_LABEL}={}", self.group_name),
             format!("{TEMPLATE_LABEL}={}", self.group.template()),
             format!("{PROVIDER_LABEL}={}", self.provider),
             format!("{REGION_LABEL}={}", self.location),
             format!("{TOPOLOGY_ZONE_LABEL}={}", self.location),
-        ]
+            format!("{}={}", hcloud_csi::PROVIDER_KEY, self.provider),
+        ];
+        if self.provider == hcloud_csi::PROVIDER {
+            labels.push(format!("{}={}", hcloud_csi::LOCATION_LABEL, self.location));
+        }
+        labels
     }
 
     /// The group's Floating IPs it can hold: its own provider's, in its
@@ -620,6 +628,8 @@ max: 3
         assert!(labels.contains(&"uzcode.ai/group=ci"));
         assert!(labels.contains(&"uzcode.ai/provider=hetzner"));
         assert!(labels.contains(&"topology.kubernetes.io/region=fsn1"));
+        assert!(labels.contains(&"provider=hetzner"));
+        assert!(labels.contains(&"hetzner-location=fsn1"));
         assert!(labels.contains(&format!("uzcode.ai/template={}", g.template()).as_str()));
         // nbg1's IP reaches fsn1 (one network zone); UpCloud's doesn't.
         assert_eq!(

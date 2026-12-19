@@ -230,7 +230,7 @@ each group's cost (#97).
 The cluster's nodes already run without the WireGuard mesh: public
 addresses as node addresses, pod traffic over flannel's WireGuard backend
 (#99). New nodes join the same way. Hosts let each other in by cluster
-membership, read from the Nodes with the kubelet's credentials, not from
+membership, read from the Nodes with kube-proxy's credentials, not from
 a list delivered by hand (#92). The mesh stays what it is: your machines
 to the bastion.
 
@@ -243,6 +243,16 @@ group, the zone's label and taint, and the group's secrets. uzcoded's
 modules set the host up, as they do today; the control node delivers
 nothing. If boot to Ready takes over 3 minutes, a pre-built image comes
 next.
+
+The join record is the bootstrap token's own Secret in `kube-system`,
+labelled `uzcode.ai/join=<node>` and annotated with the node's zone, its
+expiry and, once the provider has given them, the server's addresses.
+Whoever makes the server (`uz kube group add` by hand, the autoscaler on
+its own) writes it, since only they know the address before the server
+is a Node. The controllers let a record's addresses through their
+firewall until its node is there, then label the node's zone (a kubelet
+can't) and delete the record, which is the token: single use. From then
+on every host lets the node in because it is a Node (#92).
 
 ## Order of work
 

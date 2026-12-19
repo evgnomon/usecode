@@ -34,6 +34,11 @@ const KILLALL: &str = "/usr/local/bin/k3s-killall.sh";
 /// change the node's own Node object and nothing else's.
 const KUBELET_KUBECONFIG: &str = "/var/lib/rancher/k3s/agent/kubelet.kubeconfig";
 
+/// kube-proxy's kubeconfig, on every node: it may read the Nodes and
+/// Services and change nothing. The kubelet's may only read its own Node
+/// (Kubernetes 1.33 and later), so the cluster's nodes are read with this.
+const KUBEPROXY_KUBECONFIG: &str = "/var/lib/rancher/k3s/agent/kubeproxy.kubeconfig";
+
 /// How the installer sets k3s up for one role: its unit and the script
 /// that removes it again.
 struct Role {
@@ -333,15 +338,15 @@ fn join_records() -> Result<Vec<kube::JoinRecord>> {
     Ok(kube::join_records(&secrets))
 }
 
-/// The cluster's nodes as this node sees them (#92), read with the
-/// kubelet's credentials, which may list the Nodes; on a controller, with
+/// The cluster's nodes as this node sees them (#92), read with
+/// kube-proxy's credentials, which may list the Nodes; on a controller, with
 /// the servers on their way in ([`kube::JoinRecord`]) too. `None` while
 /// the host is no node, or k3s doesn't answer.
 pub fn live_members(settings: &Settings) -> Option<kube::Members> {
-    if !settings.enabled || !Path::new(KUBELET_KUBECONFIG).exists() {
+    if !settings.enabled || !Path::new(KUBEPROXY_KUBECONFIG).exists() {
         return None;
     }
-    let out = kubectl(KUBELET_KUBECONFIG, &["get", "nodes", "-o", "json"]).ok()?;
+    let out = kubectl(KUBEPROXY_KUBECONFIG, &["get", "nodes", "-o", "json"]).ok()?;
     let nodes = serde_json::from_str(&out).ok()?;
     let joins = if settings.agent {
         Vec::new()
