@@ -786,12 +786,22 @@ impl Settings {
     }
 
     /// These settings with the cluster's [`Members`] added: the nodes it
-    /// has now, besides the ones `uz kube` delivered. Nothing changes
-    /// while the node isn't one, or the cluster said nothing.
-    pub fn with_members(&self, m: &Members) -> Settings {
+    /// has now, besides the ones `uz kube` delivered. A delivered peer
+    /// that was a node (it is in `seen`, [`seen_peers`]) and isn't any more
+    /// is let go: its node left, and its address may be someone else's
+    /// next. Nothing changes while the node isn't one, or the cluster said
+    /// nothing.
+    pub fn with_members(&self, m: &Members, seen: &[String]) -> Settings {
         let mut s = self.clone();
         if !s.enabled || *m == Members::default() {
             return s;
+        }
+        let gone = self.gone_peers(m, seen);
+        let keep = |list: &mut Vec<String>| list.retain(|p| !gone.contains(p));
+        keep(&mut s.peers);
+        keep(&mut s.untrusted);
+        if let Some(controllers) = s.controllers.as_mut() {
+            keep(controllers);
         }
         let add = |list: &mut Vec<String>, items: &[String]| {
             for item in items {
@@ -810,6 +820,32 @@ impl Settings {
         }
         s
     }
+
+    /// The delivered peers [`Settings::with_members`] lets go: those that
+    /// were nodes (`seen`) and aren't among the cluster's members `m` now.
+    pub fn gone_peers(&self, m: &Members, seen: &[String]) -> Vec<String> {
+        if *m == Members::default() {
+            return Vec::new();
+        }
+        self.peers
+            .iter()
+            .filter(|p| seen.contains(p) && !m.peers.contains(p))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Which of the peers `uz kube` delivered (`delivered`) have been nodes of
+/// the cluster: those in `seen` before and those among the members `m`
+/// now. Only delivered peers are kept, so the list never outgrows them.
+/// A delivered peer never seen is a node on its way in (`uz kube enable`
+/// let it in before it registers), so it stays let in.
+pub fn seen_peers(seen: &[String], delivered: &[String], m: &Members) -> Vec<String> {
+    delivered
+        .iter()
+        .filter(|p| seen.contains(p) || m.peers.contains(p))
+        .cloned()
+        .collect()
 }
 
 /// k3s's config file for `settings` on a host whose mesh config is `cfg`.
@@ -1314,7 +1350,7 @@ mod tests {
             controllers: Some(vec![]),
             ..Settings::default()
         }
-        .with_members(&m);
+        .with_members(&m, &[]);
         let rules: Vec<String> = inbound_rules(&ctrl, true)
             .iter()
             .map(|r| r.join(" "))
@@ -1337,8 +1373,65 @@ mod tests {
             token: "t".into(),
             ..Settings::default()
         };
-        assert_eq!(worker.with_members(&Members::default()), worker);
-        assert_eq!(Settings::default().with_members(&m), Settings::default());
+        assert_eq!(worker.with_members(&Members::default(), &[]), worker);
+        assert_eq!(
+            Settings::default().with_members(&m, &[]),
+            Settings::default()
+        );
+    }
+
+    #[test]
+    fn a_delivered_peer_whose_node_left_is_let_go() {
+        // cp-2 (a controller) and w-1 were delivered and are nodes; w-old
+        // was a node and left; cp-new was delivered before it joins.
+        let delivered = Settings {
+            enabled: true,
+            peers: vec![
+                "10.0.0.2".into(),
+                "10.0.0.3".into(),
+                "10.0.0.4".into(),
+                "10.0.0.5".into(),
+            ],
+            controllers: Some(vec!["10.0.0.2".into(), "10.0.0.5".into()]),
+            untrusted: vec!["10.0.0.4".into()],
+            ..Settings::default()
+        };
+        let before = Members {
+            peers: vec!["10.0.0.2".into(), "10.0.0.3".into(), "10.0.0.4".into()],
+            controllers: vec!["10.0.0.2".into()],
+            untrusted: vec!["10.0.0.4".into()],
+            ..Members::default()
+        };
+        let seen = seen_peers(&[], &delivered.peers, &before);
+        assert_eq!(seen, ["10.0.0.2", "10.0.0.3", "10.0.0.4"]);
+        assert_eq!(
+            delivered.with_members(&before, &seen).peers,
+            delivered.peers
+        );
+
+        // w-old (10.0.0.4) is gone; a new node came instead.
+        let now = Members {
+            peers: vec!["10.0.0.2".into(), "10.0.0.3".into(), "10.0.0.9".into()],
+            controllers: vec!["10.0.0.2".into()],
+            ..Members::default()
+        };
+        let seen = seen_peers(&seen, &delivered.peers, &now);
+        assert_eq!(seen, ["10.0.0.2", "10.0.0.3", "10.0.0.4"]);
+        assert_eq!(delivered.gone_peers(&now, &seen), ["10.0.0.4"]);
+        let s = delivered.with_members(&now, &seen);
+        assert_eq!(s.peers, ["10.0.0.2", "10.0.0.3", "10.0.0.5", "10.0.0.9"]);
+        assert!(s.untrusted.is_empty());
+        assert_eq!(s.controllers.unwrap(), ["10.0.0.2", "10.0.0.5"]);
+
+        // Once `uz kube` stops delivering it, it's forgotten.
+        let fewer = ["10.0.0.2".to_string(), "10.0.0.3".to_string()];
+        assert_eq!(seen_peers(&seen, &fewer, &now), fewer);
+
+        // The cluster said nothing: everything delivered stays.
+        assert_eq!(
+            delivered.with_members(&Members::default(), &seen),
+            delivered
+        );
     }
 
     #[test]

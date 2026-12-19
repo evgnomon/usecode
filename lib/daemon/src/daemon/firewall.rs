@@ -16,6 +16,14 @@
 //! Kubernetes controller: while `uz kube` has one on the host, its API,
 //! its pods and its fellow controllers are let in too.
 //!
+//! The other nodes are let in by cluster membership (#92): every tick the
+//! module reads the Nodes (with kube-proxy's credentials) and lets each in
+//! by its role, on top of the peers `uz kube` delivered. A delivered peer
+//! whose node left is let go too: the module remembers which delivered
+//! peers it has seen as nodes ([`crate::firewall::STATE_PATH`]), and one
+//! of those that's no node any more drops out. One never seen is a node
+//! on its way in, and stays.
+//!
 //! A host behind a bastion lets SSH in from the bastion only: `uz net
 //! mesh apply` puts the bastion's address in the settings
 //! ([`crate::firewall::Settings::ssh_via`]) when its gateway passes SSH
@@ -61,9 +69,12 @@ use std::fs;
 use std::process::Command;
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
+
+use crate::callhome;
 use crate::config::{self, Config};
 use crate::daemon::{Module, host};
-use crate::error::Result;
+use crate::error::{Context, Result};
 use crate::firewall::{self as fw, Settings};
 use crate::kube;
 
@@ -80,6 +91,46 @@ pub struct Firewall {
     /// The cluster's nodes when they were last read (#92); kept while k3s
     /// doesn't answer, so a hiccup doesn't lock the other nodes out.
     members: Option<kube::Members>,
+    /// The delivered peers seen as nodes ([`kube::seen_peers`]), kept in
+    /// [`fw::STATE_PATH`]; `None` until read from there.
+    seen: Option<Vec<String>>,
+}
+
+/// [`fw::STATE_PATH`]'s content.
+#[derive(Default, Serialize, Deserialize)]
+struct State {
+    #[serde(default)]
+    nodes_seen: Vec<String>,
+}
+
+impl State {
+    fn load() -> State {
+        let Ok(body) = fs::read_to_string(fw::STATE_PATH) else {
+            return State::default();
+        };
+        toml::from_str(&body).unwrap_or_else(|e| {
+            eprintln!(
+                "firewall: {} unreadable ({e}); starting afresh",
+                fw::STATE_PATH
+            );
+            State::default()
+        })
+    }
+
+    fn save(&self) -> Result<()> {
+        let body = toml::to_string(self).ctx("encode the firewall's state")?;
+        host::ensure_dir(callhome::STATE_DIR, 0o700)?;
+        host::put(
+            fw::STATE_PATH,
+            format!(
+                "# The uzcode daemon's firewall: the peers `uz kube` delivered that it\n\
+                 # has seen as nodes. One that's no node any more is let go.\n\n{body}"
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        Ok(())
+    }
 }
 
 impl Module for Firewall {
@@ -93,17 +144,19 @@ impl Module for Firewall {
         let cfg = Config::load(config::DEFAULT_PATH)?;
         self.resolve(&settings.names(&cfg));
         let delivered = kube::Settings::load(kube::SETTINGS_PATH)?;
-        self.follow(&delivered);
-        let stamp = Stamp::now(self.resolved.clone(), self.members.clone());
+        self.follow(&delivered)?;
+        let seen = self.seen.clone().unwrap_or_default();
+        let stamp = Stamp::now(self.resolved.clone(), self.members.clone(), seen.clone());
         if !force && self.converged.as_ref() == Some(&stamp) {
             return Ok(());
         }
         self.converged = None;
 
         // The pod guard goes with k3s, firewall on or off. The nodes are
-        // the ones `uz kube` delivered and the ones the cluster has now.
+        // the ones `uz kube` delivered (but for those whose node left) and
+        // the ones the cluster has now.
         let kube = match &self.members {
-            Some(members) => delivered.with_members(members),
+            Some(members) => delivered.with_members(members, &seen),
             None => delivered,
         };
         if !kube.untrusted_pods.is_empty() {
@@ -177,15 +230,42 @@ impl Module for Firewall {
 }
 
 impl Firewall {
-    /// Read the cluster's nodes again, saying who came and who went.
-    fn follow(&mut self, kube: &kube::Settings) {
+    /// Read the cluster's nodes again, saying who came and who went, and
+    /// which delivered peers have been nodes.
+    fn follow(&mut self, kube: &kube::Settings) -> Result<()> {
         if !kube.enabled {
             self.members = None;
-            return;
+            return Ok(());
         }
-        let Some(now) = crate::daemon::kube::live_members(kube) else {
-            return;
+        let seen = match self.seen.take() {
+            Some(seen) => seen,
+            None => State::load().nodes_seen,
         };
+        let Some(now) = crate::daemon::kube::live_members(kube) else {
+            self.seen = Some(seen);
+            return Ok(());
+        };
+        let fresh = kube::seen_peers(&seen, &kube.peers, &now);
+        let let_go = kube.gone_peers(&now, &fresh);
+        let before_gone = self
+            .members
+            .as_ref()
+            .map(|m| kube.gone_peers(m, &seen))
+            .unwrap_or_default();
+        let newly: Vec<&String> = let_go.iter().filter(|p| !before_gone.contains(p)).collect();
+        if !newly.is_empty() {
+            eprintln!(
+                "firewall: delivered by uz kube but no longer nodes of the cluster, let go: {}",
+                join(&newly)
+            );
+        }
+        if fresh != seen {
+            State {
+                nodes_seen: fresh.clone(),
+            }
+            .save()?;
+        }
+        self.seen = Some(fresh);
         let before = self
             .members
             .as_ref()
@@ -200,6 +280,7 @@ impl Firewall {
             eprintln!("firewall: no longer nodes of the cluster: {}", join(&went));
         }
         self.members = Some(now);
+        Ok(())
     }
 
     /// Look `names` up again, keeping the last answer of one that has
@@ -283,16 +364,22 @@ fn enabled(unit: &str) -> bool {
 }
 
 /// When the files the firewall depends on last changed, what the names
-/// among its sources resolved to, and the cluster's nodes.
+/// among its sources resolved to, the cluster's nodes, and the delivered
+/// peers seen as nodes.
 #[derive(PartialEq, Eq)]
 struct Stamp(
     [Option<SystemTime>; 3],
     BTreeMap<String, Vec<String>>,
     Option<kube::Members>,
+    Vec<String>,
 );
 
 impl Stamp {
-    fn now(resolved: BTreeMap<String, Vec<String>>, members: Option<kube::Members>) -> Stamp {
+    fn now(
+        resolved: BTreeMap<String, Vec<String>>,
+        members: Option<kube::Members>,
+        seen: Vec<String>,
+    ) -> Stamp {
         let mtime = |p: &str| fs::metadata(p).and_then(|m| m.modified()).ok();
         Stamp(
             [
@@ -302,6 +389,7 @@ impl Stamp {
             ],
             resolved,
             members,
+            seen,
         )
     }
 }

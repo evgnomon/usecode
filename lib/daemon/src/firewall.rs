@@ -37,6 +37,11 @@ pub mod report;
 /// Where the firewall settings live on a host.
 pub const SETTINGS_PATH: &str = "/etc/uz/firewall.toml";
 
+/// What the firewall module remembers across restarts: which of the peers
+/// `uz kube` delivered it has seen as nodes of the cluster
+/// ([`crate::kube::seen_peers`]), so one whose node left stays let go.
+pub const STATE_PATH: &str = "/var/lib/uzcode/firewall.toml";
+
 /// The chain this module owns in the filter table, in each family. Only
 /// its contents are ever rebuilt, so rules anything else adds (other
 /// chains, the rest of `INPUT`, nat/mangle) are left alone.
