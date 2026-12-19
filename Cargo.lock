@@ -712,6 +712,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cloud"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures",
+ "reqwest",
+ "rustls-graviola",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5595,6 +5609,7 @@ dependencies = [
  "base64 0.22.1",
  "blake2",
  "chrono",
+ "cloud",
  "dotenvy",
  "fernet",
  "futures",

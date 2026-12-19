@@ -9,6 +9,7 @@ members = [
     "lib/barge",
     "lib/bot",
     "lib/certgen",
+    "lib/cloud",
     "lib/confmap",
     "lib/daemon",
     "lib/diga",

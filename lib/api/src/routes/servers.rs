@@ -167,6 +167,7 @@ async fn create_server(
             ssh_keys: payload.ssh_keys,
             ssh_public_key: payload.ssh_public_key,
             ssh_key_name: payload.ssh_key_name,
+            ..CloudServerCreateIn::default()
         },
     };
     let task = create_task(
@@ -476,9 +477,10 @@ async fn sync_servers(
                 name,
                 status,
                 server_type,
-                location,
+                city: location,
                 public_ip4,
                 public_ip6,
+                ..
             } = server;
             let series = app
                 .store

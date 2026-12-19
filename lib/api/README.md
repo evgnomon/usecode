@@ -220,7 +220,7 @@ The tests that need Postgres run against `make test-db` (podman, port
   partition resolution.
 - `src/store.rs` — row storage over the shards.
 - `src/tasks.rs`, `src/server_tasks.rs` — the task engine and the server workflows.
-- `src/providers/` — Hetzner and UpCloud clients.
+- `../cloud/` — Hetzner and UpCloud clients (the `cloud` crate, shared with the autoscaler).
 - `src/routes/`, `src/web.rs` — the JSON API and the web UI.
 
 ## Notes

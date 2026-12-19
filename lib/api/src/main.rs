@@ -19,7 +19,6 @@ mod model_process;
 mod models;
 mod oidc;
 mod otp;
-mod providers;
 mod relay;
 mod routes;
 mod schema;
@@ -42,6 +41,9 @@ use uuid::Uuid;
 use crate::config::Settings;
 use crate::db::{Db, Partition};
 use crate::store::Store;
+
+// Hetzner and UpCloud, in a crate of their own the autoscaler uses too.
+use cloud as providers;
 
 // How often to resume tasks that are parked waiting on a slow provider-side
 // operation (e.g. "wait for a server deletion to finish"). See tasks.rs.

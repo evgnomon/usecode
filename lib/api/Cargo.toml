@@ -20,6 +20,7 @@ axum = { workspace = true, features = ["default", "macros", "ws"] }
 base64 = "0.22"
 blake2 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
+cloud = { path = "../cloud" }
 dotenvy.workspace = true
 fernet = { version = "0.2", default-features = false, features = ["rustcrypto"] }
 futures = "0.3"

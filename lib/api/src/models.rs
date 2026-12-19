@@ -283,44 +283,11 @@ pub struct ModelStatusOut {
 /// Raw shape returned by a provider client (internal use only — never
 /// exposed directly over the public API, which speaks our own server
 /// IDs/types instead).
-#[derive(Debug, Clone)]
-pub struct CloudServer {
-    pub provider: String,
-    pub id: String,
-    pub name: String,
-    pub status: String,
-    pub server_type: String,
-    pub location: String,
-    pub public_ip4: Option<String>,
-    pub public_ip6: Option<String>,
-}
+pub use cloud::Server as CloudServer;
 
 /// Provider-facing create spec (internal use only). It is stored in the
 /// `create_server` task payload, so its shape is part of the task format.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CloudServerCreateIn {
-    #[serde(default = "default_provider")]
-    pub provider: String,
-    pub name: String,
-    pub server_type: String,
-    pub image: String,
-    #[serde(default)]
-    pub location: Option<String>,
-    #[serde(default)]
-    pub ssh_keys: Vec<String>,
-    /// OpenSSH public key to import under `ssh_key_name` when the account
-    /// has no such key yet. Ignored when one already exists.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssh_public_key: Option<String>,
-    /// Name of the provider account key to install (and to import
-    /// `ssh_public_key` under). Defaults to "id_ed25519".
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssh_key_name: Option<String>,
-}
-
-fn default_provider() -> String {
-    "hetzner".to_string()
-}
+pub use cloud::ServerSpec as CloudServerCreateIn;
 
 #[derive(Deserialize)]
 pub struct ServerCreateIn {
