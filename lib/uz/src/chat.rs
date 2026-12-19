@@ -25,7 +25,9 @@
 //! the user's bash aliases, functions and variables work there too, and what
 //! a command changes in the shell stays for the next, see [`shell`];
 //! `--no-shell` (or `UZ_NO_SHELL=1`, or `no_shell: true` under `uz:` in the
-//! user config, see [`crate::flag`]) sends every line to the model. The model can drive the chat
+//! user config, see [`crate::flag`]) sends every line to the model. `--drive`
+//! turns the chat around: uz suggests what's next and follows a milestone
+//! of the forge issue by issue, see [`drive`]. The model can drive the chat
 //! itself with the `chat` tool: `model` switches the model (no `model` lists
 //! them), `clear` clears the screen
 //! and the conversation context like Ctrl-L,
@@ -109,6 +111,7 @@ use tokio::task::JoinHandle;
 use crate::{claude, copilot, providers};
 
 mod diff;
+mod drive;
 pub mod headless;
 mod hl;
 mod out;
@@ -213,6 +216,8 @@ static AI: AtomicBool = AtomicBool::new(false);
 /// `--no-subagents`: no `task` tool, and compaction on the session's own
 /// model; set once at start, by `uz` or [`start_with`].
 pub static NO_SUBAGENTS: AtomicBool = AtomicBool::new(false);
+/// `--drive`: uz suggests what's next and follows a milestone; see [`drive`].
+pub use drive::DRIVE;
 
 /// Whether subagents are on: the `task` tool, and compaction on a faster model.
 fn subagents() -> bool {
@@ -829,6 +834,11 @@ async fn run(
         }
     });
     let mut shown: Option<String> = None;
+    let mut drive = if drive::on() && ai {
+        drive::Drive::new()
+    } else {
+        drive::Drive::default()
+    };
     loop {
         // What the last line did is in the session's file before the next.
         session.save();
@@ -836,6 +846,24 @@ async fn run(
         if QUIT.swap(false, Ordering::Relaxed) {
             eprintln!();
             return Ok(());
+        }
+        // With `--drive`, uz may have a line of its own to send before the
+        // user's: a suggestion, or the next issue of the milestone it follows.
+        if drive::on()
+            && ai
+            && let Some(step) = drive.next().await
+        {
+            if step.fresh {
+                session.save();
+                session.forget();
+            }
+            drive::suggesting(step.suggesting);
+            let went = send_line(&mut session, &step.line, None, &mut shown).await;
+            drive::suggesting(false);
+            if !went {
+                drive.stopped();
+            }
+            continue;
         }
         let Some(line) = read_prompt(&prompt())? else {
             eprintln!();
@@ -937,75 +965,92 @@ async fn run(
             Some(_) => typed.command(),
             None => typed.prompt(&mut session),
         }
-        // The model the line goes to, printed when it is new; the same
-        // again stays silent.
-        if command.is_none() && shown.as_deref() != Some(session.models().as_str()) {
-            note!("{}", session.models());
-        }
-        // Where the prompt was sent: the model may cd away while it works,
-        // and the user gets the prompt back where they sent it from.
-        let sent_in = command
-            .is_none()
-            .then(|| std::env::current_dir().ok())
-            .flatten();
-        let shown_after = async {
-            match command {
-                Some(command) => session.run_typed(command).await,
-                None => session.ask(line).await,
-            }
-        };
-        let ctrl_c = STOP.notified();
-        tokio::pin!(ctrl_c);
-        ctrl_c.as_mut().enable();
-        BUSY.store(true, Ordering::Relaxed);
-        let (done, stopped) = tokio::select! {
-            done = shown_after => match done {
-                Err(err) if err.is::<Stopped>() => (Ok(()), true),
-                done => (done, false),
-            },
-            // A typed command has the terminal and Ctrl-C to stop it: no Esc
-            // watcher to take keys from it or leave it in cbreak.
-            () = escape(), if command.is_none() => (Ok(()), true),
-            () = ctrl_c => (Ok(()), true),
-        };
-        BUSY.store(false, Ordering::Relaxed);
-        if stopped {
-            out::text_end();
-            note!("stopped");
-            session.stopped();
-        }
-        if let Err(err) = done {
-            if headless::on() {
-                headless::emit(json!({"type": "error", "text": format!("{err:#}")}));
-            } else {
-                eprintln!("uz: {err:#}");
-            }
-        }
-        if let Some(dir) = sent_in {
-            session.back_to(&dir);
-        }
-        // What the line took, left on the screen once the spinner is gone.
-        if command.is_none()
-            && let Some(line) = session.tokens.done(session.since.elapsed().as_secs())
-        {
-            if headless::on() {
-                headless::emit(json!({"type": "done", "text": line}));
-            } else if out::tty() {
-                eprintln!("\x1b[2m· {line}\x1b[0m\n");
-            } else {
-                eprintln!("· {line}\n");
-            }
-        }
-        // A tool call may have switched the model or cleared the context
-        // without the prompt loop seeing it; what the model last ran on is
-        // what the next line starts from.
-        shown = Some(session.models());
-        if CLEARED.swap(false, Ordering::Relaxed) {
-            session.save();
-            session.forget();
-            note!("context cleared");
+        let went = send_line(&mut session, line, command, &mut shown).await;
+        // The user's own task is done: with `--drive`, uz comes with what next.
+        if went && command.is_none() {
+            drive.after_task();
         }
     }
+}
+
+/// Sends a line: a prompt to the model, or `command` to run straight away;
+/// Esc or Ctrl-C stops it. Whether it went to the end without an error.
+async fn send_line(
+    session: &mut Session,
+    line: &str,
+    command: Option<&str>,
+    shown: &mut Option<String>,
+) -> bool {
+    // The model the line goes to, printed when it is new; the same
+    // again stays silent.
+    if command.is_none() && shown.as_deref() != Some(session.models().as_str()) {
+        note!("{}", session.models());
+    }
+    // Where the prompt was sent: the model may cd away while it works,
+    // and the user gets the prompt back where they sent it from.
+    let sent_in = command
+        .is_none()
+        .then(|| std::env::current_dir().ok())
+        .flatten();
+    let shown_after = async {
+        match command {
+            Some(command) => session.run_typed(command).await,
+            None => session.ask(line).await,
+        }
+    };
+    let ctrl_c = STOP.notified();
+    tokio::pin!(ctrl_c);
+    ctrl_c.as_mut().enable();
+    BUSY.store(true, Ordering::Relaxed);
+    let (done, stopped) = tokio::select! {
+        done = shown_after => match done {
+            Err(err) if err.is::<Stopped>() => (Ok(()), true),
+            done => (done, false),
+        },
+        // A typed command has the terminal and Ctrl-C to stop it: no Esc
+        // watcher to take keys from it or leave it in cbreak.
+        () = escape(), if command.is_none() => (Ok(()), true),
+        () = ctrl_c => (Ok(()), true),
+    };
+    BUSY.store(false, Ordering::Relaxed);
+    if stopped {
+        out::text_end();
+        note!("stopped");
+        session.stopped();
+    }
+    let went = !stopped && done.is_ok();
+    if let Err(err) = done {
+        if headless::on() {
+            headless::emit(json!({"type": "error", "text": format!("{err:#}")}));
+        } else {
+            eprintln!("uz: {err:#}");
+        }
+    }
+    if let Some(dir) = sent_in {
+        session.back_to(&dir);
+    }
+    // What the line took, left on the screen once the spinner is gone.
+    if command.is_none()
+        && let Some(line) = session.tokens.done(session.since.elapsed().as_secs())
+    {
+        if headless::on() {
+            headless::emit(json!({"type": "done", "text": line}));
+        } else if out::tty() {
+            eprintln!("\x1b[2m· {line}\x1b[0m\n");
+        } else {
+            eprintln!("· {line}\n");
+        }
+    }
+    // A tool call may have switched the model or cleared the context
+    // without the prompt loop seeing it; what the model last ran on is
+    // what the next line starts from.
+    *shown = Some(session.models());
+    if CLEARED.swap(false, Ordering::Relaxed) {
+        session.save();
+        session.forget();
+        note!("context cleared");
+    }
+    went
 }
 
 /// The command line a typed line runs straight away, without the model: with
@@ -2487,13 +2532,17 @@ fn all_tools() -> Value {
     ])
 }
 
-/// The tools the model has: all of them, but `task` when subagents are off.
+/// The tools the model has: all of them, but `task` when subagents are off,
+/// and `drive` with `--drive`.
 fn tools() -> Value {
     let mut all = all_tools();
-    if !subagents()
-        && let Some(list) = all.as_array_mut()
-    {
-        list.retain(|t| t["function"]["name"] != "task");
+    if let Some(list) = all.as_array_mut() {
+        if !subagents() {
+            list.retain(|t| t["function"]["name"] != "task");
+        }
+        if drive::on() {
+            list.push(drive::tool_spec());
+        }
     }
     all
 }
@@ -3701,8 +3750,13 @@ impl Session {
                     .filter_map(|o| o.as_str().map(|o| o.trim().to_string()))
                     .filter(|o| !o.is_empty())
                     .collect();
-                ask_user(&arg("question"), &options)
+                let answer = ask_user(&arg("question"), &options);
+                if let Ok(answer) = &answer {
+                    drive::asked(&arg("question"), &options, answer);
+                }
+                answer
             }
+            "drive" => drive::tool(&args).await,
             "web_search" | "fetch_url" | "src" | "read_file" | "grep" | "glob" => {
                 return read_only(&self.search, call).await;
             }
@@ -5366,6 +5420,7 @@ fn start_with(start: Start) -> ExitCode {
     let has = |flag: &str| crate::flag::on(&[], flag);
     crate::claude::LONG_CACHE.store(has("--long-cache"), Ordering::Relaxed);
     NO_SUBAGENTS.store(has("--no-subagents"), Ordering::Relaxed);
+    DRIVE.store(has("--drive"), Ordering::Relaxed);
     let search = [
         ("--parallel", Search::Parallel),
         ("--exa", Search::Exa),

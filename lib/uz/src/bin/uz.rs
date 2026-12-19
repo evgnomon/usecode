@@ -26,6 +26,7 @@ const CHAT_FLAGS: &[&str] = &[
     "--no-shell",
     "--long-cache",
     "--no-subagents",
+    "--drive",
     "--parallel",
     "--exa",
     "--duckduckgo",
@@ -45,6 +46,7 @@ const SEARCH_FLAGS: &[(&str, Search)] = &[
 fn is_value_flag(flag: &str) -> bool {
     flag == "--subagent-effort"
         || flag == "--subagent-model"
+        || flag == "--drive-repo"
         || flag == "--provider-order"
         || flag
             .strip_prefix("--subagent-model-")
@@ -115,6 +117,7 @@ fn main() -> ExitCode {
         let search = SEARCH_FLAGS.iter().find(|(f, _)| has(f)).map(|(_, s)| *s);
         uz::claude::LONG_CACHE.store(has("--long-cache"), std::sync::atomic::Ordering::Relaxed);
         uz::chat::NO_SUBAGENTS.store(has("--no-subagents"), std::sync::atomic::Ordering::Relaxed);
+        uz::chat::DRIVE.store(has("--drive"), std::sync::atomic::Ordering::Relaxed);
         return uz::chat::main(
             has("--ask"),
             has("--output"),
@@ -156,7 +159,7 @@ fn main() -> ExitCode {
 
 fn print_usage() {
     println!(
-        "Usage: uz --remote [--listen ADDR] [--new-url] [agent flags] | uz --tui [URL]\n       uz [--ask] [--output] [--commands] [--no-shell] [--long-cache] [--no-subagents] [--subagent-model MODEL] [--subagent-effort LEVEL] [--provider-order P1,P2] [--parallel|--exa|--duckduckgo] | <command> [<args>]\n"
+        "Usage: uz --remote [--listen ADDR] [--new-url] [agent flags] | uz --tui [URL]\n       uz [--ask] [--output] [--commands] [--no-shell] [--long-cache] [--no-subagents] [--drive [--drive-repo REPO]] [--subagent-model MODEL] [--subagent-effort LEVEL] [--provider-order P1,P2] [--parallel|--exa|--duckduckgo] | <command> [<args>]\n"
     );
     println!("With no command, uz is a coding agent: talk to it and it runs commands and");
     println!("edits files for you, through the providers in ~/.config/uzcode/agent.yaml:");
@@ -181,6 +184,10 @@ fn print_usage() {
     println!("side to subagents on a faster model, so your context stays small and cheap;");
     println!("`--subagent-model` (fast, balanced, strong, same or a model) and");
     println!("`--subagent-effort` pick theirs, and `uz --no-subagents` keeps it all on one.");
+    println!("`uz --drive` turns it around: uz drives. It suggests what to do next, from");
+    println!("the open milestones of your Forgejo repo and what it learned about you, and");
+    println!("follows the milestone you pick issue by issue, a fresh context for each;");
+    println!("`--drive-repo host/owner/name` names the repo, else the origin of where you are.");
     println!("Every flag can also be set as UZ_<FLAG> (UZ_NO_SHELL=1) or under `uz:` in");
     println!("config.yaml (no_shell: true); the command line wins, then the environment.");
     println!("It searches the web with Parallel, else Exa (their keys under search: in");

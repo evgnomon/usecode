@@ -42,6 +42,7 @@ const SESSION_FLAGS: &[&str] = &[
     "--no-shell",
     "--long-cache",
     "--no-subagents",
+    "--drive",
     "--parallel",
     "--exa",
     "--duckduckgo",
